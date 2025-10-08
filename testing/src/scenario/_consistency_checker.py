@@ -344,7 +344,8 @@ def _check_action_param_types(
         'null': type(None),
     }
     expected_param_type: dict[str, Any] = {}
-    action_params: dict[str, dict[str, Any]] = actions[action.name].get('params', {})
+    action_spec = cast('dict[str, Any]', actions[action.name] or {})
+    action_params: dict[str, dict[str, Any]] = action_spec.get('params', {})
     for par_name, par_spec in action_params.items():
         value = par_spec.get('type')
         if not value:
