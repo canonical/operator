@@ -283,14 +283,14 @@ class PlanCharm(ops.CharmBase):
             {
                 'summary': 'bla',
                 'description': 'deadbeef',
-                'services': {'barserv': {'startup': 'disabled'}},
+                'services': {'barserv': {'override': 'replace', 'startup': 'disabled'}},
             },
         )
 
         foo.replan()
         assert foo.get_plan().to_dict() == {
             'services': {
-                'barserv': {'startup': 'disabled'},
+                'barserv': {'override': 'replace', 'startup': 'disabled'},
                 'fooserv': {'startup': 'enabled'},
             }
         }
@@ -338,7 +338,7 @@ def test_pebble_plan(
 
     container = out.get_container(container.name)
     assert container.plan.services == {
-        'barserv': serv('barserv', {'startup': 'disabled'}),
+        'barserv': serv('barserv', {'override': 'replace', 'startup': 'disabled'}),
         'fooserv': serv('fooserv', {'startup': 'enabled'}),
     }
     assert container.services['fooserv'].current == ops.pebble.ServiceStatus.ACTIVE
