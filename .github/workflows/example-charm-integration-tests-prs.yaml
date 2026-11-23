@@ -5,6 +5,9 @@ on:
     paths:
       - examples/**
 
+  schedule:
+    - cron: '50 15 * * 2'  # 15:50 UTC Tuesdays
+
 permissions: {}
 
 jobs:
@@ -30,7 +33,11 @@ jobs:
               examples/k8s-5-observe \
               examples/httpbin-demo
             do
-              git diff --quiet "origin/$GITHUB_BASE_REF...HEAD" -- "$charm/" || printf '"%s"\n' "$charm"
+              if [ "$GITHUB_EVENT_NAME" = schedule ] || \
+                ! git diff --quiet "origin/$GITHUB_BASE_REF...HEAD" -- "$charm/"
+              then
+                printf '"%s"\n' "$charm"
+              fi
             done | jq --slurp --compact-output .
           )
           echo "charms=$charms" >> "$GITHUB_OUTPUT"
@@ -41,7 +48,11 @@ jobs:
             for charm in \
               examples/machine-tinyproxy
             do
-              git diff --quiet "origin/$GITHUB_BASE_REF...HEAD" -- "$charm/" || printf '"%s"\n' "$charm"
+              if [ "$GITHUB_EVENT_NAME" = schedule ] || \
+                ! git diff --quiet "origin/$GITHUB_BASE_REF...HEAD" -- "$charm/"
+              then
+                printf '"%s"\n' "$charm"
+              fi
             done | jq --slurp --compact-output .
           )
           echo "charms=$charms" >> "$GITHUB_OUTPUT"
@@ -113,3 +124,14 @@ jobs:
       - name: Run integration tests
         working-directory: ${{ matrix.dir }}
         run: tox -e integration
+
+  open-issue-on-failure-if-scheduled:
+    if: ${{ failure() && github.event_name == 'schedule' }}
+    needs: [machine-examples-integration, k8s-examples-integration]
+    permissions:
+      issues: write
+      actions: read  # for ai-failure-enrich.yaml
+    secrets:
+      # For ai-failure-enrich.yaml -- can only be read in the ai-failure-triage environment.
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+    uses: $/.github/workflows/notify-scheduled-failure.yaml
