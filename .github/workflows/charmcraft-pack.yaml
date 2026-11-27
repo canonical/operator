@@ -21,37 +21,6 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
 
-      - name: Update 'ops' dependency in test charm to latest
-        run: |
-          if [ -z "$CLONE_SHA" ]
-          then
-            ops_source="ops @ git+$GITHUB_SERVER_URL/$GITHUB_REPOSITORY@$GITHUB_SHA#egg=ops"
-          else
-            # If on a PR, we need to reference the PR branch's repo and commit (not the GITHUB_SHA
-            # temporary merge commit), because charmcraft pack does a git checkout which
-            # can't see the temporary merge commit.
-            ops_source="ops @ git+$CLONE_URL@$CLONE_SHA#egg=ops"
-          fi
-          cd examples/httpbin-demo
-          uv add "$ops_source"
-          cat pyproject.toml
-        env:
-          CLONE_URL: ${{ github.event.pull_request.head.repo.clone_url }}
-          CLONE_SHA: ${{ github.event.pull_request.head.sha }}
-
-      - name: Install yq
-        run: sudo snap install yq
-
-      - name: Add 'git' as a build package
-        run: |
-          cd examples/httpbin-demo
-          if yq --exit-status '.parts.charm | has("build-packages")' charmcraft.yaml; then
-            echo "'parts.charm.build-packages' already exists in charmcraft.yaml"
-            exit 1
-          fi
-          yq --inplace '.parts.charm.build-packages = ["git"]' charmcraft.yaml
-          cat charmcraft.yaml
-
       - name: Set up LXD
         uses: canonical/setup-lxd@8c6a87bfb56aa48f3fb9b830baa18562d8bfd4ee  # v1
         with:
@@ -61,9 +30,10 @@ jobs:
         run: sudo snap install charmcraft --classic
 
       - name: Pack the charm
-        run: |
-          cd examples/httpbin-demo
-          charmcraft pack --verbose
+        uses: $/.github/actions/pack-example-charm
+        with:
+          charm-dir: examples/httpbin-demo
+          patch-ops: true
 
       - name: Archive charmcraft logs
         if: failure()

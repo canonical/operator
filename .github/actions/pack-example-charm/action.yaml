@@ -1,0 +1,60 @@
+name: Pack Example Charm
+description: |
+  Packs the specified charm, optionally using Ops from the current commit. The charm must either have no lock file or have an up-to-date lock file. uv and Charmcraft must be available on the runner.
+
+inputs:
+  charm-dir:
+    description: The path of the charm, relative to the repository root.
+    required: true
+  patch-ops:
+    description: Whether to point the charm's 'ops' dependency at the current commit.
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Lock dependencies
+      working-directory: ${{ inputs.charm-dir }}
+      # Not all charms have a lock file. Lock carefully, rejecting a stale file.
+      run: |
+        if [ -f uv.lock ]; then
+          uv lock --check
+        else
+          uv lock
+        fi
+    - name: Point the charm's 'ops' dependency at the current commit
+      if: ${{ inputs.patch-ops == 'true' }}
+      working-directory: ${{ inputs.charm-dir }}
+      env:
+        CLONE_SHA: ${{ github.event.pull_request.head.sha }}
+        CLONE_URL: ${{ github.event.pull_request.head.repo.clone_url }}
+        GITHUB_REPOSITORY: ${{ github.repository }}
+        GITHUB_SERVER_URL: ${{ github.server_url }}
+        GITHUB_SHA: ${{ github.sha }}
+      run: |
+        if [ -z "$CLONE_SHA" ]; then
+          ops_source="ops @ git+$GITHUB_SERVER_URL/$GITHUB_REPOSITORY@$GITHUB_SHA#egg=ops"
+        else
+          # If on a PR, we need to reference the PR branch's repo and commit
+          # (not the GITHUB_SHA temporary merge commit), because 'charmcraft pack'
+          # does a Git checkout which can't see the temporary merge commit.
+          ops_source="ops @ git+$CLONE_URL@$CLONE_SHA#egg=ops"
+        fi
+        uv add "$ops_source"
+        # Tell Charmcraft that Git is required.
+        sudo snap install yq
+        if yq --exit-status '.parts.charm | has("build-packages")' charmcraft.yaml; then
+          echo "'parts.charm.build-packages' already exists in charmcraft.yaml"
+          exit 1
+        fi
+        yq --inplace '.parts.charm.build-packages = ["git"]' charmcraft.yaml
+    - name: Fetch any charm libraries
+      working-directory: ${{ inputs.charm-dir }}
+      run: |
+        if grep -Eq "^charm-libs:" charmcraft.yaml; then
+          charmcraft fetch-libs
+        fi
+    - name: Pack the charm
+      working-directory: ${{ inputs.charm-dir }}
+      run: charmcraft pack --verbose
