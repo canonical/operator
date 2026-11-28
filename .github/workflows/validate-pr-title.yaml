@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     # Dependabot's titles name packages, which the product-name check would
     # flag, and nobody edits them.
-    if: github.event.pull_request.user.type != 'Bot'
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
     env:
       CHANGELOG: >-
         git+https://github.com/canonical/charm-tech-code@882e6185b074bdb5b48dcfe76cf3e7dceb8d0137#subdirectory=changelog
