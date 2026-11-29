@@ -104,11 +104,11 @@ def test_charm_sees_juju_keys_in_every_unit_databag(juju_version: str):
     local = addresses('192.0.2.0', '192.0.2.0/24', juju_version)
     assert seen == {
         'db:local/0': local,
-        'db:remote/0': addresses('203.0.113.0', '203.0.113.0/32', juju_version),
-        'db:remote/1': addresses('203.0.113.1', '203.0.113.1/32', juju_version),
+        'db:remote/0': addresses('203.0.113.1', '203.0.113.1/32', juju_version),
+        'db:remote/1': addresses('203.0.113.2', '203.0.113.2/32', juju_version),
         'cluster:local/0': local,
-        'cluster:local/1': addresses('198.51.100.1', '198.51.100.1/32', juju_version),
-        'cluster:local/2': addresses('198.51.100.2', '198.51.100.2/32', juju_version),
+        'cluster:local/1': addresses('198.51.100.2', '198.51.100.2/32', juju_version),
+        'cluster:local/2': addresses('198.51.100.3', '198.51.100.3/32', juju_version),
         'info:local/0': local,
         # The principal unit is on the same machine as the subordinate.
         'info:remote/0': local,
@@ -237,11 +237,12 @@ def test_remote_and_peer_units_get_distinct_addresses():
     assert len(set(ingress)) == 10
 
 
-def test_unit_id_wraps_at_256():
-    relation = Relation('db', remote_units_data={1: {}, 257: {}})
+def test_addresses_wrap_after_254_units():
+    relation = Relation('db', remote_units_data={i: {} for i in (0, 253, 254)})
     seen = seen_databags(State(relations={relation}))
-    assert seen['db:remote/1'] == seen['db:remote/257']
-    assert seen['db:remote/257']['ingress-address'] == '203.0.113.1'
+    assert seen['db:remote/0']['ingress-address'] == '203.0.113.1'
+    assert seen['db:remote/253']['ingress-address'] == '203.0.113.254'
+    assert seen['db:remote/254'] == seen['db:remote/0']
 
 
 @pytest.mark.parametrize('juju_version', [JUJU_3, JUJU_4])
@@ -257,9 +258,9 @@ def test_values_in_state_win(juju_version: str):
 
     local = addresses('192.0.2.0', '192.0.2.0/24', juju_version)
     assert seen['db:local/0'] == {**local, 'private-address': '10.0.0.5', 'extra': 'kept'}
-    remote = addresses('203.0.113.0', '203.0.113.0/32', juju_version)
+    remote = addresses('203.0.113.1', '203.0.113.1/32', juju_version)
     assert seen['db:remote/0'] == {**remote, 'ingress-address': '10.9.9.9'}
-    peer_1 = addresses('198.51.100.1', '198.51.100.1/32', juju_version)
+    peer_1 = addresses('198.51.100.2', '198.51.100.2/32', juju_version)
     assert seen['cluster:local/1'] == {**peer_1, 'egress-subnets': '10.8.0.0/16'}
 
 

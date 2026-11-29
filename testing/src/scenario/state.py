@@ -702,15 +702,15 @@ class RelationBase:
       ``private-address``), and if it has no egress subnets, there's no
       ``egress-subnets``.
     - For a remote unit in a :class:`Relation`, the address is
-      ``203.0.113.<unit ID>``, with an egress subnet of
-      ``203.0.113.<unit ID>/32``.
+      ``203.0.113.<unit ID + 1>``, with an egress subnet of
+      ``203.0.113.<unit ID + 1>/32``.
     - For a peer unit in a :class:`PeerRelation`, the address is
-      ``198.51.100.<unit ID>``, with an egress subnet of
-      ``198.51.100.<unit ID>/32``.
+      ``198.51.100.<unit ID + 1>``, with an egress subnet of
+      ``198.51.100.<unit ID + 1>/32``.
     - For the remote unit in a :class:`SubordinateRelation`, the values are the
       same as this unit's, because the principal unit is on the same machine.
 
-    The unit ID wraps at 256, and a unit gets the same address in every
+    The addresses wrap after 254 units, and a unit gets the same address in every
     relation. A value in the state always wins, so to give a unit a different
     address, put the key in that unit's databag::
 

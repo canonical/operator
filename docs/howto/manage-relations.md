@@ -375,9 +375,9 @@ these keys that the databag doesn't have:
 - This unit's addresses come from the `Network` for the relation's endpoint in
   `State.networks`, or from the default `Network`. The databag and
   `network-get` give the same address.
-- A remote unit's address is `203.0.113.<unit ID>`.
-- A peer unit's address is `198.51.100.<unit ID>`.
-- The unit ID wraps at 256, and a unit has the same address in every relation.
+- A remote unit's address is `203.0.113.<unit ID + 1>`.
+- A peer unit's address is `198.51.100.<unit ID + 1>`.
+- The addresses wrap after 254 units, and a unit has the same address in every relation.
 - The remote unit in a `SubordinateRelation` has the same addresses as this
   unit, because the principal unit is on the same machine.
 

@@ -97,12 +97,13 @@ def remote_unit_keys(
     The principal unit of a subordinate is on the same machine, so it has the
     same addresses as this unit. Other units get an address made up from the
     unit ID, from one documentation range for peers and another for remote
-    units. The unit ID wraps at 256.
+    units. The last octet is the unit ID plus one, wrapping after 254 units,
+    so that it's never the network (``.0``) or broadcast (``.255``) address.
     """
     if isinstance(relation, SubordinateRelation):
         return local_unit_keys(state, relation.endpoint, juju_version)
     network = _PEER_UNIT_NETWORK if isinstance(relation, PeerRelation) else _REMOTE_UNIT_NETWORK
-    address = f'{network}.{unit_id % 256}'
+    address = f'{network}.{unit_id % 254 + 1}'
     return juju_managed_keys(
         juju_version, ingress_addresses=[address], egress_subnets=[f'{address}/32']
     )

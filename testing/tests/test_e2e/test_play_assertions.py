@@ -97,15 +97,15 @@ def test_relation_data_access(mycharm: type[ops.CharmBase]):
         assert remote_units_data == {
             'karlos/0': {
                 'foo': 'bar',
-                'egress-subnets': '203.0.113.0/32',
-                'ingress-address': '203.0.113.0',
-                'private-address': '203.0.113.0',
-            },
-            'karlos/1': {
-                'baz': 'qux',
                 'egress-subnets': '203.0.113.1/32',
                 'ingress-address': '203.0.113.1',
                 'private-address': '203.0.113.1',
+            },
+            'karlos/1': {
+                'baz': 'qux',
+                'egress-subnets': '203.0.113.2/32',
+                'ingress-address': '203.0.113.2',
+                'private-address': '203.0.113.2',
             },
         }
 

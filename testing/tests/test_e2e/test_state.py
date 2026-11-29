@@ -181,12 +181,12 @@ def test_relation_get(mycharm: type[CharmBase]):
         for unit in rel.units:
             if unit is charm.unit:
                 continue
-            unit_id = unit.name.split('/')[-1]
+            octet = int(unit.name.split('/')[-1]) + 1
             # Juju writes each unit's addresses to its databag.
             juju_keys = {
-                'egress-subnets': f'203.0.113.{unit_id}/32',
-                'ingress-address': f'203.0.113.{unit_id}',
-                'private-address': f'203.0.113.{unit_id}',
+                'egress-subnets': f'203.0.113.{octet}/32',
+                'ingress-address': f'203.0.113.{octet}',
+                'private-address': f'203.0.113.{octet}',
             }
             if unit.name == 'remote/1':
                 assert dict(rel.data[unit]) == {'e': 'f', **juju_keys}
