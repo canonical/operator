@@ -658,6 +658,18 @@ def _next_relation_id(*, update: bool = True):
     return cur
 
 
+# Unit databags no longer default to these keys: they're overlaid when the
+# charm reads a databag (see ``RelationBase``). The constant stays because
+# pytest-interface-tester imports it to strip the Juju-managed keys before
+# checking a databag, and only uses the key names.
+_DEFAULT_IP = '192.0.2.0'
+_DEFAULT_JUJU_DATABAG: dict[str, str] = {
+    'egress-subnets': _DEFAULT_IP,
+    'ingress-address': _DEFAULT_IP,
+    'private-address': _DEFAULT_IP,
+}
+
+
 # Unlike the other state classes in this module, ``RelationBase`` (and its
 # subclasses) still uses the dataclass-generated ``__init__``. This means the
 # init signature and the attribute type are the same annotation, so we can't
