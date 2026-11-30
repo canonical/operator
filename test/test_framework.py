@@ -1286,6 +1286,17 @@ class TestFramework:
         prefixed = notifier.on['db']
         assert copy.copy(prefixed).relation_changed.event_kind == 'db_relation_changed'
 
+    def test_prefixed_events_name_starting_with_underscore(self, request: pytest.FixtureRequest):
+        class MyEvents(ops.ObjectEvents):
+            db__private = ops.EventSource(ops.EventBase)
+
+        class MyNotifier(ops.Object):
+            on = MyEvents()
+
+        framework = create_framework(request)
+        notifier = MyNotifier(framework, 'notifier')
+        assert notifier.on['db']._private.event_kind == 'db__private'
+
 
 MutableTypesTestCase = tuple[
     typing.Callable[[], typing.Any],  # Called to get operand A.

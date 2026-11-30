@@ -511,9 +511,9 @@ class PrefixedEvents:
         self._prefix = key.replace('-', '_') + '_'
 
     def __getattr__(self, name: str) -> BoundEvent:
-        if name.startswith('_'):
-            # Looking up our own private attributes (as copy and pickle do
-            # before __init__ has run) must not recurse.
+        if '_prefix' not in self.__dict__:
+            # Looking up attributes (as copy and pickle do) before __init__
+            # has run must not recurse through self._emitter and self._prefix.
             raise AttributeError(name)
         return getattr(self._emitter, self._prefix + name)
 
