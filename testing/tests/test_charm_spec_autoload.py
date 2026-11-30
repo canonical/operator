@@ -410,6 +410,21 @@ class TestExtensions:
             # No extension data merged, but the charm still loads.
             assert spec.meta['name'] == 'my-app'
 
+    def test_unknown_extension_warning_points_at_the_context(self, tmp_path: Path):
+        with create_tempcharm(
+            tmp_path,
+            meta={
+                'type': 'charm',
+                'name': 'my-app',
+                'summary': 'foo',
+                'description': 'foo',
+                'extensions': ['nonexistent-extension'],
+            },
+        ) as charm:
+            with pytest.warns(UserWarning, match='Unknown charmcraft extension') as record:
+                Context(charm)
+            assert record[0].filename == __file__
+
     def test_extension_stripped_from_meta(self, tmp_path: Path):
         """The 'extensions' key should not remain in the loaded meta."""
         with create_tempcharm(

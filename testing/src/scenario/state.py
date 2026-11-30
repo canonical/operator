@@ -2249,12 +2249,15 @@ def _is_valid_charmcraft_25_metadata(meta: dict[str, Any]):
 _EXTENSION_PROTECTED_FIELDS = frozenset({'assumes', 'containers', 'resources', 'peers'})
 
 
-def _apply_extensions(meta: dict[str, Any], extensions: list[str]) -> None:
+def _apply_extensions(meta: dict[str, Any], extensions: list[str], *, stacklevel: int = 1) -> None:
     """Merge charmcraft extension defaults into the charm metadata in place.
 
     Extension defaults are applied first, then the local charmcraft.yaml
     values are merged on top, simulating what ``charmcraft expand-extensions``
     does.
+
+    ``stacklevel`` is passed on to the unknown-extension warning, counting
+    from the caller, so that each caller can point it at the user's code.
 
     Raises:
         ValueError: if the local charmcraft.yaml defines keys that overlap
@@ -2271,7 +2274,7 @@ def _apply_extensions(meta: dict[str, Any], extensions: list[str]) -> None:
             warnings.warn(
                 f'Unknown charmcraft extension {ext_name!r}; ignoring. '
                 "Ensure you're running the latest ops, and open an issue if this persists.",
-                stacklevel=2,
+                stacklevel=stacklevel + 1,
             )
             continue
 
@@ -2389,7 +2392,9 @@ class _CharmSpec(Generic[_CharmTypeCo]):
         # Apply charmcraft extensions before extracting config/actions.
         extensions = meta.pop('extensions', None)
         if extensions:
-            _apply_extensions(meta, extensions)
+            # The user's code called Context(), which called autoload(), which
+            # called this.
+            _apply_extensions(meta, extensions, stacklevel=4)
 
         config = meta.pop('config', None)
         actions = meta.pop('actions', None)

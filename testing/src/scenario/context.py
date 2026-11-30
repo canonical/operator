@@ -830,7 +830,8 @@ class Context(Generic[CharmType]):
             extensions = meta.pop('extensions', None)
             if extensions:
                 _check_extensions_allow(extensions, actions=actions, config=config)
-                _apply_extensions(meta, extensions)
+                # Point any warning at the code that created the Context.
+                _apply_extensions(meta, extensions, stacklevel=2)
             actions = copy.deepcopy(actions) if actions is not None else meta.pop('actions', None)
             config = copy.deepcopy(config) if config is not None else meta.pop('config', None)
             spec = _CharmSpec(charm_type=charm_type, meta=meta, actions=actions, config=config)

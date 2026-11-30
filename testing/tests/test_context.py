@@ -457,9 +457,11 @@ def test_init_with_charmcraft_yaml_extensions_and_different_protected_field(
 def test_init_with_unknown_extension_and_explicit_config():
     charmcraft_yaml = {'name': 'foo', 'extensions': ['not-an-extension']}
     config = {'options': {'match': {'type': 'string', 'default': 'darcy'}}}
-    with pytest.warns(UserWarning, match='Unknown charmcraft extension'):
+    with pytest.warns(UserWarning, match='Unknown charmcraft extension') as record:
         spec = Context(MyCharm, charmcraft_yaml, config=config)._charm_spec
     assert spec.config == config
+    # The warning points at the code that created the Context.
+    assert record[0].filename == __file__
 
 
 def test_init_with_full_charmcraft_yaml_as_meta_and_explicit_config():
