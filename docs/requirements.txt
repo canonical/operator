@@ -33,4 +33,4 @@ sphinx-llm~=0.4
 # Vale dependencies
 # Vale checks .rst files with the rst2html command, which comes from docutils
 # (a Sphinx dependency).
-vale==3.13.0.0
+vale==3.27.0.0
