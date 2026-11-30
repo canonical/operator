@@ -1562,6 +1562,19 @@ class TestStoredState:
         assert all(type(item) is dict for item in items._under)
         framework.commit()
 
+    def test_set_default_with_stored_value(self, request: pytest.FixtureRequest):
+        framework = create_framework(request)
+
+        class SomeObject(ops.Object):
+            _stored = ops.StoredState()
+
+        obj = SomeObject(framework, '1')
+        obj._stored.inner = {'a': 1}
+        obj._stored.set_default(other=obj._stored.inner)
+        other: typing.Any = obj._stored.other
+        assert type(other._under) is dict
+        framework.commit()
+
     def test_mutable_types(self, tmp_path: pathlib.Path):
         def _assert_equal(a: typing.Any, b: typing.Any):
             assert a == b

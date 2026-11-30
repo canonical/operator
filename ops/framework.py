@@ -1222,7 +1222,7 @@ class BoundStoredState:
         """Set the value of any given key if it has not already been set."""
         for k, v in kwargs.items():
             if k not in self._data:
-                self._data[k] = v
+                self._data[k] = _unwrap_stored(self._data, v)
 
 
 class StoredState:
