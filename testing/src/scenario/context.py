@@ -84,12 +84,14 @@ def _check_extensions_allow(
         if config is not None and _charmcraft_extensions.CONFIG.get(ext_name):
             raise ValueError(
                 f'Cannot specify config separately when the {ext_name!r} extension '
-                "provides config; put the options in the charm metadata's 'config' section"
+                "provides config; put the options in the charm metadata's 'config' section, "
+                'leaving out any the extension already provides'
             )
         if actions is not None and _charmcraft_extensions.ACTIONS.get(ext_name):
             raise ValueError(
                 f'Cannot specify actions separately when the {ext_name!r} extension '
-                "provides actions; put them in the charm metadata's 'actions' section"
+                "provides actions; put them in the charm metadata's 'actions' section, "
+                'leaving out any the extension already provides'
             )
 
 
