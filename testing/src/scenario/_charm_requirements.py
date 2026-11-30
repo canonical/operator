@@ -25,8 +25,9 @@ environment has to make the test's own ``ops`` importable. This module only
 makes sure the charm's copies can't shadow it.
 
 Charms that use an extension, such as ``flask-framework``, aren't supported:
-the extension adds parts that aren't in ``charmcraft.yaml``. Nor are charms
-with more than one part that installs Python dependencies.
+the extension adds parts that aren't in ``charmcraft.yaml``, and this module
+doesn't expand extensions. Charms with more than one part that installs
+Python dependencies aren't supported either.
 
 A part's override scripts, such as ``override-build``, aren't run, so
 anything they install is missing from the environment.
@@ -41,8 +42,8 @@ import shlex
 import shutil
 import subprocess
 import sys
-from collections.abc import Mapping, Sequence
-from typing import Any, cast
+from collections.abc import Iterator, Mapping, Sequence
+from typing import cast
 
 import yaml
 
@@ -50,11 +51,9 @@ import yaml
 _SUPPORTED_PLUGINS = ('python', 'uv')
 # Plugins that are charmcraft's, but that dependencies can't be found for.
 _UNSUPPORTED_PLUGINS = ('poetry', 'reactive')
-# Plugins that don't install Python dependencies, so are skipped when looking
-# for the part that does: craft-parts' built-in plugins, apart from the Python
-# ones above and the ones charmcraft unregisters (colcon and ruby). A part using
-# any other plugin might install Python dependencies, so the charm is refused
-# rather than given an environment that could be missing some.
+# craft-parts' built-in plugins that don't install Python dependencies, so are
+# skipped. Any other plugin, including the ones charmcraft unregisters (colcon
+# and ruby), might install some, so the charm is refused.
 _OTHER_PLUGINS = (
     'ant', 'autotools', 'bazel', 'cargo-use', 'cmake', 'dotnet', 'dump', 'go', 'go-use',
     'gradle', 'gradle-use', 'jlink', 'make', 'maven', 'maven-use', 'meson', 'nil', 'npm',
@@ -62,13 +61,12 @@ _OTHER_PLUGINS = (
 )  # fmt: skip
 
 # The charm's environment never has these installed: the test's own are used.
-# ops-tracing pins an exact ops version, so it has to match the test's ops too.
+# ops-scenario and ops-tracing pin an exact ops version, so they have to match
+# the test's ops too.
 _OPS_DISTRIBUTIONS = ('ops', 'ops-scenario', 'ops-tracing')
 
-_URL_CREDENTIALS = re.compile(
-    r'(?P<scheme>[a-z][a-z0-9+.-]*://)(?P<user>[^/@:\s]*)(?P<password>:[^/@\s]*)?@',
-    re.IGNORECASE,
-)
+# Both ways a charm can end up with the charm plugin give the same advice.
+_CHARM_PLUGIN_ADVICE = 'deprecated charm plugin. Move the charm to the uv or python plugin.'
 
 
 class _RequirementsError(Exception):
@@ -116,9 +114,9 @@ def install_charm_requirements(charm_root: pathlib.Path, python: pathlib.Path) -
     if requirements.args:
         install = _pip(python, 'install', '--no-deps', *requirements.args)
         _run(install, cwd=requirements.directory)
-        # Before ops is removed, which deliberately leaves dependencies missing.
-        if requirements.check:
-            _run(_pip(python, 'check'))
+    # Before ops is removed, which deliberately leaves dependencies missing.
+    if requirements.check:
+        _run(_pip(python, 'check'))
     _run(_pip(python, 'uninstall', *_OPS_DISTRIBUTIONS))
 
 
@@ -148,10 +146,11 @@ def _pip(python: pathlib.Path, command: str, *args: str) -> list[str]:
     # pip check's report is its normal output, so --quiet would hide why it failed.
     quiet = [] if command == 'check' else ['--quiet']
     if uv := shutil.which('uv'):
+        # uv pip only accepts --python after the command, and warns on --yes for uninstall.
         return [uv, 'pip', command, *quiet, '--python', str(python), *args]
-    # pip only accepts --python before the command.
-    pip = [sys.executable, '-m', 'pip', '--python', str(python), command, *quiet]
-    return [*pip, '--yes', *args] if command == 'uninstall' else [*pip, *args]
+    # pip only accepts --python before the command, and requires --yes for uninstall.
+    yes = ['--yes'] if command == 'uninstall' else []
+    return [sys.executable, '-m', 'pip', '--python', str(python), command, *quiet, *yes, *args]
 
 
 def _run(cmd: Sequence[str], cwd: pathlib.Path | None = None) -> None:
@@ -159,7 +158,7 @@ def _run(cmd: Sequence[str], cwd: pathlib.Path | None = None) -> None:
     result = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd)
     if result.returncode != 0:
         # pip writes some failures, such as pip check's, to stdout rather than stderr.
-        output = '\n'.join(o.strip() for o in (result.stderr, result.stdout) if o.strip())
+        output = '\n'.join(s for o in (result.stderr, result.stdout) if (s := o.strip()))
         command = shlex.join(_redact(arg) for arg in cmd)
         raise _RequirementsError(f'`{command}` failed:\n{output}\n')
 
@@ -175,7 +174,12 @@ def _redact(arg: str) -> str:
             return f'{match["scheme"]}****@'
         return f'{match["scheme"]}{match["user"]}:****@'
 
-    return _URL_CREDENTIALS.sub(replace, arg)
+    return re.sub(
+        r'(?P<scheme>[a-z][a-z0-9+.-]*://)(?P<user>[^/@:\s]*)(?P<password>:[^/@\s]*)?@',
+        replace,
+        arg,
+        flags=re.IGNORECASE,
+    )
 
 
 def charm_requirements(charm_root: pathlib.Path) -> _Requirements:
@@ -194,7 +198,7 @@ def charm_requirements(charm_root: pathlib.Path) -> _Requirements:
     return _Requirements(directory, _python_requirements(path, directory, part), check=True)
 
 
-def detect_plugin(charm_root: pathlib.Path) -> tuple[str, Mapping[str, Any]]:
+def detect_plugin(charm_root: pathlib.Path) -> tuple[str, Mapping[str, object]]:
     """Find the charm's build plugin, and the ``charmcraft.yaml`` part that uses it.
 
     Raises:
@@ -206,52 +210,47 @@ def detect_plugin(charm_root: pathlib.Path) -> tuple[str, Mapping[str, Any]]:
     """
     path = charm_root / 'charmcraft.yaml'
     try:
-        charmcraft: Any = yaml.safe_load(path.read_text()) or {}
+        charmcraft: object = yaml.safe_load(path.read_text()) or {}
     except FileNotFoundError:
         raise _RequirementsError(f'{charm_root} has no charmcraft.yaml.') from None
     except (OSError, yaml.YAMLError) as e:
         raise _RequirementsError(f'Could not read {path}: {e}') from None
     if not isinstance(charmcraft, dict):
         raise _RequirementsError(f'{path} is not a mapping.')
-    charmcraft = cast('dict[str, Any]', charmcraft)
+    charmcraft = cast('dict[str, object]', charmcraft)
     if extensions := charmcraft.get('extensions'):
-        # The extension adds or changes the charm part, and its plugin
-        # depends on the base.
+        names = cast('list[object]', extensions) if isinstance(extensions, list) else [extensions]
+        # The extension adds or changes the charm part, and its plugin depends on the base.
         raise _RequirementsError(
-            f'{path} uses the {", ".join(map(str, extensions))} extension, which adds '
+            f'{path} uses the {", ".join(map(str, names))} extension, which adds '
             "parts that aren't in charmcraft.yaml."
         )
-    parts: Any = charmcraft.get('parts')
+    parts = charmcraft.get('parts')
     if not parts:
-        raise _RequirementsError(
-            f'{path} has no parts, so it uses the deprecated charm plugin. '
-            'Move the charm to the uv or python plugin.'
-        )
+        raise _RequirementsError(f'{path} has no parts, so it uses the {_CHARM_PLUGIN_ADVICE}')
     if not isinstance(parts, dict):
         raise _RequirementsError(f"'parts' in {path} is not a mapping.")
-    return _python_part(path, cast('dict[str, Any]', parts))
+    return _python_part(path, cast('dict[str, object]', parts))
 
 
-def _python_part(path: pathlib.Path, parts: dict[str, Any]) -> tuple[str, Mapping[str, Any]]:
+def _python_part(path: pathlib.Path, parts: dict[str, object]) -> tuple[str, Mapping[str, object]]:
     """The one part that installs Python dependencies, and its plugin.
 
     Every part is checked, because charmcraft builds them all.
     """
-    found: list[tuple[str, str, Mapping[str, Any]]] = []
+    found: list[tuple[str, str, Mapping[str, object]]] = []
     unknown: list[str] = []
     for name, part in parts.items():
-        # A part with no keys at all is null in YAML.
-        part = cast('dict[str, Any]', {} if part is None else part)
+        if part is None:  # A part with no keys at all is null in YAML.
+            part = {}
         if not isinstance(part, dict):
             raise _RequirementsError(f'Part {name!r} in {path} is not a mapping.')
-        plugin = part.get('plugin', name)
+        part = cast('dict[str, object]', part)
+        plugin = part.get('plugin', name)  # A part's plugin defaults to its key.
         if plugin in _SUPPORTED_PLUGINS:
             found.append((name, plugin, part))
         elif plugin == 'charm':
-            raise _RequirementsError(
-                f'Part {name!r} in {path} uses the deprecated charm plugin. '
-                'Move the charm to the uv or python plugin.'
-            )
+            raise _RequirementsError(f'Part {name!r} in {path} uses the {_CHARM_PLUGIN_ADVICE}')
         elif plugin in _UNSUPPORTED_PLUGINS:
             raise _RequirementsError(
                 f"Part {name!r} in {path} uses the {plugin} plugin, which isn't supported."
@@ -268,13 +267,13 @@ def _python_part(path: pathlib.Path, parts: dict[str, Any]) -> tuple[str, Mappin
         raise _RequirementsError(
             f'More than one part in {path} installs Python dependencies: {names}.'
         )
-    if found:
-        _, plugin, part = found[0]
-        return plugin, part
-    raise _RequirementsError(f'No part in {path} uses the python or uv plugin.')
+    if not found:
+        raise _RequirementsError(f'No part in {path} uses the python or uv plugin.')
+    _, plugin, part = found[0]
+    return plugin, part
 
 
-def _build_directory(charm_root: pathlib.Path, part: Mapping[str, Any]) -> pathlib.Path:
+def _build_directory(charm_root: pathlib.Path, part: Mapping[str, object]) -> pathlib.Path:
     """Where charmcraft builds the part: its ``source``, or the ``source-subdir`` in it.
 
     A ``source`` may lead out of the charm, up to the root of the git repository
@@ -306,20 +305,19 @@ def _repository_root(charm_root: pathlib.Path) -> pathlib.Path:
 
 
 def _python_requirements(
-    path: pathlib.Path, directory: pathlib.Path, part: Mapping[str, Any]
+    path: pathlib.Path, directory: pathlib.Path, part: Mapping[str, object]
 ) -> tuple[str, ...]:
     """The arguments charmcraft's ``python`` plugin passes to ``pip install --no-deps``."""
     constraints = _list(path, part, 'python-constraints')
     requirements = _list(path, part, 'python-requirements')
     packages = _list(path, part, 'python-packages')
-    for name, kind in [(c, 'constraints') for c in constraints] + [
-        (r, 'requirements') for r in requirements
-    ]:
-        if not (directory / name).is_file():
-            raise _RequirementsError(
-                f'The python plugin lists {name} as a {kind} file, but there is no '
-                f'{directory / name}.'
-            )
+    for kind, names in ('constraints', constraints), ('requirements', requirements):
+        for name in names:
+            file = directory / name
+            if not file.is_file():
+                raise _RequirementsError(
+                    f'The python plugin lists {name} as a {kind} file, but there is no {file}.'
+                )
     return (
         *(f'--constraint={name}' for name in constraints),
         *(f'--requirement={name}' for name in requirements),
@@ -327,29 +325,29 @@ def _python_requirements(
     )
 
 
-def _list(path: pathlib.Path, part: Mapping[str, Any], key: str) -> list[str]:
+def _list(path: pathlib.Path, part: Mapping[str, object], key: str) -> list[str]:
     """A list option of the part."""
     value = part.get(key, [])
     if not isinstance(value, list):
         raise _RequirementsError(f'{key!r} in {path} is not a list.')
-    return [str(item) for item in cast('list[Any]', value)]
+    return [str(item) for item in cast('list[object]', value)]
 
 
 def _uv_requirements(
-    path: pathlib.Path, directory: pathlib.Path, part: Mapping[str, Any]
+    path: pathlib.Path, directory: pathlib.Path, part: Mapping[str, object]
 ) -> tuple[str, ...]:
     """The requirements ``uv export`` gives from the charm's lockfile."""
     extras = _list(path, part, 'uv-extras')
     groups = _list(path, part, 'uv-groups')
     if not (directory / 'uv.lock').exists():
         raise _RequirementsError(
-            f'{directory} is built with the uv plugin but has no uv.lock. Run `uv lock` in it.'
+            f'{directory} is built with the uv plugin but has no uv.lock. Run `uv lock` there.'
         )
     uv = shutil.which('uv')
     if uv is None:
         raise _RequirementsError(
-            "uv is not on PATH, and it's needed to export the requirements from the "
-            "charm's uv.lock. Install uv (https://docs.astral.sh/uv/)."
+            f'{directory} uses the uv plugin, but uv is not on PATH. '
+            'Install uv (https://docs.astral.sh/uv/).'
         )
     cmd = [
         uv,
@@ -367,9 +365,9 @@ def _uv_requirements(
         '--no-editable',
         # charmcraft passes `--no-install-project`: the charm's code is copied, not installed.
         '--no-emit-project',
-        *(arg for name in _OPS_DISTRIBUTIONS for arg in ('--no-emit-package', name)),
-        *(arg for extra in extras for arg in ('--extra', extra)),
-        *(arg for group in groups for arg in ('--group', group)),
+        *(f'--no-emit-package={name}' for name in _OPS_DISTRIBUTIONS),
+        *(f'--extra={extra}' for extra in extras),
+        *(f'--group={group}' for group in groups),
     ]
     result = subprocess.run(cmd, capture_output=True, text=True, cwd=directory)
     if result.returncode != 0:
@@ -377,13 +375,22 @@ def _uv_requirements(
         if '--locked' in output or 'needs to be updated' in output:
             raise _RequirementsError(
                 f'The uv.lock in {directory} is out of date with its pyproject.toml. '
-                'Run `uv lock` in it.'
+                'Run `uv lock` there.'
             )
         raise _RequirementsError(f'`uv export` failed in {directory}:\n{output}\n')
-    # Each line is one requirement, with any path relative to the directory.
-    return tuple(
-        arg
-        for line in result.stdout.splitlines()
-        if line.strip() and not line.lstrip().startswith('#')
-        for arg in (shlex.split(line) if line.startswith('-') else [line.strip()])
-    )
+    return tuple(_parse_requirements(result.stdout))
+
+
+def _parse_requirements(requirements: str) -> Iterator[str]:
+    """The pip arguments in ``uv export``'s requirements-txt output.
+
+    Each line is one requirement, with any path relative to the directory.
+    """
+    for line in requirements.splitlines():
+        line = line.strip()
+        if not line or line.startswith('#'):
+            continue
+        if line.startswith('-'):
+            yield from shlex.split(line)
+        else:
+            yield line

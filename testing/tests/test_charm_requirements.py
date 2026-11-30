@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import pathlib
+import re
 import shlex
 import shutil
 import subprocess
@@ -14,53 +15,56 @@ import textwrap
 import zipfile
 
 import pytest
+import yaml
 from scenario import _charm_requirements
 from scenario._charm_requirements import _RequirementsError
 
 
-def _charmcraft(root: pathlib.Path, text: str) -> pathlib.Path:
+def _write_charmcraft_yaml(root: pathlib.Path, charmcraft_yaml: dict[str, object]) -> pathlib.Path:
     root.mkdir(parents=True, exist_ok=True)
-    (root / 'charmcraft.yaml').write_text(textwrap.dedent(text))
+    # Some tests depend on the order of the parts, so keep the dict's order.
+    (root / 'charmcraft.yaml').write_text(yaml.safe_dump(charmcraft_yaml, sort_keys=False))
     return root
 
 
 @pytest.mark.parametrize('plugin', ['python', 'uv'])
 def test_detects_the_plugin_from_charmcraft_yaml(tmp_path: pathlib.Path, plugin: str):
-    root = _charmcraft(
+    root = _write_charmcraft_yaml(
         tmp_path,
-        f"""
-        type: charm
-        parts:
-          deps:
-            plugin: nil
-          charm:
-            plugin: {plugin}
-            source: .
-            {plugin}-extra: x
-        """,
+        {
+            'type': 'charm',
+            'parts': {
+                'deps': {'plugin': 'nil'},
+                'charm': {'plugin': plugin, 'source': '.', f'{plugin}-extra': 'x'},
+            },
+        },
     )
     detected, part = _charm_requirements.detect_plugin(root)
     assert detected == plugin
     assert part[f'{plugin}-extra'] == 'x'
 
 
-CHARM_PLUGIN_ERROR = r'deprecated charm plugin\. Move the charm to the uv or python plugin\.'
+CHARM_PLUGIN_ERROR = re.escape(_charm_requirements._CHARM_PLUGIN_ADVICE)
 
 
 def test_the_charm_plugin_is_an_error(tmp_path: pathlib.Path):
-    root = _charmcraft(tmp_path, 'parts:\n  deps:\n    plugin: nil\n  build:\n    plugin: charm\n')
+    root = _write_charmcraft_yaml(
+        tmp_path, {'parts': {'deps': {'plugin': 'nil'}, 'build': {'plugin': 'charm'}}}
+    )
     with pytest.raises(_RequirementsError, match=rf"Part 'build'.*{CHARM_PLUGIN_ERROR}"):
         _charm_requirements.detect_plugin(root)
 
 
 def test_a_part_named_charm_with_no_plugin_is_the_charm_plugin(tmp_path: pathlib.Path):
-    root = _charmcraft(tmp_path, 'parts:\n  charm:\n    charm-requirements: [reqs.txt]\n')
+    root = _write_charmcraft_yaml(
+        tmp_path, {'parts': {'charm': {'charm-requirements': ['reqs.txt']}}}
+    )
     with pytest.raises(_RequirementsError, match=rf"Part 'charm'.*{CHARM_PLUGIN_ERROR}"):
         _charm_requirements.detect_plugin(root)
 
 
 def test_charmcraft_yaml_with_no_parts_is_the_charm_plugin(tmp_path: pathlib.Path):
-    root = _charmcraft(tmp_path, 'type: charm\nname: x\n')
+    root = _write_charmcraft_yaml(tmp_path, {'type': 'charm', 'name': 'x'})
     (root / 'uv.lock').write_text('')
     with pytest.raises(_RequirementsError, match=rf'has no parts.*{CHARM_PLUGIN_ERROR}'):
         _charm_requirements.detect_plugin(root)
@@ -73,20 +77,23 @@ def test_no_charmcraft_yaml_is_an_error(tmp_path: pathlib.Path):
         _charm_requirements.detect_plugin(tmp_path)
 
 
-@pytest.mark.parametrize('parts', ['', 'parts:\n  charm:\n    build-snaps: [rustup]\n'])
-def test_an_extension_is_an_error(tmp_path: pathlib.Path, parts: str):
+@pytest.mark.parametrize('parts', [{}, {'parts': {'charm': {'build-snaps': ['rustup']}}}])
+def test_an_extension_is_an_error(tmp_path: pathlib.Path, parts: dict[str, object]):
     # The extension's part sets the plugin, which depends on the base.
-    root = _charmcraft(tmp_path, f'base: ubuntu@26.04\nextensions: [flask-framework]\n{parts}')
+    root = _write_charmcraft_yaml(
+        tmp_path, {'base': 'ubuntu@26.04', 'extensions': ['flask-framework'], **parts}
+    )
     with pytest.raises(_RequirementsError, match=r'uses the flask-framework extension'):
         _charm_requirements.detect_plugin(root)
 
 
 @pytest.mark.parametrize('name', ['charm', 'deps'])
 def test_an_extension_with_a_uv_part_is_an_error(tmp_path: pathlib.Path, name: str):
-    # charmcraft rejects a customised charm part, and adds its own charm part
-    # alongside a part with another name.
-    root = _charmcraft(
-        tmp_path, f'extensions: [flask-framework]\nparts:\n  {name}:\n    plugin: uv\n'
+    # A uv part doesn't make an extension supported, whatever it's called.
+    # charmcraft rejects a part named charm, because the extension defines that
+    # part, and adds the extension's charm part next to a part with any other name.
+    root = _write_charmcraft_yaml(
+        tmp_path, {'extensions': ['flask-framework'], 'parts': {name: {'plugin': 'uv'}}}
     )
     with pytest.raises(_RequirementsError, match=r'uses the flask-framework extension'):
         _charm_requirements.detect_plugin(root)
@@ -94,15 +101,15 @@ def test_an_extension_with_a_uv_part_is_an_error(tmp_path: pathlib.Path, name: s
 
 @pytest.mark.parametrize('order', [('python', 'charm'), ('charm', 'python')])
 def test_every_part_is_checked(tmp_path: pathlib.Path, order: tuple[str, str]):
-    parts = ''.join(f'  {plugin}-part:\n    plugin: {plugin}\n' for plugin in order)
-    root = _charmcraft(tmp_path, f'parts:\n{parts}')
+    parts = {f'{plugin}-part': {'plugin': plugin} for plugin in order}
+    root = _write_charmcraft_yaml(tmp_path, {'parts': parts})
     with pytest.raises(_RequirementsError, match=CHARM_PLUGIN_ERROR):
         _charm_requirements.detect_plugin(root)
 
 
 def test_more_than_one_python_part_is_an_error(tmp_path: pathlib.Path):
-    root = _charmcraft(
-        tmp_path, 'parts:\n  charm:\n    plugin: uv\n  extra:\n    plugin: python\n'
+    root = _write_charmcraft_yaml(
+        tmp_path, {'parts': {'charm': {'plugin': 'uv'}, 'extra': {'plugin': 'python'}}}
     )
     with pytest.raises(_RequirementsError, match=r'More than one part .*charm \(uv\), extra'):
         _charm_requirements.detect_plugin(root)
@@ -110,25 +117,29 @@ def test_more_than_one_python_part_is_an_error(tmp_path: pathlib.Path):
 
 @pytest.mark.parametrize('plugin', ['poetry', 'reactive'])
 def test_unsupported_plugins_are_an_error(tmp_path: pathlib.Path, plugin: str):
-    root = _charmcraft(tmp_path, f'parts:\n  charm:\n    plugin: {plugin}\n')
+    root = _write_charmcraft_yaml(tmp_path, {'parts': {'charm': {'plugin': plugin}}})
     with pytest.raises(_RequirementsError, match=rf"the {plugin} plugin, which isn't supported"):
         _charm_requirements.detect_plugin(root)
 
 
 @pytest.mark.parametrize('plugin', ['flask-framework', 'ruby', 'colcon'])
-@pytest.mark.parametrize('python_plugin', ['', '  deps:\n    plugin: uv\n'])
-def test_unknown_plugin_is_refused(tmp_path: pathlib.Path, python_plugin: str, plugin: str):
+@pytest.mark.parametrize('python_part', [{}, {'deps': {'plugin': 'uv'}}])
+def test_unknown_plugin_is_refused(
+    tmp_path: pathlib.Path, python_part: dict[str, object], plugin: str
+):
     # Even next to a Python part: the unknown one might install dependencies too.
-    root = _charmcraft(
+    root = _write_charmcraft_yaml(
         tmp_path,
-        f'parts:\n{python_plugin}  web:\n    plugin: {plugin}\n  files:\n    plugin: dump\n',
+        {'parts': {**python_part, 'web': {'plugin': plugin}, 'files': {'plugin': 'dump'}}},
     )
     with pytest.raises(_RequirementsError, match=rf'dependencies: web \({plugin}\)\.$'):
         _charm_requirements.detect_plugin(root)
 
 
 def test_other_craft_parts_plugins_are_skipped(tmp_path: pathlib.Path):
-    root = _charmcraft(tmp_path, 'parts:\n  deps:\n    plugin: uv\n  java:\n    plugin: maven\n')
+    root = _write_charmcraft_yaml(
+        tmp_path, {'parts': {'deps': {'plugin': 'uv'}, 'java': {'plugin': 'maven'}}}
+    )
     plugin, _ = _charm_requirements.detect_plugin(root)
     assert plugin == 'uv'
 
@@ -143,24 +154,26 @@ def test_other_craft_parts_plugins_are_skipped(tmp_path: pathlib.Path):
     ],
 )
 def test_a_malformed_charmcraft_yaml_is_an_error(tmp_path: pathlib.Path, text: str, error: str):
-    root = _charmcraft(tmp_path, text)
+    (tmp_path / 'charmcraft.yaml').write_text(text)
     with pytest.raises(_RequirementsError, match=error):
-        _charm_requirements.detect_plugin(root)
+        _charm_requirements.detect_plugin(tmp_path)
 
 
 def test_python_plugin_requirements(tmp_path: pathlib.Path):
-    root = _charmcraft(
+    root = _write_charmcraft_yaml(
         tmp_path,
-        """
-        parts:
-          charm:
-            plugin: python
-            source: .
-            source-subdir: src dir
-            python-requirements: [requirements.txt]
-            python-packages: [extra==1, ./vendor/lib]
-            python-constraints: [constraints.txt]
-        """,
+        {
+            'parts': {
+                'charm': {
+                    'plugin': 'python',
+                    'source': '.',
+                    'source-subdir': 'src dir',
+                    'python-requirements': ['requirements.txt'],
+                    'python-packages': ['extra==1', './vendor/lib'],
+                    'python-constraints': ['constraints.txt'],
+                },
+            },
+        },
     )
     (root / 'src dir').mkdir()
     (root / 'src dir' / 'requirements.txt').write_text('requests==2.32\n')
@@ -185,8 +198,8 @@ def test_python_plugin_requirements(tmp_path: pathlib.Path):
 
 
 def test_a_part_source_that_is_not_local_is_an_error(tmp_path: pathlib.Path):
-    root = _charmcraft(
-        tmp_path, 'parts:\n  charm:\n    plugin: python\n    source: https://x.com/c.git\n'
+    root = _write_charmcraft_yaml(
+        tmp_path, {'parts': {'charm': {'plugin': 'python', 'source': 'https://x.com/c.git'}}}
     )
     with pytest.raises(_RequirementsError, match=r"isn't a local directory"):
         _charm_requirements.charm_requirements(root)
@@ -194,8 +207,8 @@ def test_a_part_source_that_is_not_local_is_an_error(tmp_path: pathlib.Path):
 
 @pytest.mark.parametrize('kind', ['requirements', 'constraints'])
 def test_a_missing_listed_file_is_an_error(tmp_path: pathlib.Path, kind: str):
-    root = _charmcraft(
-        tmp_path, f'parts:\n  charm:\n    plugin: python\n    python-{kind}: [x.txt]\n'
+    root = _write_charmcraft_yaml(
+        tmp_path, {'parts': {'charm': {'plugin': 'python', f'python-{kind}': ['x.txt']}}}
     )
     with pytest.raises(_RequirementsError, match=rf'lists x.txt as a {kind} file'):
         _charm_requirements.charm_requirements(root)
@@ -210,20 +223,24 @@ def test_a_list_option_that_is_not_a_list_is_an_error(
 ):
     monkeypatch.setenv('PATH', str(tmp_path / 'empty'))
     plugin = key.partition('-')[0]
-    root = _charmcraft(tmp_path, f'parts:\n  charm:\n    plugin: {plugin}\n    {key}: x.txt\n')
+    root = _write_charmcraft_yaml(tmp_path, {'parts': {'charm': {'plugin': plugin, key: 'x.txt'}}})
     (root / 'uv.lock').write_text('')
     with pytest.raises(_RequirementsError, match=rf"'{key}' in .*charmcraft\.yaml is not a list"):
         _charm_requirements.charm_requirements(root)
 
 
-def _uv_charm(root: pathlib.Path, part: str = '', pyproject: str = '') -> pathlib.Path:
+def _uv_charm(
+    root: pathlib.Path, part: dict[str, object] | None = None, pyproject: str = ''
+) -> pathlib.Path:
     """A uv charm with path dependencies, so that locking it needs no index."""
     for name in ('base', 'extra', 'grouped', 'dev', 'editable', 'ops', 'ops-tracing'):
         (root / 'deps' / name).mkdir(parents=True)
         (root / 'deps' / name / 'pyproject.toml').write_text(
             f'[project]\nname = "{name}"\nversion = "1.0"\n'
         )
-    _charmcraft(root, f'parts:\n  charm:\n    plugin: uv\n    source: .\n{part}')
+    _write_charmcraft_yaml(
+        root, {'parts': {'charm': {'plugin': 'uv', 'source': '.', **(part or {})}}}
+    )
     (root / 'pyproject.toml').write_text(
         textwrap.dedent("""
             [project]
@@ -280,7 +297,7 @@ def test_uv_plugin_keeps_other_default_groups(tmp_path: pathlib.Path):
 
 
 def test_uv_plugin_forwards_extras_and_groups(tmp_path: pathlib.Path):
-    root = _uv_charm(tmp_path, '    uv-extras: [x]\n    uv-groups: [g]\n')
+    root = _uv_charm(tmp_path, {'uv-extras': ['x'], 'uv-groups': ['g']})
     assert _uv_args(root) == [
         './deps/base',
         './deps/editable',
@@ -291,8 +308,8 @@ def test_uv_plugin_forwards_extras_and_groups(tmp_path: pathlib.Path):
 
 def test_uv_plugin_uses_the_source_subdir(tmp_path: pathlib.Path):
     _uv_charm(tmp_path / 'charm')
-    root = _charmcraft(
-        tmp_path, 'parts:\n  charm:\n    plugin: uv\n    source: .\n    source-subdir: charm\n'
+    root = _write_charmcraft_yaml(
+        tmp_path, {'parts': {'charm': {'plugin': 'uv', 'source': '.', 'source-subdir': 'charm'}}}
     )
     requirements = _charm_requirements.charm_requirements(root)
     assert requirements.directory == root / 'charm'
@@ -309,10 +326,17 @@ def test_uv_plugin_in_a_monorepo(tmp_path: pathlib.Path):
         '[project]\nname = "common"\nversion = "1.0"\n'
     )
     root = repo / 'charms' / 'my-charm'
-    _charmcraft(
+    _write_charmcraft_yaml(
         root,
-        'parts:\n  my-charm:\n    plugin: uv\n    source: ../..\n'
-        '    source-subdir: charms/my-charm\n',
+        {
+            'parts': {
+                'my-charm': {
+                    'plugin': 'uv',
+                    'source': '../..',
+                    'source-subdir': 'charms/my-charm',
+                },
+            },
+        },
     )
     (root / 'pyproject.toml').write_text(
         textwrap.dedent("""
@@ -337,9 +361,9 @@ def test_uv_plugin_in_a_monorepo(tmp_path: pathlib.Path):
 def test_a_part_source_outside_the_repository_is_an_error(tmp_path: pathlib.Path):
     (tmp_path / 'repo' / '.git').mkdir(parents=True)
     (tmp_path / 'elsewhere').mkdir()
-    root = _charmcraft(
+    root = _write_charmcraft_yaml(
         tmp_path / 'repo' / 'charm',
-        'parts:\n  charm:\n    plugin: python\n    source: ../../elsewhere\n',
+        {'parts': {'charm': {'plugin': 'python', 'source': '../../elsewhere'}}},
     )
     with pytest.raises(_RequirementsError, match="outside the charm's git repository"):
         _charm_requirements.charm_requirements(root)
@@ -356,13 +380,13 @@ def test_uv_plugin_with_a_stale_lockfile(tmp_path: pathlib.Path):
 
 
 def test_uv_plugin_without_a_lockfile(tmp_path: pathlib.Path):
-    root = _charmcraft(tmp_path, 'parts:\n  charm:\n    plugin: uv\n')
+    root = _write_charmcraft_yaml(tmp_path, {'parts': {'charm': {'plugin': 'uv'}}})
     with pytest.raises(_RequirementsError, match=r'has no uv.lock\. Run `uv lock`'):
         _charm_requirements.charm_requirements(root)
 
 
 def test_uv_plugin_without_uv(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch):
-    root = _charmcraft(tmp_path, 'parts:\n  charm:\n    plugin: uv\n')
+    root = _write_charmcraft_yaml(tmp_path, {'parts': {'charm': {'plugin': 'uv'}}})
     (root / 'uv.lock').write_text('')
     monkeypatch.setenv('PATH', str(tmp_path / 'empty'))
     with pytest.raises(_RequirementsError, match='uv is not on PATH'):
@@ -414,16 +438,21 @@ def test_install_python_plugin(tmp_path: pathlib.Path, venv: pathlib.Path):
     root = tmp_path / 'my charm'
     wheels = root / 'src' / 'wheels'
     names = {name: _wheel(wheels, name) for name in ('listed', 'packaged', 'ops', 'ops-scenario')}
-    _charmcraft(
+    _write_charmcraft_yaml(
         root,
-        f"""
-        parts:
-          charm:
-            plugin: python
-            source: src
-            python-requirements: [requirements.txt]
-            python-packages: [./wheels/{names['packaged']}, ./wheels/{names['ops-scenario']}]
-        """,
+        {
+            'parts': {
+                'charm': {
+                    'plugin': 'python',
+                    'source': 'src',
+                    'python-requirements': ['requirements.txt'],
+                    'python-packages': [
+                        f'./wheels/{names["packaged"]}',
+                        f'./wheels/{names["ops-scenario"]}',
+                    ],
+                },
+            },
+        },
     )
     (root / 'src' / 'requirements.txt').write_text(f'./wheels/{names["listed"]}\n-r more.txt\n')
     (root / 'src' / 'more.txt').write_text(f'./wheels/{names["ops"]}\n')
@@ -432,7 +461,9 @@ def test_install_python_plugin(tmp_path: pathlib.Path, venv: pathlib.Path):
 
 
 def test_install_uv_plugin(tmp_path: pathlib.Path, venv: pathlib.Path):
-    root = _charmcraft(tmp_path / 'charm', 'parts:\n  charm:\n    plugin: uv\n    source: .\n')
+    root = _write_charmcraft_yaml(
+        tmp_path / 'charm', {'parts': {'charm': {'plugin': 'uv', 'source': '.'}}}
+    )
     names = {name: _wheel(root / 'wheels', name) for name in ('dep', 'ops')}
     (root / 'pyproject.toml').write_text(
         textwrap.dedent(f"""
@@ -455,8 +486,8 @@ def test_install_uv_plugin(tmp_path: pathlib.Path, venv: pathlib.Path):
 
 
 def test_a_failed_install_is_an_error(tmp_path: pathlib.Path, venv: pathlib.Path):
-    root = _charmcraft(
-        tmp_path, 'parts:\n  charm:\n    plugin: python\n    python-packages: [./missing]\n'
+    root = _write_charmcraft_yaml(
+        tmp_path, {'parts': {'charm': {'plugin': 'python', 'python-packages': ['./missing']}}}
     )
     with pytest.raises(_RequirementsError, match=r'--no-deps ./missing` failed'):
         _charm_requirements.install_charm_requirements(root, venv)
@@ -522,28 +553,35 @@ def test_install_python_plugin_checks_the_requirements_are_complete(
     # charmcraft runs pip check after installing with --no-deps, so a
     # requirements file that's missing a dependency fails the pack.
     wheel = _wheel(tmp_path / 'wheels', 'needy', requires='missing')
-    root = _charmcraft(
+    root = _write_charmcraft_yaml(
         tmp_path,
-        'parts:\n  charm:\n    plugin: python\n    source: .\n'
-        f'    python-packages: [wheels/{wheel}]\n',
+        {
+            'parts': {
+                'charm': {
+                    'plugin': 'python',
+                    'source': '.',
+                    'python-packages': [f'wheels/{wheel}'],
+                },
+            },
+        },
     )
     with pytest.raises(_RequirementsError, match='missing'):
         _charm_requirements.install_charm_requirements(root, venv)
 
 
 def test_install_refuses_the_tests_own_environment(tmp_path: pathlib.Path):
-    root = _charmcraft(tmp_path, 'parts:\n  charm:\n    plugin: python\n')
+    root = _write_charmcraft_yaml(tmp_path, {'parts': {'charm': {'plugin': 'python'}}})
     with pytest.raises(_RequirementsError, match="test's own environment"):
         _charm_requirements.install_charm_requirements(root, pathlib.Path(sys.executable))
 
 
 def test_install_with_a_missing_python_is_an_error(tmp_path: pathlib.Path):
-    root = _charmcraft(tmp_path, 'parts:\n  charm:\n    plugin: python\n')
+    root = _write_charmcraft_yaml(tmp_path, {'parts': {'charm': {'plugin': 'python'}}})
     with pytest.raises(_RequirementsError, match="Can't run"):
         _charm_requirements.install_charm_requirements(root, tmp_path / 'missing' / 'python')
 
 
 def test_install_with_no_dependencies(tmp_path: pathlib.Path, venv: pathlib.Path):
-    root = _charmcraft(tmp_path, 'parts:\n  charm:\n    plugin: python\n')
+    root = _write_charmcraft_yaml(tmp_path, {'parts': {'charm': {'plugin': 'python'}}})
     _charm_requirements.install_charm_requirements(root, venv)
     assert _installed(venv) == []
