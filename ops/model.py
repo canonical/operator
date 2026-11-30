@@ -3894,9 +3894,9 @@ class _ModelBackend:
                 description=description,
             )
         except ModelError:
-            # The event is sent with juju-log, so if that is the command that failed there is
-            # nowhere left to report it. Logging this would recurse, because the Python logger
-            # also uses juju-log. The caller raises the original error.
+            # If the event can't be sent, for example because juju-log is the command that
+            # failed, there's nowhere left to report that. Logging it would recurse, because
+            # the Python logger also uses juju-log. The caller raises the original error.
             pass
 
     def relation_ids(self, relation_name: str) -> list[int]:
