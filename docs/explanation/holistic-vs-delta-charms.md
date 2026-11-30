@@ -210,13 +210,12 @@ However, the charm code and tests can get messy when dependencies between events
 
 A good rule of thumb is this: if you're starting to use `defer` in various places, consider whether it's time to rewrite the charm using the reconciler pattern.
 
-(which-approach-to-use)=
 ## Which approach to use?
 
 Start new charms with a reconciler.
 Complex workloads are more robust with the reconciler pattern, especially in mature, feature-rich charms that use several charm libraries.
 
-Simple workloads can still be served well by a delta charm, if their behaviour maps directly onto Juju events.
+A delta charm can still work well for a simple workload if the workload's behaviour maps directly onto Juju events.
 
 ### Dedicated handlers for specific Juju events
 
