@@ -483,7 +483,9 @@ class _ConnectionTimeoutError(ConnectionError, builtins.TimeoutError):
 
 def _wrap_response_error(e: OSError | http.client.HTTPException) -> ConnectionError:
     """Return the ConnectionError to raise for an error reading a response from Pebble."""
-    cls = _ConnectionTimeoutError if isinstance(e, builtins.TimeoutError) else ConnectionError
+    # Before Python 3.10, socket.timeout isn't a subclass of TimeoutError.
+    is_timeout = isinstance(e, (socket.timeout, builtins.TimeoutError))
+    cls = _ConnectionTimeoutError if is_timeout else ConnectionError
     return cls(f'{type(e).__name__} - {e}')
 
 

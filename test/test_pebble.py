@@ -3669,21 +3669,26 @@ class TestSocketClient:
         assert type(error).__name__ in str(excinfo.value)
         assert isinstance(excinfo.value, TimeoutError) is is_timeout
 
-    def test_socket_timeout_before_response(self, monkeypatch: pytest.MonkeyPatch):
+    # Before Python 3.10, socket.timeout isn't a subclass of TimeoutError.
+    @pytest.mark.parametrize('error', [TimeoutError, socket.timeout])
+    def test_socket_timeout_before_response(
+        self, monkeypatch: pytest.MonkeyPatch, error: type[OSError]
+    ):
         client = pebble.Client(socket_path='does_not_exist')
 
         class Opener:
             def open(self, request: typing.Any, timeout: float):
-                raise TimeoutError('timed out')
+                raise error('timed out')
 
         monkeypatch.setattr(client, 'opener', Opener())
         with pytest.raises(pebble.ConnectionError) as excinfo:
             client.get_system_info()
         assert isinstance(excinfo.value, TimeoutError)
 
+    @pytest.mark.parametrize('error', [TimeoutError, socket.timeout])
     @pytest.mark.parametrize('in_body', [False, True], ids=['before-response', 'in-body'])
     def test_wait_change_retries_after_socket_timeout(
-        self, monkeypatch: pytest.MonkeyPatch, in_body: bool
+        self, monkeypatch: pytest.MonkeyPatch, in_body: bool, error: type[OSError]
     ):
         client = pebble.Client(socket_path='does_not_exist')
         change: dict[str, typing.Any] = {
@@ -3701,7 +3706,7 @@ class TestSocketClient:
         requests: list[typing.Any] = []
 
         def read(_: int | None = None, /) -> bytes:
-            raise TimeoutError('timed out')
+            raise error('timed out')
 
         class Opener:
             def open(self, request: typing.Any, timeout: float):
@@ -3709,7 +3714,7 @@ class TestSocketClient:
                 if len(requests) > 1:
                     return MockHTTPResponse(headers, body)
                 if not in_body:
-                    raise TimeoutError('timed out')
+                    raise error('timed out')
                 response = MockHTTPResponse(headers, b'')
                 response.read = read
                 return response
