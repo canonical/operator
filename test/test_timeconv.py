@@ -171,6 +171,7 @@ def test_parse_duration(input: str, expected: datetime.timedelta):
         '1h!!30m',
         '1h 30m',
         '9' * 30 + 'h',
+        '9' * 400 + 'ns',
     ],
 )
 def test_parse_duration_errors(input: str):
