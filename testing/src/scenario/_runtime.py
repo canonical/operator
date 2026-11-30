@@ -39,7 +39,7 @@ logger = scenario_logger.getChild('runtime')
 
 
 def _departing_unit_is_remote(event: Event, unit_id: int) -> bool:
-    """Report whether the event's departing unit is used as its remote unit.
+    """Report whether the departing unit stands in for the remote unit when none is given.
 
     When a remote unit departs, Juju sets JUJU_REMOTE_UNIT and JUJU_DEPARTING_UNIT to the
     same unit, so the remote unit defaults to the departing one. On a peer relation the
