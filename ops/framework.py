@@ -831,8 +831,9 @@ class Framework(Object):
         # emitted, so a name that doesn't find the method is never called.
         if not hasattr(observer_obj, method_name):
             logger.warning(
-                '%s has no attribute %r, so this observer will not be called: observers '
-                'must be methods, accessed by the name they are defined with.',
+                '%s has no attribute %r, so this observer will not be called. The usual '
+                "causes are a decorator that doesn't use functools.wraps, and a "
+                'name-mangled method (one whose name starts with two underscores).',
                 type(observer_obj).__name__,
                 method_name,
             )
