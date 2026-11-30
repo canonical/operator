@@ -1177,6 +1177,7 @@ class TestFramework:
             'Ubuntu/on/config_changed[7]',
             'on/commit[9]',
             'on/pre_commit[8]',
+            'Ubuntu/on/redis2_pebble_ready[3]',
         ]
         non_examples = [
             'StoredStateData[_stored]',
