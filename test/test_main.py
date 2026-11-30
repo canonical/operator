@@ -223,6 +223,25 @@ peers:
             juju_backend_available.return_value = True
             self._check(ops.CharmBase, metadata=metadata)
 
+    def test_podspec_charm_runs_in_restricted_context(self):
+        # Controller storage can't be used in a restricted context such as
+        # collect-metrics, so when a podspec charm without local state was
+        # assumed to use it, the dispatch was skipped before the charm was
+        # created.
+        initialised: list[bool] = []
+
+        class MyCharm(ops.CharmBase):
+            def __init__(self, framework: ops.Framework):
+                super().__init__(framework)
+                initialised.append(True)
+
+        metadata = 'name: test\nseries: [kubernetes]\n'
+        environ = {'JUJU_DISPATCH_PATH': 'hooks/collect-metrics', 'JUJU_VERSION': '3.6.0'}
+        with patch('ops.storage.juju_backend_available') as juju_backend_available:
+            juju_backend_available.return_value = True
+            self._check(MyCharm, metadata=metadata, extra_environ=environ)
+        assert initialised == [True]
+
     def test_storage_with_storage(self):
         # here we patch juju_backend_available, so it gets set up and falls over when used
         with patch('ops.storage.juju_backend_available') as juju_backend_available:
