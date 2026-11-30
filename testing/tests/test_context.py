@@ -454,6 +454,12 @@ def test_init_with_charmcraft_yaml_extensions_and_different_protected_field(
         Context(MyCharm, charmcraft_yaml)
 
 
+def test_init_with_charmcraft_yaml_extensions_as_a_string():
+    charmcraft_yaml = {'name': 'flask', 'extensions': 'flask-framework'}
+    with pytest.raises(ValueError, match='list of extension names, not a string'):
+        Context(MyCharm, charmcraft_yaml)
+
+
 def test_init_with_unknown_extension_and_explicit_config():
     charmcraft_yaml = {'name': 'foo', 'extensions': ['not-an-extension']}
     config = {'options': {'match': {'type': 'string', 'default': 'darcy'}}}
