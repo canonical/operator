@@ -503,6 +503,18 @@ def test_pebble_custom_notice_in_charm(monkeypatch: pytest.MonkeyPatch):
     ctx.run(ctx.on.pebble_custom_notice(container=container, notice=notices[-1]), state)
 
 
+def test_get_notices_by_type():
+    custom = Notice('example.com/foo')
+    change_update = Notice('123', type=pebble.NoticeType.CHANGE_UPDATE)
+    container = Container(name='foo', can_connect=True, notices=[custom, change_update])
+    state = State(containers={container})
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), state) as mgr:
+        ops_container = mgr.charm.unit.get_container('foo')
+        assert ops_container.get_notices(types=[pebble.NoticeType.CUSTOM]) == [custom._to_ops()]
+        assert ops_container.get_notices(types=['change-update']) == [change_update._to_ops()]
+
+
 class CheckFailedCharm(ops.CharmBase):
     infos: list[ops.LazyCheckInfo]
 
@@ -779,6 +791,51 @@ def test_pebble_replan_checks():
     assert info_out.status == ops.pebble.CheckStatus.UP
 
 
+class ZeroThresholdCharm(ops.CharmBase):
+    def __init__(self, framework: ops.Framework):
+        super().__init__(framework)
+        framework.observe(self.on['foo'].pebble_ready, self._on_pebble_ready)
+
+    def _on_pebble_ready(self, event: ops.PebbleReadyEvent):
+        layer = ops.pebble.Layer({
+            'checks': {
+                'chk1': {'override': 'replace', 'threshold': 0, 'exec': {'command': 'true'}}
+            }
+        })
+        event.workload.add_layer('base', layer, combine=True)
+        event.workload.replan()
+
+
+def test_check_threshold_of_zero_defaults_to_three():
+    # Pebble treats a check threshold of 0 as unset, and reports the default of 3.
+    ctx = Context(ZeroThresholdCharm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    container = Container('foo', can_connect=True)
+    state_out = ctx.run(ctx.on.pebble_ready(container), State(containers={container}))
+    assert state_out.get_container('foo').get_check_info('chk1').threshold == 3
+    # The output state, with the threshold Pebble reports, is consistent.
+    ctx.run(ctx.on.update_status(), state_out)
+
+
+class ReplanOnlyCharm(ops.CharmBase):
+    def __init__(self, framework: ops.Framework):
+        super().__init__(framework)
+        framework.observe(self.on['foo'].pebble_ready, self._on_pebble_ready)
+
+    def _on_pebble_ready(self, event: ops.PebbleReadyEvent):
+        event.workload.replan()
+
+
+def test_replan_reports_a_zero_threshold_from_an_existing_layer_as_three():
+    # The layer is already in the state, with no CheckInfo, and the charm only replans.
+    layer = ops.pebble.Layer({
+        'checks': {'chk1': {'override': 'replace', 'threshold': 0, 'exec': {'command': 'true'}}}
+    })
+    ctx = Context(ReplanOnlyCharm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    container = Container('foo', can_connect=True, layers={'base': layer})
+    state_out = ctx.run(ctx.on.pebble_ready(container), State(containers={container}))
+    assert state_out.get_container('foo').get_check_info('chk1').threshold == 3
+
+
 class CombineLayerCharm(ops.CharmBase):
     layer_name: str
     layer_dict: LayerDict
@@ -944,7 +1001,7 @@ def test_layers_merge_in_plan(layer1_name: str, layer2_name: str):
     assert service.description == 'desc'
     # Service.startup is always a string, even though we have the enum.
     assert service.startup == ops.pebble.ServiceStartup.ENABLED.value
-    assert service.override == 'merge'
+    assert service.override == 'replace'
     assert service.command == '/bin/sleep 20'
 
     check = plan.checks['server-ready']
@@ -952,7 +1009,7 @@ def test_layers_merge_in_plan(layer1_name: str, layer2_name: str):
     assert check.threshold == 10
     assert check.period == '1s'
     assert check.timeout == '28s'
-    assert check.override == 'merge'
+    assert check.override == 'replace'
     assert check.level == ops.pebble.CheckLevel.ALIVE
     http = check.http
     assert http is not None
@@ -962,7 +1019,7 @@ def test_layers_merge_in_plan(layer1_name: str, layer2_name: str):
     assert log_target.type == 'loki'
     assert log_target.services == ['server']
     assert log_target.labels == {'foo': 'bar'}
-    assert log_target.override == 'merge'
+    assert log_target.override == 'replace'
     assert log_target.location == 'https://loki2.example.com'
 
 

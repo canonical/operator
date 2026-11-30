@@ -286,6 +286,23 @@ def test_checkinfo_matches_layer_with_defaults():
     )
 
 
+@pytest.mark.parametrize('threshold,consistent', [(3, True), (0, False)])
+def test_checkinfo_matches_layer_with_zero_threshold(threshold: int, consistent: bool):
+    # Pebble treats a threshold of 0 in the plan as unset, so it reports the
+    # default of 3 for this check, never 0.
+    layer = ops.pebble.Layer({
+        'checks': {'chk1': {'override': 'replace', 'threshold': 0, 'exec': {'command': 'echo'}}}
+    })
+    check = CheckInfo('chk1', startup=ops.pebble.CheckStartup.ENABLED, threshold=threshold)
+    container = Container('foo', check_infos={check}, layers={'base': layer})
+    asserter = assert_consistent if consistent else assert_inconsistent
+    asserter(
+        State(containers={container}),
+        Event('foo-pebble-ready', _container=container),
+        _CharmSpec(MyCharm, {'containers': {'foo': {}}}),
+    )
+
+
 @pytest.mark.parametrize('suffix', sorted(_RELATION_EVENTS_SUFFIX))
 def test_evt_bad_relation_name(suffix: str):
     assert_inconsistent(
@@ -567,10 +584,12 @@ def test_action_meta_type_inconsistent():
         _CharmSpec(MyCharm, meta={}, actions={'foo': {'params': {'bar': {}}}}),
     )
 
+    # In Juju 4, an action without additionalProperties rejects undeclared params.
     assert_inconsistent(
         State(),
         ctx.on.action('foo', params={'bar': 'baz'}),
         _CharmSpec(MyCharm, meta={}, actions={'foo': None}),
+        juju_version='4.0',
     )
 
 
@@ -658,11 +677,49 @@ def test_action_params_no_type_is_not_missing():
     assert 'missing from action specification' not in str(excinfo.value)
 
 
-def test_action_params_not_declared_is_missing():
+@pytest.mark.parametrize(
+    'juju_version,additional_properties,warns',
+    [
+        ('3.6', True, False),
+        ('3.6', None, True),
+        ('4.0', True, False),
+    ],
+)
+def test_action_params_not_declared_allowed(
+    juju_version: str,
+    additional_properties: bool | None,
+    warns: bool,
+    caplog: pytest.LogCaptureFixture,
+):
+    action_spec: dict[str, Any] = {'params': {}}
+    if additional_properties is not None:
+        action_spec['additionalProperties'] = additional_properties
     ctx = Context(MyCharm, meta={'name': 'foo'}, actions={'foo': {}})
-    spec = _CharmSpec(MyCharm, meta={}, actions={'foo': {'params': {}}})
+    spec = _CharmSpec(MyCharm, meta={}, actions={'foo': action_spec})
+    event = ctx.on.action('foo', params={'bar': 'baz'})
+    assert_consistent(State(), event, spec, juju_version=juju_version)
+    assert ('Set `additionalProperties`' in caplog.text) == warns
+
+
+@pytest.mark.parametrize(
+    'juju_version,additional_properties',
+    [
+        ('3.6', False),
+        ('4.0', False),
+        ('4.0', None),
+    ],
+)
+def test_action_params_not_declared_rejected(
+    juju_version: str, additional_properties: bool | None
+):
+    action_spec: dict[str, Any] = {'params': {}}
+    if additional_properties is not None:
+        action_spec['additionalProperties'] = additional_properties
+    ctx = Context(MyCharm, meta={'name': 'foo'}, actions={'foo': {}})
+    spec = _CharmSpec(MyCharm, meta={}, actions={'foo': action_spec})
+    event = ctx.on.action('foo', params={'bar': 'baz'})
     with pytest.raises(InconsistentScenarioError, match='missing from action specification'):
-        check_consistency(State(), ctx.on.action('foo', params={'bar': 'baz'}), spec, '3.0', 0)
+        check_consistency(State(), event, spec, juju_version, 0)
 
 
 @pytest.mark.parametrize('juju_version', ['3.6-beta1', '3.6.9.1', '4.0-rc2'])
@@ -717,6 +774,63 @@ def test_duplicate_relation_ids():
             MyCharm,
             meta={'requires': {'foo': {'interface': 'foo'}, 'bar': {'interface': 'bar'}}},
         ),
+    )
+
+
+def test_duplicate_container_names():
+    meta: dict[str, Any] = {'name': 'foo', 'containers': {'bar': {}}}
+    assert_inconsistent(
+        State(containers={Container('bar'), Container('bar', can_connect=True)}),
+        Event('start'),
+        _CharmSpec(MyCharm, meta=meta),
+    )
+    # Identical containers collapse to one, so there is no duplicate.
+    assert_consistent(
+        State(containers={Container('bar'), Container('bar')}),
+        Event('start'),
+        _CharmSpec(MyCharm, meta=meta),
+    )
+    # Three containers sharing a name are reported once, with the count.
+    with pytest.raises(InconsistentScenarioError) as exc_info:
+        check_consistency(
+            State(
+                containers={
+                    Container('bar'),
+                    Container('bar', can_connect=True),
+                    Container('bar', layers={'base': ops.pebble.Layer()}),
+                }
+            ),
+            Event('start'),
+            _CharmSpec(MyCharm, meta=meta),
+            '3.0',
+            0,
+        )
+    assert str(exc_info.value).count("container in State: name 'bar'") == 1
+    assert 'appears 3 times' in str(exc_info.value)
+
+
+def test_duplicate_network_bindings():
+    assert_inconsistent(
+        State(networks={Network('foo'), Network('foo', ingress_addresses=['192.0.2.1'])}),
+        Event('start'),
+        _CharmSpec(MyCharm, meta={'name': 'foo', 'extra-bindings': {'foo': {}}}),
+    )
+
+
+def test_duplicate_secret_ids():
+    assert_inconsistent(
+        State(secrets={Secret({'a': 'b'}, id='x'), Secret({'c': 'd'}, id='x')}),
+        Event('start'),
+        _CharmSpec(MyCharm, meta={'name': 'foo'}),
+    )
+
+
+def test_duplicate_resource_names():
+    meta = {'name': 'foo', 'resources': {'bar': {'type': 'file'}}}
+    assert_inconsistent(
+        State(resources={Resource(name='bar', path='/a'), Resource(name='bar', path='/b')}),
+        Event('start'),
+        _CharmSpec(MyCharm, meta=meta),
     )
 
 

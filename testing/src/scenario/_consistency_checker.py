@@ -24,7 +24,7 @@ import marshal
 import os
 import re
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Hashable, Iterable, Sequence
 from numbers import Number
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
@@ -128,6 +128,21 @@ def check_consistency(
         )
 
 
+def _duplicates(kind: str, field: str, keys: Iterable[Hashable]) -> list[str]:
+    """Describe each key that appears more than once.
+
+    Call this for each State collection whose entities must have unique identifiers,
+    such as ``(c.name for c in state.containers)``. The entities compare by every field,
+    so a State's frozenset can hold two that share an identifier but differ elsewhere,
+    which isn't possible with a real Juju.
+    """
+    return [
+        f'duplicate {kind} in State: {field} {key!r} appears {n} times.'
+        for key, n in Counter(keys).items()
+        if n > 1
+    ]
+
+
 def check_resource_consistency(
     *,
     state: State,
@@ -138,6 +153,7 @@ def check_resource_consistency(
     errors: list[str] = []
     warnings: list[str] = []
 
+    errors.extend(_duplicates('resource', 'name', (r.name for r in state.resources)))
     resources_from_meta = set(charm_spec.meta.get('resources', {}))
     resources_from_state = {resource.name for resource in state.resources}
     if not resources_from_meta.issuperset(resources_from_state):
@@ -154,6 +170,7 @@ def check_event_consistency(
     event: Event,
     charm_spec: _CharmSpec[CharmType],
     state: State,
+    juju_version: JujuVersion,
     **_kwargs: Any,
 ) -> Results:
     """Check the internal consistency of the ``Event`` data structure.
@@ -187,7 +204,7 @@ def check_event_consistency(
         _check_workload_event(charm_spec, event, state, errors, warnings)
 
     if event._is_action_event:
-        _check_action_event(charm_spec, event, state, errors, warnings)
+        _check_action_event(charm_spec, event, state, juju_version, errors, warnings)
 
     if event._is_storage_event:
         _check_storage_event(charm_spec, event, state, errors, warnings)
@@ -261,6 +278,7 @@ def _check_action_event(
     charm_spec: _CharmSpec[CharmType],
     event: Event,
     state: State,
+    juju_version: JujuVersion,
     errors: list[str],
     warnings: list[str],
 ):
@@ -283,7 +301,7 @@ def _check_action_event(
         )
         return
 
-    _check_action_param_types(charm_spec, action, errors, warnings)
+    _check_action_param_types(charm_spec, action, juju_version, errors, warnings)
 
 
 def _check_storage_event(
@@ -322,6 +340,7 @@ def _check_storage_event(
 def _check_action_param_types(
     charm_spec: _CharmSpec[CharmType],
     action: _Action,
+    juju_version: JujuVersion,
     errors: list[str],
     warnings: list[str],
 ):
@@ -360,12 +379,25 @@ def _check_action_param_types(
                 f'Cannot consistency-check.',
             )
 
+    # The default in Juju 4 is False. The default in earlier Juju versions is True.
+    declared_additional_properties = action_spec.get('additionalProperties')
+    if declared_additional_properties is None:
+        additional_properties = juju_version < '4.0.0'
+    else:
+        additional_properties = declared_additional_properties
     for provided_param_name, provided_param_value in action.params.items():
         if provided_param_name not in action_params:
-            errors.append(
-                f'param {provided_param_name} is not a valid parameter for {action.name}: '
-                'missing from action specification',
-            )
+            if not additional_properties:
+                errors.append(
+                    f'param {provided_param_name} is not a valid parameter for {action.name}: '
+                    'missing from action specification',
+                )
+            elif declared_additional_properties is None:
+                warnings.append(
+                    f'param {provided_param_name} is not declared for {action.name}. Juju '
+                    'accepts it only because `additionalProperties` is not set, and Juju 4 '
+                    'will reject it. Set `additionalProperties` in the action specification.',
+                )
             continue
         expected_type = expected_param_type.get(provided_param_name)
         if expected_type is None:
@@ -489,7 +521,7 @@ def check_secrets_consistency(
     **_kwargs: Any,
 ) -> Results:
     """Check the consistency of any :class:`scenario.Secret` in the :class:`scenario.State`."""
-    errors: list[str] = []
+    errors = _duplicates('secret', 'id', (s.id for s in state.secrets))
     if not event._is_secret_event:
         return Results(errors, [])
 
@@ -518,7 +550,7 @@ def check_network_consistency(
     **_kwargs: Any,
 ) -> Results:
     """Check the consistency of any :class:`scenario.Network` in the :class:`scenario.State`."""
-    errors: list[str] = []
+    errors = _duplicates('network', 'binding_name', (n.binding_name for n in state.networks))
 
     meta_bindings = set(charm_spec.meta.get('extra-bindings', ()))
     # add the implicit juju-info binding so we can override its network without
@@ -673,7 +705,7 @@ def check_containers_consistency(
     state_containers = [c.name for c in state.containers]
     all_notices = {notice.id for c in state.containers for notice in c.notices}
     all_checks = {(c.name, check.name) for c in state.containers for check in c.check_infos}
-    errors: list[str] = []
+    errors = _duplicates('container', 'name', state_containers)
 
     # it's fine if you have containers in meta that are not in state.containers (yet), but it's
     # not fine if:
@@ -727,9 +759,7 @@ def check_containers_consistency(
                 )
                 continue
             plan_check = plan.checks[check.name]
-            # Scenario allows None for unset, Pebble defaults to UNSET.
-            check_level = check.level if check.level is not None else pebble.CheckLevel.UNSET
-            if check_level != plan_check.level:
+            if check.level != plan_check.level:
                 errors.append(
                     f'container {container.name!r} has a check {check.name!r} with a '
                     f"different 'level' ({check.level}) than the plan ({plan_check.level}).",
@@ -750,14 +780,15 @@ def check_containers_consistency(
                     f'container {container.name!r} has a check {check.name!r} with a '
                     f"different 'startup' ({check.startup}) than the plan ({plan_check.startup}).",
                 )
-            # Scenario and Pebble allow None, collapsing to 3.
+            # Scenario and Pebble allow None, collapsing to 3. Pebble also treats a
+            # threshold of 0 in the plan as unset.
             check_threshold = 3 if check.threshold is None else check.threshold
-            plan_threshold = 3 if plan_check.threshold is None else plan_check.threshold
+            plan_threshold = plan_check.threshold or 3
             if check_threshold != plan_threshold:
                 errors.append(
                     f'container {container.name!r} has a check {check.name!r} with a '
-                    f"different 'threshold' ({check.threshold}) than the plan "
-                    f'({plan_check.threshold}).',
+                    f"different 'threshold' ({check_threshold}) than the plan "
+                    f'({plan_threshold}).',
                 )
 
     return Results(errors, [])
