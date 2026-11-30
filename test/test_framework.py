@@ -163,16 +163,76 @@ class TestFramework:
             pytest.fail('exception NoSnapshotError not raised')
 
     @pytest.mark.parametrize('key', ['a/b', 'a[b', 'on/foo[1]'])
-    def test_handle_key_with_separators(self, key: str):
-        # The key would be written into the path but could not be read back out
-        # by from_path, so it is rejected up front.
-        with pytest.raises(ValueError):
-            ops.Handle(None, 'kind', key)
+    @pytest.mark.parametrize('on_parent', [False, True], ids=['own-key', 'parent-key'])
+    def test_observe_emitter_with_separators_in_its_path(
+        self, request: pytest.FixtureRequest, key: str, on_parent: bool
+    ):
+        # The event's path would be written but couldn't be parsed back when
+        # the event is emitted, so observing it is rejected up front.
+        framework = create_framework(request)
+
+        class MyEvent(ops.EventBase):
+            pass
+
+        class MyNotifier(ops.Object):
+            foo = ops.EventSource(MyEvent)
+
+        class MyObserver(ops.Object):
+            def _on_foo(self, event: ops.EventBase):
+                pass
+
+        if on_parent:
+            pub = MyNotifier(ops.Object(framework, key), 'pub')
+        else:
+            pub = MyNotifier(framework, key)
+        obs = MyObserver(framework, 'obs')
+        with pytest.raises(ValueError, match='cannot observe events emitted by'):
+            framework.observe(pub.foo, obs._on_foo)
 
     def test_handle_key_with_closing_bracket(self):
         # from_path strips only the final ']', so one inside the key reads back.
         handle = ops.Handle(ops.Handle(None, 'parent', None), 'kind', 'a]b')
         assert ops.Handle.from_path(handle.path) == handle
+
+    def test_observer_with_separators_in_its_key(
+        self, request: pytest.FixtureRequest, tmp_path: pathlib.Path
+    ):
+        # Only event paths are parsed back into handles, so an observer whose
+        # key contains '/' or '[' can still defer, and keep its stored state.
+        class MyEvent(ops.EventBase):
+            pass
+
+        class MyNotifier(ops.Object):
+            foo = ops.EventSource(MyEvent)
+
+        class MyObserver(ops.Object):
+            _stored = ops.StoredState()
+
+            def __init__(self, parent: ops.Object, key: str, defer: bool):
+                super().__init__(parent, key)
+                self._stored.set_default(calls=0)
+                self.defer = defer
+
+            def _on_foo(self, event: ops.EventBase):
+                self._stored.calls += 1
+                if self.defer:
+                    event.defer()
+
+        framework1 = create_framework(request, tmpdir=tmp_path)
+        pub1 = MyNotifier(framework1, 'pub')
+        obs1 = MyObserver(framework1, 'app/0[1]', defer=True)
+        framework1.observe(pub1.foo, obs1._on_foo)
+        pub1.foo.emit()
+        assert obs1._stored.calls == 1
+        framework1.commit()
+        framework1.close()
+
+        framework2 = create_framework(request, tmpdir=tmp_path)
+        pub2 = MyNotifier(framework2, 'pub')
+        obs2 = MyObserver(framework2, 'app/0[1]', defer=False)
+        framework2.observe(pub2.foo, obs2._on_foo)
+        framework2.reemit()
+        assert obs2._stored.calls == 2
 
     def test_snapshot_roundtrip(self, request: pytest.FixtureRequest, tmp_path: pathlib.Path):
         class Foo:

@@ -89,8 +89,7 @@ class Handle:
     same parent and kind will have unique keys.
 
     The handle key is a string uniquely identifying the object. No other objects
-    under the same parent and kind may have the same key. The key must not contain
-    ``/`` or ``[``.
+    under the same parent and kind may have the same key.
     """
 
     def __init__(self, parent: Handle | Object | None, kind: str, key: str | None):
@@ -100,11 +99,6 @@ class Handle:
         self._parent: Handle | None = parent
         self._kind = kind
         self._key = key
-        if key and ('/' in key or '[' in key):
-            # The path is parsed back into handles by from_path, so a key
-            # containing the separators would be stored but could not be
-            # restored, and the error would only appear in a later dispatch.
-            raise ValueError(f'handle key {key!r} must not contain "/" or "["')
         if parent:
             if key:
                 self._path = f'{parent}/{kind}[{key}]'
@@ -793,6 +787,8 @@ class Framework(Object):
 
         Raises:
             RuntimeError: if bound_event or observer are the wrong type.
+            ValueError: if a handle key in the path of the object that emits
+                bound_event contains ``/`` or ``[``.
         """
         if not isinstance(bound_event, BoundEvent):
             raise TypeError(
@@ -814,6 +810,17 @@ class Framework(Object):
         else:
             raise TypeError(
                 f'event emitter {type(emitter).__name__} must have a "handle" attribute'
+            )
+        # When the event is emitted, its path is parsed back into handles, which
+        # fails if a key on the emitter's path contains a separator.
+        try:
+            restored_path = Handle.from_path(emitter_path).path
+        except RuntimeError:
+            restored_path = None
+        if restored_path != emitter_path:
+            raise ValueError(
+                f'cannot observe events emitted by {emitter_path!r}: a handle key in '
+                'that path contains "/" or "["'
             )
 
         method_name = observer.__name__
