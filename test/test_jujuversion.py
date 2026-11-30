@@ -93,6 +93,11 @@ def test_pre_release_is_before_the_release():
     assert ops.JujuVersion('3.1-beta1').has_secrets
     assert not ops.JujuVersion('2.8-rc1').has_controller_storage()
     assert ops.JujuVersion('2.8-rc1').has_app_data()
+    assert not ops.JujuVersion('2.7-beta1').has_app_data()
+    assert not ops.JujuVersion('2.8-beta1').is_dispatch_aware()
+    assert not ops.JujuVersion('3.4-beta1').supports_pebble_log_forwarding
+    assert not ops.JujuVersion('3.6-beta4').supports_pebble_identities
+    assert not ops.JujuVersion('3.6-beta4').supports_pebble_metrics
 
 
 def test_equality_with_other_types():
