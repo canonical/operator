@@ -410,6 +410,50 @@ def test_init_with_charmcraft_yaml_extensions_and_explicit_actions():
         Context(MyCharm, charmcraft_yaml, actions=actions)
 
 
+@pytest.mark.parametrize(
+    'field,value',
+    [
+        ('assumes', ['k8s-api']),
+        ('containers', {'flask-app': {'resource': 'flask-app-image'}}),
+        ('peers', {'secret-storage': {'interface': 'secret-storage'}}),
+        (
+            'resources',
+            {'flask-app-image': {'type': 'oci-image', 'description': 'flask application image.'}},
+        ),
+    ],
+)
+def test_init_with_charmcraft_yaml_extensions_and_identical_protected_field(
+    field: str, value: Any
+):
+    # charmcraft accepts these when they're the same as the extension's.
+    charmcraft_yaml = {'name': 'flask', 'extensions': ['flask-framework'], field: value}
+    spec = Context(MyCharm, charmcraft_yaml)._charm_spec
+    assert spec.meta[field] == value
+
+
+@pytest.mark.parametrize(
+    'field,value',
+    [
+        ('assumes', ['k8s-api', 'juju >= 3.4']),
+        (
+            'containers',
+            {
+                'flask-app': {'resource': 'flask-app-image'},
+                'other': {'resource': 'other-image'},
+            },
+        ),
+        ('containers', {'other': {'resource': 'other-image'}}),
+    ],
+)
+def test_init_with_charmcraft_yaml_extensions_and_different_protected_field(
+    field: str, value: Any
+):
+    # charmcraft rejects any other value, even one that adds to the extension's.
+    charmcraft_yaml = {'name': 'flask', 'extensions': ['flask-framework'], field: value}
+    with pytest.raises(ValueError, match=rf"'{field}' in charmcraft\.yaml conflicts"):
+        Context(MyCharm, charmcraft_yaml)
+
+
 def test_init_with_unknown_extension_and_explicit_config():
     charmcraft_yaml = {'name': 'foo', 'extensions': ['not-an-extension']}
     config = {'options': {'match': {'type': 'string', 'default': 'darcy'}}}
