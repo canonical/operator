@@ -3245,9 +3245,8 @@ class _TestingPebbleClient:
                 continue
             info = self._check_infos.get(name)
             if info is None:
-                threshold = (
-                    self._DEFAULT_CHECK_THRESHOLD if check.threshold is None else check.threshold
-                )
+                # Pebble treats a threshold of 0 as unset and uses the default.
+                threshold = check.threshold or self._DEFAULT_CHECK_THRESHOLD
                 info = pebble.CheckInfo(
                     name=name,
                     level=check.level,
@@ -3375,9 +3374,7 @@ class _TestingPebbleClient:
             if not info:
                 continue
             info.level = check.level
-            info.threshold = (
-                self._DEFAULT_CHECK_THRESHOLD if check.threshold is None else check.threshold
-            )
+            info.threshold = check.threshold or self._DEFAULT_CHECK_THRESHOLD
             info.startup = check.startup
 
     def add_layer(
@@ -3480,9 +3477,8 @@ class _TestingPebbleClient:
                     if check.startup == pebble.CheckStartup.DISABLED
                     else pebble.CheckStatus.UP
                 )
-                threshold = (
-                    self._DEFAULT_CHECK_THRESHOLD if check.threshold is None else check.threshold
-                )
+                # Pebble treats a threshold of 0 as unset and uses the default.
+                threshold = check.threshold or self._DEFAULT_CHECK_THRESHOLD
                 info = pebble.CheckInfo(
                     name,
                     level=check.level,
@@ -4064,7 +4060,10 @@ class _TestingPebbleClient:
         # For example: if user_id filter is set and it doesn't match, return False.
         if user_id is not None and not (notice.user_id is None or user_id == notice.user_id):
             return False
-        if types is not None and notice.type not in types:
+        notice_type = (
+            notice.type.value if isinstance(notice.type, pebble.NoticeType) else notice.type
+        )
+        if types is not None and notice_type not in types:
             return False
         if keys is not None and notice.key not in keys:
             return False
