@@ -1860,15 +1860,7 @@ class Storage:
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
 class Resource:
-    """Represents a resource made available to the charm.
-
-    If the charm fetches a resource that is declared in its metadata but not
-    in :attr:`State.resources`, ``fetch()`` raises :class:`ops.ModelError`, as
-    it does in Juju when a resource has nothing attached, for example if a
-    local charm is deployed without ``--resource``. On Kubernetes, Juju won't
-    deploy a local charm that's missing an ``oci-image`` resource, but Scenario
-    doesn't check this.
-    """
+    """Represents a resource made available to the charm."""
 
     name: str
     """The name of the resource, as found in the charm metadata."""
@@ -1923,7 +1915,12 @@ class State:
     The presence of a secret in this list entails that the charm can read it.
     Whether it can manage it or not depends on the individual secret's `owner` flag."""
     resources: frozenset[Resource]
-    """All resources that this charm can access."""
+    """Resources attached to this charm.
+
+    A resource can be declared in the metadata but not attached, which causes
+    :meth:`ops.Resources.fetch` to raise :class:`ops.ModelError`. Unlike Juju,
+    ops.testing doesn't check that ``oci-image`` resources are attached
+    before a charm runs."""
     planned_units: int
     """Number of non-dying planned units that are expected to be running this application.
 
