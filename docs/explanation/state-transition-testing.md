@@ -300,7 +300,11 @@ state = ctx.run(
 If your `charmcraft.yaml` defines keys that overlap with what the extension
 provides (for example, a config option or relation with the same name), both
 `charmcraft pack` and the testing framework will raise an error. Rename or
-remove the overlapping keys to fix this.
+remove the overlapping keys to fix this. The extension's `assumes`,
+`containers`, `resources`, and `peers` work differently. You can repeat any of
+them in your `charmcraft.yaml` only if it's identical to what the extension
+provides. Any other value, including one that adds to the extension's, is an
+error.
 
 In the same way that `charmcraft pack` rejects a `config.yaml` or
 `actions.yaml` file alongside an extension that provides config or actions,

@@ -128,7 +128,9 @@ loads the charm spec. You do not need to manually specify them.
 If your `charmcraft.yaml` defines keys that overlap with what the extension
 provides (e.g. a config option with the same name), the testing framework
 will raise a `ValueError`, matching the behaviour of `charmcraft pack`.
-Rename or remove the overlapping keys to fix this.
+Rename or remove the overlapping keys to fix this. The same goes for
+`assumes`, `containers`, `resources`, and `peers`, unless they're identical to
+what the extension provides.
 ```
 
 ## Generate tests from a deployed model

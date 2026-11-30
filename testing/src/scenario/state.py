@@ -2244,6 +2244,11 @@ def _is_valid_charmcraft_25_metadata(meta: dict[str, Any]):
     return True
 
 
+# charmcraft accepts these in charmcraft.yaml alongside a framework extension
+# only if they're the same as what the extension provides.
+_EXTENSION_PROTECTED_FIELDS = frozenset({'assumes', 'containers', 'resources', 'peers'})
+
+
 def _apply_extensions(meta: dict[str, Any], extensions: list[str]) -> None:
     """Merge charmcraft extension defaults into the charm metadata in place.
 
@@ -2253,8 +2258,9 @@ def _apply_extensions(meta: dict[str, Any], extensions: list[str]) -> None:
 
     Raises:
         ValueError: if the local charmcraft.yaml defines keys that overlap
-            with what the extension provides (matching ``charmcraft pack``
-            behaviour).
+            with what the extension provides, or gives ``assumes``,
+            ``containers``, ``resources`` or ``peers`` with a value different
+            from the extension's (matching ``charmcraft pack`` behaviour).
     """
     for ext_name in extensions:
         ext_meta = _charmcraft_extensions.METADATA.get(ext_name, {})
@@ -2269,11 +2275,18 @@ def _apply_extensions(meta: dict[str, Any], extensions: list[str]) -> None:
             )
             continue
 
-        # Merge metadata: for dicts, error on overlapping keys
-        # (matching charmcraft behaviour). For lists, combine them.
+        # Merge metadata, matching charmcraft. The protected fields may be
+        # given only if they're identical to the extension's. For the other
+        # dicts, error on overlapping keys, and combine lists.
         for key, ext_value in ext_meta.items():
             if key not in meta:
                 meta[key] = copy.deepcopy(ext_value)
+            elif key in _EXTENSION_PROTECTED_FIELDS:
+                if meta[key] != ext_value:
+                    raise ValueError(
+                        f'{key!r} in charmcraft.yaml conflicts with a reserved field '
+                        f'in the {ext_name} extension, please remove it'
+                    )
             elif isinstance(ext_value, dict) and isinstance(meta[key], dict):
                 ext_dict = cast('dict[str, Any]', ext_value)
                 overlap = set(ext_dict) & set(meta[key])
