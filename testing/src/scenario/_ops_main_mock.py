@@ -17,7 +17,6 @@ import ops
 import ops.storage
 from ops._main import _Abort, _Dispatcher, _Manager
 from ops._main import logger as ops_logger
-from ops.framework import _event_regex
 from ops.log import JujuLogHandler, _get_juju_log_and_app_id
 
 from .context import Context
@@ -39,7 +38,6 @@ if TYPE_CHECKING:  # pragma: no cover
 
     from .state import Event, State, _CharmSpec
 
-EVENT_REGEX = re.compile(_event_regex)
 STORED_STATE_REGEX = re.compile(
     r'((?P<owner_path>.*)\/)?(?P<_data_type_name>\D+)\[(?P<name>.*)\]',
 )
@@ -59,11 +57,11 @@ class UnitStateDB:
         """Load any StoredState data structures from the db."""
         db = self._db
         stored_states: set[StoredState] = set()
-        # A deferred custom event's handle path doesn't have to match the
-        # event regex, so also skip anything that has a notice.
+        # Every event snapshot has at least one notice, so skipping those leaves
+        # only stored state.
         event_paths = {event_path for event_path, _, _ in db.notices()}
         for handle_path in db.list_snapshots():
-            if handle_path in event_paths or EVENT_REGEX.match(handle_path):
+            if handle_path in event_paths:
                 continue
             if match := STORED_STATE_REGEX.match(handle_path):
                 stored_state_snapshot = db.load_snapshot(handle_path)
