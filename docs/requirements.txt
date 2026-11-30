@@ -32,5 +32,5 @@ sphinx-llm~=0.4
 
 # Vale dependencies
 # Vale checks .rst files with the rst2html command, which comes from docutils
-# (a Sphinx dependency). The rst2html PyPI package has been removed from PyPI.
+# (a Sphinx dependency).
 vale==3.13.0.0
