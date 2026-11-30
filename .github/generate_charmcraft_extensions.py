@@ -30,6 +30,7 @@ The output module contains:
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -62,13 +63,8 @@ IGNORED_KEYS = {
     'charm-libs',
 }
 
-OUTPUT_FILE = (
-    pathlib.Path(__file__).resolve().parent.parent
-    / 'testing'
-    / 'src'
-    / 'scenario'
-    / '_charmcraft_extensions.py'
-)
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+OUTPUT_FILE = REPO_ROOT / 'testing' / 'src' / 'scenario' / '_charmcraft_extensions.py'
 
 
 def get_extensions() -> dict[str, list[str]]:
@@ -111,10 +107,13 @@ def run_charmcraft(profile: str, base: str, workdir: pathlib.Path) -> dict[str, 
     project.pop('bases', None)
     project['base'] = base
     charmcraft_yaml.write_text(yaml.safe_dump(project))
+    # Charmcraft refuses to expand an extension on an experimental base (such as
+    # ubuntu@26.04) unless experimental extensions are enabled.
     output = subprocess.check_output(
         ['charmcraft', 'expand-extensions'],
         cwd=workdir,
         text=True,
+        env={**os.environ, 'CHARMCRAFT_ENABLE_EXPERIMENTAL_EXTENSIONS': '1'},
     )
     return yaml.safe_load(output)
 
@@ -254,7 +253,8 @@ def main() -> int:  # ruff: ignore[undocumented-public-function]
     print('Running tox -e format...')
     subprocess.run(
         ['tox', '-e', 'format', '--', str(OUTPUT_FILE)],
-        cwd=OUTPUT_FILE.parent,
+        # From the root: testing/ has its own tox.ini, without a format env.
+        cwd=REPO_ROOT,
         check=True,
     )
 

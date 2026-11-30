@@ -47,17 +47,17 @@ METADATA: dict[str, dict[str, _ExtensionMetadata]] = {
             'containers': {'django-app': {'resource': 'django-app-image'}},
             'peers': {'secret-storage': {'interface': 'secret-storage'}},
             'provides': {
-                'grafana-dashboard': {'interface': 'grafana_dashboard'},
                 'metrics-endpoint': {'interface': 'prometheus_scrape'},
+                'grafana-dashboard': {'interface': 'grafana_dashboard'},
             },
             'requires': {
-                'ingress': {'interface': 'ingress', 'limit': 1},
                 'logging': {'interface': 'loki_push_api'},
+                'ingress': {'interface': 'ingress', 'limit': 1},
             },
             'resources': {
                 'django-app-image': {
-                    'description': 'django application image.',
                     'type': 'oci-image',
+                    'description': 'django application image.',
                 }
             },
         },
@@ -66,15 +66,15 @@ METADATA: dict[str, dict[str, _ExtensionMetadata]] = {
             'containers': {'app': {'resource': 'app-image'}},
             'peers': {'peers': {'interface': 'peers'}},
             'provides': {
-                'grafana-dashboard': {'interface': 'grafana_dashboard'},
                 'metrics-endpoint': {'interface': 'prometheus_scrape'},
+                'grafana-dashboard': {'interface': 'grafana_dashboard'},
             },
             'requires': {
-                'ingress': {'interface': 'ingress', 'limit': 1},
                 'logging': {'interface': 'loki_push_api'},
+                'ingress': {'interface': 'ingress', 'limit': 1},
             },
             'resources': {
-                'app-image': {'description': 'django application image.', 'type': 'oci-image'}
+                'app-image': {'type': 'oci-image', 'description': 'django application image.'}
             },
         },
     },
@@ -84,15 +84,15 @@ METADATA: dict[str, dict[str, _ExtensionMetadata]] = {
             'containers': {'app': {'resource': 'app-image'}},
             'peers': {'secret-storage': {'interface': 'secret-storage'}},
             'provides': {
-                'grafana-dashboard': {'interface': 'grafana_dashboard'},
                 'metrics-endpoint': {'interface': 'prometheus_scrape'},
+                'grafana-dashboard': {'interface': 'grafana_dashboard'},
             },
             'requires': {
-                'ingress': {'interface': 'ingress', 'limit': 1},
                 'logging': {'interface': 'loki_push_api'},
+                'ingress': {'interface': 'ingress', 'limit': 1},
             },
             'resources': {
-                'app-image': {'description': 'expressjs application image.', 'type': 'oci-image'}
+                'app-image': {'type': 'oci-image', 'description': 'expressjs application image.'}
             },
         },
         'ubuntu@26.04': {
@@ -100,15 +100,15 @@ METADATA: dict[str, dict[str, _ExtensionMetadata]] = {
             'containers': {'app': {'resource': 'app-image'}},
             'peers': {'peers': {'interface': 'peers'}},
             'provides': {
-                'grafana-dashboard': {'interface': 'grafana_dashboard'},
                 'metrics-endpoint': {'interface': 'prometheus_scrape'},
+                'grafana-dashboard': {'interface': 'grafana_dashboard'},
             },
             'requires': {
-                'ingress': {'interface': 'ingress', 'limit': 1},
                 'logging': {'interface': 'loki_push_api'},
+                'ingress': {'interface': 'ingress', 'limit': 1},
             },
             'resources': {
-                'app-image': {'description': 'expressjs application image.', 'type': 'oci-image'}
+                'app-image': {'type': 'oci-image', 'description': 'expressjs application image.'}
             },
         },
     },
@@ -118,15 +118,15 @@ METADATA: dict[str, dict[str, _ExtensionMetadata]] = {
             'containers': {'app': {'resource': 'app-image'}},
             'peers': {'secret-storage': {'interface': 'secret-storage'}},
             'provides': {
-                'grafana-dashboard': {'interface': 'grafana_dashboard'},
                 'metrics-endpoint': {'interface': 'prometheus_scrape'},
+                'grafana-dashboard': {'interface': 'grafana_dashboard'},
             },
             'requires': {
-                'ingress': {'interface': 'ingress', 'limit': 1},
                 'logging': {'interface': 'loki_push_api'},
+                'ingress': {'interface': 'ingress', 'limit': 1},
             },
             'resources': {
-                'app-image': {'description': 'fastapi application image.', 'type': 'oci-image'}
+                'app-image': {'type': 'oci-image', 'description': 'fastapi application image.'}
             },
         },
         'ubuntu@26.04': {
@@ -134,15 +134,15 @@ METADATA: dict[str, dict[str, _ExtensionMetadata]] = {
             'containers': {'app': {'resource': 'app-image'}},
             'peers': {'peers': {'interface': 'peers'}},
             'provides': {
-                'grafana-dashboard': {'interface': 'grafana_dashboard'},
                 'metrics-endpoint': {'interface': 'prometheus_scrape'},
+                'grafana-dashboard': {'interface': 'grafana_dashboard'},
             },
             'requires': {
-                'ingress': {'interface': 'ingress', 'limit': 1},
                 'logging': {'interface': 'loki_push_api'},
+                'ingress': {'interface': 'ingress', 'limit': 1},
             },
             'resources': {
-                'app-image': {'description': 'fastapi application image.', 'type': 'oci-image'}
+                'app-image': {'type': 'oci-image', 'description': 'fastapi application image.'}
             },
         },
     },
@@ -152,15 +152,15 @@ METADATA: dict[str, dict[str, _ExtensionMetadata]] = {
             'containers': {'flask-app': {'resource': 'flask-app-image'}},
             'peers': {'secret-storage': {'interface': 'secret-storage'}},
             'provides': {
-                'grafana-dashboard': {'interface': 'grafana_dashboard'},
                 'metrics-endpoint': {'interface': 'prometheus_scrape'},
+                'grafana-dashboard': {'interface': 'grafana_dashboard'},
             },
             'requires': {
-                'ingress': {'interface': 'ingress', 'limit': 1},
                 'logging': {'interface': 'loki_push_api'},
+                'ingress': {'interface': 'ingress', 'limit': 1},
             },
             'resources': {
-                'flask-app-image': {'description': 'flask application image.', 'type': 'oci-image'}
+                'flask-app-image': {'type': 'oci-image', 'description': 'flask application image.'}
             },
         },
         'ubuntu@26.04': {
@@ -168,15 +168,15 @@ METADATA: dict[str, dict[str, _ExtensionMetadata]] = {
             'containers': {'app': {'resource': 'app-image'}},
             'peers': {'peers': {'interface': 'peers'}},
             'provides': {
-                'grafana-dashboard': {'interface': 'grafana_dashboard'},
                 'metrics-endpoint': {'interface': 'prometheus_scrape'},
+                'grafana-dashboard': {'interface': 'grafana_dashboard'},
             },
             'requires': {
-                'ingress': {'interface': 'ingress', 'limit': 1},
                 'logging': {'interface': 'loki_push_api'},
+                'ingress': {'interface': 'ingress', 'limit': 1},
             },
             'resources': {
-                'app-image': {'description': 'flask application image.', 'type': 'oci-image'}
+                'app-image': {'type': 'oci-image', 'description': 'flask application image.'}
             },
         },
     },
@@ -186,15 +186,15 @@ METADATA: dict[str, dict[str, _ExtensionMetadata]] = {
             'containers': {'app': {'resource': 'app-image'}},
             'peers': {'secret-storage': {'interface': 'secret-storage'}},
             'provides': {
-                'grafana-dashboard': {'interface': 'grafana_dashboard'},
                 'metrics-endpoint': {'interface': 'prometheus_scrape'},
+                'grafana-dashboard': {'interface': 'grafana_dashboard'},
             },
             'requires': {
-                'ingress': {'interface': 'ingress', 'limit': 1},
                 'logging': {'interface': 'loki_push_api'},
+                'ingress': {'interface': 'ingress', 'limit': 1},
             },
             'resources': {
-                'app-image': {'description': 'go application image.', 'type': 'oci-image'}
+                'app-image': {'type': 'oci-image', 'description': 'go application image.'}
             },
         },
         'ubuntu@26.04': {
@@ -202,15 +202,15 @@ METADATA: dict[str, dict[str, _ExtensionMetadata]] = {
             'containers': {'app': {'resource': 'app-image'}},
             'peers': {'peers': {'interface': 'peers'}},
             'provides': {
-                'grafana-dashboard': {'interface': 'grafana_dashboard'},
                 'metrics-endpoint': {'interface': 'prometheus_scrape'},
+                'grafana-dashboard': {'interface': 'grafana_dashboard'},
             },
             'requires': {
-                'ingress': {'interface': 'ingress', 'limit': 1},
                 'logging': {'interface': 'loki_push_api'},
+                'ingress': {'interface': 'ingress', 'limit': 1},
             },
             'resources': {
-                'app-image': {'description': 'go application image.', 'type': 'oci-image'}
+                'app-image': {'type': 'oci-image', 'description': 'go application image.'}
             },
         },
     },
@@ -220,15 +220,15 @@ METADATA: dict[str, dict[str, _ExtensionMetadata]] = {
             'containers': {'app': {'resource': 'app-image'}},
             'peers': {'secret-storage': {'interface': 'secret-storage'}},
             'provides': {
-                'grafana-dashboard': {'interface': 'grafana_dashboard'},
                 'metrics-endpoint': {'interface': 'prometheus_scrape'},
+                'grafana-dashboard': {'interface': 'grafana_dashboard'},
             },
             'requires': {
-                'ingress': {'interface': 'ingress', 'limit': 1},
                 'logging': {'interface': 'loki_push_api'},
+                'ingress': {'interface': 'ingress', 'limit': 1},
             },
             'resources': {
-                'app-image': {'description': 'spring-boot application image.', 'type': 'oci-image'}
+                'app-image': {'type': 'oci-image', 'description': 'spring-boot application image.'}
             },
         },
         'ubuntu@26.04': {
@@ -236,15 +236,15 @@ METADATA: dict[str, dict[str, _ExtensionMetadata]] = {
             'containers': {'app': {'resource': 'app-image'}},
             'peers': {'peers': {'interface': 'peers'}},
             'provides': {
-                'grafana-dashboard': {'interface': 'grafana_dashboard'},
                 'metrics-endpoint': {'interface': 'prometheus_scrape'},
+                'grafana-dashboard': {'interface': 'grafana_dashboard'},
             },
             'requires': {
-                'ingress': {'interface': 'ingress', 'limit': 1},
                 'logging': {'interface': 'loki_push_api'},
+                'ingress': {'interface': 'ingress', 'limit': 1},
             },
             'resources': {
-                'app-image': {'description': 'spring-boot application image.', 'type': 'oci-image'}
+                'app-image': {'type': 'oci-image', 'description': 'spring-boot application image.'}
             },
         },
     },
@@ -255,344 +255,344 @@ CONFIG: dict[str, dict[str, dict[str, Any]]] = {
     'django-framework': {
         'ubuntu@22.04': {
             'django-allowed-hosts': {
-                'description': 'A comma-separated list of host/domain names that this Django site can serve. This configuration will set the DJANGO_ALLOWED_HOSTS environment variable with its content being a JSON encoded list.',
                 'type': 'string',
+                'description': 'A comma-separated list of host/domain names that this Django site can serve. This configuration will set the DJANGO_ALLOWED_HOSTS environment variable with its content being a JSON encoded list.',
             },
             'django-debug': {
+                'type': 'boolean',
                 'default': False,
                 'description': 'Whether Django debug mode is enabled.',
-                'type': 'boolean',
             },
             'django-secret-key': {
-                'description': 'The secret key used for securely signing the session cookie and for any other security related needs by your Django application. This configuration will set the DJANGO_SECRET_KEY environment variable.',
                 'type': 'string',
+                'description': 'The secret key used for securely signing the session cookie and for any other security related needs by your Django application. This configuration will set the DJANGO_SECRET_KEY environment variable.',
             },
             'django-secret-key-id': {
-                'description': 'This configuration is similar to `django-secret-key`, but instead accepts a Juju user secret ID. The secret should contain a single key, "value", which maps to the actual Django secret key. To create the secret, run the following command: `juju add-secret my-django-secret-key value=<secret-string> && juju grant-secret my-django-secret-key django-k8s`, and use the output secret ID to configure this option.',
                 'type': 'secret',
+                'description': 'This configuration is similar to `django-secret-key`, but instead accepts a Juju user secret ID. The secret should contain a single key, "value", which maps to the actual Django secret key. To create the secret, run the following command: `juju add-secret my-django-secret-key value=<secret-string> && juju grant-secret my-django-secret-key django-k8s`, and use the output secret ID to configure this option.',
             },
             'webserver-keepalive': {
-                'description': 'Time in seconds for webserver to wait for requests on a Keep-Alive connection.',
                 'type': 'int',
+                'description': 'Time in seconds for webserver to wait for requests on a Keep-Alive connection.',
             },
             'webserver-threads': {
-                'description': 'Run each webserver worker with the specified number of threads.',
                 'type': 'int',
+                'description': 'Run each webserver worker with the specified number of threads.',
             },
             'webserver-timeout': {
-                'description': 'Time in seconds to kill and restart silent webserver workers.',
                 'type': 'int',
+                'description': 'Time in seconds to kill and restart silent webserver workers.',
             },
             'webserver-worker-class': {
-                'description': "The webserver worker process class for handling requests. Can be either 'gevent' or 'sync'.",
                 'type': 'string',
+                'description': "The webserver worker process class for handling requests. Can be either 'gevent' or 'sync'.",
             },
             'webserver-workers': {
-                'description': 'The number of webserver worker processes for handling requests.',
                 'type': 'int',
+                'description': 'The number of webserver worker processes for handling requests.',
             },
         },
         'ubuntu@26.04': {
             'app-secret-key': {
-                'description': 'Long secret you can use for sessions, csrf or any other thing where you need a random secret shared by all units. The secret should contain a single key, "value", which maps to the actual application secret key. To create the secret, run the following command: `juju add-secret my-app-secret-key value=<secret-string> && juju grant-secret my-app-secret-key my-app`, and use the output secret ID to configure this option.',
                 'type': 'secret',
+                'description': 'Long secret you can use for sessions, csrf or any other thing where you need a random secret shared by all units. The secret should contain a single key, "value", which maps to the actual application secret key. To create the secret, run the following command: `juju add-secret my-app-secret-key value=<secret-string> && juju grant-secret my-app-secret-key my-app`, and use the output secret ID to configure this option.',
             },
             'django-allowed-hosts': {
-                'description': 'A comma-separated list of host/domain names that this Django site can serve. This configuration will set the DJANGO_ALLOWED_HOSTS environment variable with its content being a JSON encoded list.',
                 'type': 'string',
+                'description': 'A comma-separated list of host/domain names that this Django site can serve. This configuration will set the DJANGO_ALLOWED_HOSTS environment variable with its content being a JSON encoded list.',
             },
             'django-debug': {
+                'type': 'boolean',
                 'default': False,
                 'description': 'Whether Django debug mode is enabled.',
-                'type': 'boolean',
             },
             'webserver-keepalive': {
-                'description': 'Time in seconds for webserver to wait for requests on a Keep-Alive connection.',
                 'type': 'int',
+                'description': 'Time in seconds for webserver to wait for requests on a Keep-Alive connection.',
             },
             'webserver-threads': {
-                'description': 'Run each webserver worker with the specified number of threads.',
                 'type': 'int',
+                'description': 'Run each webserver worker with the specified number of threads.',
             },
             'webserver-timeout': {
-                'description': 'Time in seconds to kill and restart silent webserver workers.',
                 'type': 'int',
+                'description': 'Time in seconds to kill and restart silent webserver workers.',
             },
             'webserver-worker-class': {
-                'description': "The webserver worker process class for handling requests. Can be either 'gevent' or 'sync'.",
                 'type': 'string',
+                'description': "The webserver worker process class for handling requests. Can be either 'gevent' or 'sync'.",
             },
             'webserver-workers': {
-                'description': 'The number of webserver worker processes for handling requests.',
                 'type': 'int',
+                'description': 'The number of webserver worker processes for handling requests.',
             },
         },
     },
     'expressjs-framework': {
         'ubuntu@24.04': {
             'app-port': {
+                'type': 'int',
                 'default': 8080,
                 'description': 'Default port where the application will listen on.',
-                'type': 'int',
             },
             'app-secret-key': {
-                'description': 'Long secret you can use for sessions, csrf or any other thing where you need a random secret shared by all units',
                 'type': 'string',
+                'description': 'Long secret you can use for sessions, csrf or any other thing where you need a random secret shared by all units',
             },
             'app-secret-key-id': {
-                'description': 'This configuration is similar to `app-secret-key`, but instead accepts a Juju user secret ID. The secret should contain a single key, "value", which maps to the actual application secret key. To create the secret, run the following command: `juju add-secret my-app-secret-key value=<secret-string> && juju grant-secret my-app-secret-key my-app`, and use the output secret ID to configure this option.',
                 'type': 'secret',
+                'description': 'This configuration is similar to `app-secret-key`, but instead accepts a Juju user secret ID. The secret should contain a single key, "value", which maps to the actual application secret key. To create the secret, run the following command: `juju add-secret my-app-secret-key value=<secret-string> && juju grant-secret my-app-secret-key my-app`, and use the output secret ID to configure this option.',
             },
             'metrics-path': {
+                'type': 'string',
                 'default': '/metrics',
                 'description': 'Path where the prometheus metrics will be scraped.',
-                'type': 'string',
             },
             'metrics-port': {
+                'type': 'int',
                 'default': 8080,
                 'description': 'Port where the prometheus metrics will be scraped.',
-                'type': 'int',
             },
         },
         'ubuntu@26.04': {
             'app-secret-key': {
-                'description': 'Long secret you can use for sessions, csrf or any other thing where you need a random secret shared by all units. The secret should contain a single key, "value", which maps to the actual application secret key. To create the secret, run the following command: `juju add-secret my-app-secret-key value=<secret-string> && juju grant-secret my-app-secret-key my-app`, and use the output secret ID to configure this option.',
                 'type': 'secret',
+                'description': 'Long secret you can use for sessions, csrf or any other thing where you need a random secret shared by all units. The secret should contain a single key, "value", which maps to the actual application secret key. To create the secret, run the following command: `juju add-secret my-app-secret-key value=<secret-string> && juju grant-secret my-app-secret-key my-app`, and use the output secret ID to configure this option.',
             }
         },
     },
     'fastapi-framework': {
         'ubuntu@24.04': {
             'app-secret-key': {
-                'description': 'Long secret you can use for sessions, csrf or any other thing where you need a random secret shared by all units',
                 'type': 'string',
+                'description': 'Long secret you can use for sessions, csrf or any other thing where you need a random secret shared by all units',
             },
             'app-secret-key-id': {
-                'description': 'This configuration is similar to `app-secret-key`, but instead accepts a Juju user secret ID. The secret should contain a single key, "value", which maps to the actual application secret key. To create the secret, run the following command: `juju add-secret my-app-secret-key value=<secret-string> && juju grant-secret my-app-secret-key my-app`, and use the output secret ID to configure this option.',
                 'type': 'secret',
+                'description': 'This configuration is similar to `app-secret-key`, but instead accepts a Juju user secret ID. The secret should contain a single key, "value", which maps to the actual application secret key. To create the secret, run the following command: `juju add-secret my-app-secret-key value=<secret-string> && juju grant-secret my-app-secret-key my-app`, and use the output secret ID to configure this option.',
             },
             'metrics-path': {
+                'type': 'string',
                 'default': '/metrics',
                 'description': 'Path where the prometheus metrics will be scraped.',
-                'type': 'string',
             },
             'metrics-port': {
+                'type': 'int',
                 'default': 8080,
                 'description': 'Port where the prometheus metrics will be scraped.',
-                'type': 'int',
             },
             'webserver-log-level': {
+                'type': 'string',
                 'default': 'info',
                 'description': "Set the log level. Options: 'critical', 'error', 'warning', 'info', 'debug', 'trace'. Sets the env variable UVICORN_LOG_LEVEL.",
-                'type': 'string',
             },
             'webserver-port': {
+                'type': 'int',
                 'default': 8080,
                 'description': 'Bind to a socket with this port. Default: 8080. Sets env variable  UVICORN_PORT.',
-                'type': 'int',
             },
             'webserver-workers': {
+                'type': 'int',
                 'default': 1,
                 'description': 'Number of workers for uvicorn. Sets env variable WEB_CONCURRENCY. See https://www.uvicorn.org/#command-line-options.',
-                'type': 'int',
             },
         },
         'ubuntu@26.04': {
             'app-secret-key': {
-                'description': 'Long secret you can use for sessions, csrf or any other thing where you need a random secret shared by all units. The secret should contain a single key, "value", which maps to the actual application secret key. To create the secret, run the following command: `juju add-secret my-app-secret-key value=<secret-string> && juju grant-secret my-app-secret-key my-app`, and use the output secret ID to configure this option.',
                 'type': 'secret',
+                'description': 'Long secret you can use for sessions, csrf or any other thing where you need a random secret shared by all units. The secret should contain a single key, "value", which maps to the actual application secret key. To create the secret, run the following command: `juju add-secret my-app-secret-key value=<secret-string> && juju grant-secret my-app-secret-key my-app`, and use the output secret ID to configure this option.',
             },
             'webserver-log-level': {
+                'type': 'string',
                 'default': 'info',
                 'description': "Set the log level. Options: 'critical', 'error', 'warning', 'info', 'debug', 'trace'. Sets the env variable UVICORN_LOG_LEVEL.",
-                'type': 'string',
             },
             'webserver-workers': {
+                'type': 'int',
                 'default': 1,
                 'description': 'Number of workers for uvicorn. Sets env variable WEB_CONCURRENCY. See https://www.uvicorn.org/#command-line-options.',
-                'type': 'int',
             },
         },
     },
     'flask-framework': {
         'ubuntu@22.04': {
             'flask-application-root': {
-                'description': 'Path in which the application / web server is mounted. This configuration will set the FLASK_APPLICATION_ROOT environment variable. Run `app.config.from_prefixed_env()` in your Flask application in order to receive this configuration.',
                 'type': 'string',
+                'description': 'Path in which the application / web server is mounted. This configuration will set the FLASK_APPLICATION_ROOT environment variable. Run `app.config.from_prefixed_env()` in your Flask application in order to receive this configuration.',
             },
             'flask-debug': {
-                'description': 'Whether Flask debug mode is enabled.',
                 'type': 'boolean',
+                'description': 'Whether Flask debug mode is enabled.',
             },
             'flask-env': {
-                'description': "What environment the Flask app is running in, by default it's 'production'.",
                 'type': 'string',
+                'description': "What environment the Flask app is running in, by default it's 'production'.",
             },
             'flask-permanent-session-lifetime': {
-                'description': 'Time in seconds for the cookie to expire in the Flask application permanent sessions. This configuration will set the FLASK_PERMANENT_SESSION_LIFETIME environment variable. Run `app.config.from_prefixed_env()` in your Flask application in order to receive this configuration.',
                 'type': 'int',
+                'description': 'Time in seconds for the cookie to expire in the Flask application permanent sessions. This configuration will set the FLASK_PERMANENT_SESSION_LIFETIME environment variable. Run `app.config.from_prefixed_env()` in your Flask application in order to receive this configuration.',
             },
             'flask-preferred-url-scheme': {
+                'type': 'string',
                 'default': 'HTTPS',
                 'description': 'Scheme for generating external URLs when not in a request context in the Flask application. By default, it\'s "HTTPS". This configuration will set the FLASK_PREFERRED_URL_SCHEME environment variable. Run `app.config.from_prefixed_env()` in your Flask application in order to receive this configuration.',
-                'type': 'string',
             },
             'flask-secret-key': {
-                'description': 'The secret key used for securely signing the session cookie and for any other security related needs by your Flask application. This configuration will set the FLASK_SECRET_KEY environment variable. Run `app.config.from_prefixed_env()` in your Flask application in order to receive this configuration.',
                 'type': 'string',
+                'description': 'The secret key used for securely signing the session cookie and for any other security related needs by your Flask application. This configuration will set the FLASK_SECRET_KEY environment variable. Run `app.config.from_prefixed_env()` in your Flask application in order to receive this configuration.',
             },
             'flask-secret-key-id': {
-                'description': 'This configuration is similar to `flask-secret-key`, but instead accepts a Juju user secret ID. The secret should contain a single key, "value", which maps to the actual Flask secret key. To create the secret, run the following command: `juju add-secret my-flask-secret-key value=<secret-string> && juju grant-secret my-flask-secret-key flask-k8s`, and use the output secret ID to configure this option.',
                 'type': 'secret',
+                'description': 'This configuration is similar to `flask-secret-key`, but instead accepts a Juju user secret ID. The secret should contain a single key, "value", which maps to the actual Flask secret key. To create the secret, run the following command: `juju add-secret my-flask-secret-key value=<secret-string> && juju grant-secret my-flask-secret-key flask-k8s`, and use the output secret ID to configure this option.',
             },
             'flask-session-cookie-secure': {
-                'description': 'Set the secure attribute in the Flask application cookies. This configuration will set the FLASK_SESSION_COOKIE_SECURE environment variable. Run `app.config.from_prefixed_env()` in your Flask application in order to receive this configuration.',
                 'type': 'boolean',
+                'description': 'Set the secure attribute in the Flask application cookies. This configuration will set the FLASK_SESSION_COOKIE_SECURE environment variable. Run `app.config.from_prefixed_env()` in your Flask application in order to receive this configuration.',
             },
             'webserver-keepalive': {
-                'description': 'Time in seconds for webserver to wait for requests on a Keep-Alive connection.',
                 'type': 'int',
+                'description': 'Time in seconds for webserver to wait for requests on a Keep-Alive connection.',
             },
             'webserver-threads': {
-                'description': 'Run each webserver worker with the specified number of threads.',
                 'type': 'int',
+                'description': 'Run each webserver worker with the specified number of threads.',
             },
             'webserver-timeout': {
-                'description': 'Time in seconds to kill and restart silent webserver workers.',
                 'type': 'int',
+                'description': 'Time in seconds to kill and restart silent webserver workers.',
             },
             'webserver-worker-class': {
-                'description': "The webserver worker process class for handling requests. Can be either 'gevent' or 'sync'.",
                 'type': 'string',
+                'description': "The webserver worker process class for handling requests. Can be either 'gevent' or 'sync'.",
             },
             'webserver-workers': {
-                'description': 'The number of webserver worker processes for handling requests.',
                 'type': 'int',
+                'description': 'The number of webserver worker processes for handling requests.',
             },
         },
         'ubuntu@26.04': {
             'app-secret-key': {
-                'description': 'Long secret you can use for sessions, csrf or any other thing where you need a random secret shared by all units. The secret should contain a single key, "value", which maps to the actual application secret key. To create the secret, run the following command: `juju add-secret my-app-secret-key value=<secret-string> && juju grant-secret my-app-secret-key my-app`, and use the output secret ID to configure this option.',
                 'type': 'secret',
+                'description': 'Long secret you can use for sessions, csrf or any other thing where you need a random secret shared by all units. The secret should contain a single key, "value", which maps to the actual application secret key. To create the secret, run the following command: `juju add-secret my-app-secret-key value=<secret-string> && juju grant-secret my-app-secret-key my-app`, and use the output secret ID to configure this option.',
             },
             'flask-application-root': {
-                'description': 'Path in which the application / web server is mounted. This configuration will set the FLASK_APPLICATION_ROOT environment variable. Run `app.config.from_prefixed_env()` in your Flask application in order to receive this configuration.',
                 'type': 'string',
+                'description': 'Path in which the application / web server is mounted. This configuration will set the FLASK_APPLICATION_ROOT environment variable. Run `app.config.from_prefixed_env()` in your Flask application in order to receive this configuration.',
             },
             'flask-debug': {
-                'description': 'Whether Flask debug mode is enabled.',
                 'type': 'boolean',
+                'description': 'Whether Flask debug mode is enabled.',
             },
             'flask-env': {
-                'description': "What environment the Flask app is running in, by default it's 'production'.",
                 'type': 'string',
+                'description': "What environment the Flask app is running in, by default it's 'production'.",
             },
             'flask-permanent-session-lifetime': {
-                'description': 'Time in seconds for the cookie to expire in the Flask application permanent sessions. This configuration will set the FLASK_PERMANENT_SESSION_LIFETIME environment variable. Run `app.config.from_prefixed_env()` in your Flask application in order to receive this configuration.',
                 'type': 'int',
+                'description': 'Time in seconds for the cookie to expire in the Flask application permanent sessions. This configuration will set the FLASK_PERMANENT_SESSION_LIFETIME environment variable. Run `app.config.from_prefixed_env()` in your Flask application in order to receive this configuration.',
             },
             'flask-preferred-url-scheme': {
+                'type': 'string',
                 'default': 'HTTPS',
                 'description': 'Scheme for generating external URLs when not in a request context in the Flask application. By default, it\'s "HTTPS". This configuration will set the FLASK_PREFERRED_URL_SCHEME environment variable. Run `app.config.from_prefixed_env()` in your Flask application in order to receive this configuration.',
-                'type': 'string',
             },
             'flask-session-cookie-secure': {
-                'description': 'Set the secure attribute in the Flask application cookies. This configuration will set the FLASK_SESSION_COOKIE_SECURE environment variable. Run `app.config.from_prefixed_env()` in your Flask application in order to receive this configuration.',
                 'type': 'boolean',
+                'description': 'Set the secure attribute in the Flask application cookies. This configuration will set the FLASK_SESSION_COOKIE_SECURE environment variable. Run `app.config.from_prefixed_env()` in your Flask application in order to receive this configuration.',
             },
             'webserver-keepalive': {
-                'description': 'Time in seconds for webserver to wait for requests on a Keep-Alive connection.',
                 'type': 'int',
+                'description': 'Time in seconds for webserver to wait for requests on a Keep-Alive connection.',
             },
             'webserver-threads': {
-                'description': 'Run each webserver worker with the specified number of threads.',
                 'type': 'int',
+                'description': 'Run each webserver worker with the specified number of threads.',
             },
             'webserver-timeout': {
-                'description': 'Time in seconds to kill and restart silent webserver workers.',
                 'type': 'int',
+                'description': 'Time in seconds to kill and restart silent webserver workers.',
             },
             'webserver-worker-class': {
-                'description': "The webserver worker process class for handling requests. Can be either 'gevent' or 'sync'.",
                 'type': 'string',
+                'description': "The webserver worker process class for handling requests. Can be either 'gevent' or 'sync'.",
             },
             'webserver-workers': {
-                'description': 'The number of webserver worker processes for handling requests.',
                 'type': 'int',
+                'description': 'The number of webserver worker processes for handling requests.',
             },
         },
     },
     'go-framework': {
         'ubuntu@24.04': {
             'app-port': {
+                'type': 'int',
                 'default': 8080,
                 'description': 'Default port where the application will listen on.',
-                'type': 'int',
             },
             'app-secret-key': {
-                'description': 'Long secret you can use for sessions, csrf or any other thing where you need a random secret shared by all units',
                 'type': 'string',
+                'description': 'Long secret you can use for sessions, csrf or any other thing where you need a random secret shared by all units',
             },
             'app-secret-key-id': {
-                'description': 'This configuration is similar to `app-secret-key`, but instead accepts a Juju user secret ID. The secret should contain a single key, "value", which maps to the actual application secret key. To create the secret, run the following command: `juju add-secret my-app-secret-key value=<secret-string> && juju grant-secret my-app-secret-key my-app`, and use the output secret ID to configure this option.',
                 'type': 'secret',
+                'description': 'This configuration is similar to `app-secret-key`, but instead accepts a Juju user secret ID. The secret should contain a single key, "value", which maps to the actual application secret key. To create the secret, run the following command: `juju add-secret my-app-secret-key value=<secret-string> && juju grant-secret my-app-secret-key my-app`, and use the output secret ID to configure this option.',
             },
             'metrics-path': {
+                'type': 'string',
                 'default': '/metrics',
                 'description': 'Path where the prometheus metrics will be scraped.',
-                'type': 'string',
             },
             'metrics-port': {
+                'type': 'int',
                 'default': 8080,
                 'description': 'Port where the prometheus metrics will be scraped.',
-                'type': 'int',
             },
         },
         'ubuntu@26.04': {
             'app-secret-key': {
-                'description': 'Long secret you can use for sessions, csrf or any other thing where you need a random secret shared by all units. The secret should contain a single key, "value", which maps to the actual application secret key. To create the secret, run the following command: `juju add-secret my-app-secret-key value=<secret-string> && juju grant-secret my-app-secret-key my-app`, and use the output secret ID to configure this option.',
                 'type': 'secret',
+                'description': 'Long secret you can use for sessions, csrf or any other thing where you need a random secret shared by all units. The secret should contain a single key, "value", which maps to the actual application secret key. To create the secret, run the following command: `juju add-secret my-app-secret-key value=<secret-string> && juju grant-secret my-app-secret-key my-app`, and use the output secret ID to configure this option.',
             }
         },
     },
     'spring-boot-framework': {
         'ubuntu@24.04': {
             'app-port': {
+                'type': 'int',
                 'default': 8080,
                 'description': 'Default port where the application will listen on.',
-                'type': 'int',
             },
             'app-profiles': {
-                'description': 'Comma-separated list of Spring Boot active profiles.',
                 'type': 'string',
+                'description': 'Comma-separated list of Spring Boot active profiles.',
             },
             'app-secret-key': {
-                'description': 'Long secret you can use for sessions, csrf or any other thing where you need a random secret shared by all units',
                 'type': 'string',
+                'description': 'Long secret you can use for sessions, csrf or any other thing where you need a random secret shared by all units',
             },
             'app-secret-key-id': {
-                'description': 'This configuration is similar to `app-secret-key`, but instead accepts a Juju user secret ID. The secret should contain a single key, "value", which maps to the actual application secret key. To create the secret, run the following command: `juju add-secret my-app-secret-key value=<secret-string> && juju grant-secret my-app-secret-key my-app`, and use the output secret ID to configure this option.',
                 'type': 'secret',
+                'description': 'This configuration is similar to `app-secret-key`, but instead accepts a Juju user secret ID. The secret should contain a single key, "value", which maps to the actual application secret key. To create the secret, run the following command: `juju add-secret my-app-secret-key value=<secret-string> && juju grant-secret my-app-secret-key my-app`, and use the output secret ID to configure this option.',
             },
             'metrics-path': {
+                'type': 'string',
                 'default': '/actuator/prometheus',
                 'description': 'Path where the prometheus metrics will be scraped.',
-                'type': 'string',
             },
             'metrics-port': {
+                'type': 'int',
                 'default': 8080,
                 'description': 'Port where the prometheus metrics will be scraped.',
-                'type': 'int',
             },
         },
         'ubuntu@26.04': {
             'app-profiles': {
-                'description': 'Comma-separated list of Spring Boot active profiles.',
                 'type': 'string',
+                'description': 'Comma-separated list of Spring Boot active profiles.',
             },
             'app-secret-key': {
-                'description': 'Long secret you can use for sessions, csrf or any other thing where you need a random secret shared by all units. The secret should contain a single key, "value", which maps to the actual application secret key. To create the secret, run the following command: `juju add-secret my-app-secret-key value=<secret-string> && juju grant-secret my-app-secret-key my-app`, and use the output secret ID to configure this option.',
                 'type': 'secret',
+                'description': 'Long secret you can use for sessions, csrf or any other thing where you need a random secret shared by all units. The secret should contain a single key, "value", which maps to the actual application secret key. To create the secret, run the following command: `juju add-secret my-app-secret-key value=<secret-string> && juju grant-secret my-app-secret-key my-app`, and use the output secret ID to configure this option.',
             },
         },
     },
@@ -604,7 +604,7 @@ ACTIONS: dict[str, dict[str, dict[str, Any]]] = {
         'ubuntu@22.04': {
             'create-superuser': {
                 'description': 'Create a new Django superuser account.',
-                'params': {'email': {'type': 'string'}, 'username': {'type': 'string'}},
+                'params': {'username': {'type': 'string'}, 'email': {'type': 'string'}},
                 'required': ['username', 'email'],
             },
             'rotate-secret-key': {
@@ -614,7 +614,7 @@ ACTIONS: dict[str, dict[str, dict[str, Any]]] = {
         'ubuntu@26.04': {
             'create-superuser': {
                 'description': 'Create a new Django superuser account.',
-                'params': {'email': {'type': 'string'}, 'username': {'type': 'string'}},
+                'params': {'username': {'type': 'string'}, 'email': {'type': 'string'}},
                 'required': ['username', 'email'],
             },
             'rotate-secret-key': {
