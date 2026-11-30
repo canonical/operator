@@ -3894,9 +3894,8 @@ class _ModelBackend:
                 description=description,
             )
         except ModelError:
-            # If the event can't be sent, for example because juju-log is the command that
-            # failed, there's nowhere left to report that. Logging it would recurse, because
-            # the Python logger also uses juju-log. The caller raises the original error.
+            # If the event can't be sent, there's nowhere left to report that. The caller
+            # raises the original error, which this mustn't replace.
             pass
 
     def relation_ids(self, relation_name: str) -> list[int]:
@@ -4164,7 +4163,9 @@ class _ModelBackend:
                 )
             except hookcmds.Error as e:  # ruff: ignore[try-except-in-loop]
                 _raise_if_command_missing(e)
-                self._check_for_security_event('juju-log', e.returncode, e.stderr)
+                # A juju-log failure isn't reported as a security event: the
+                # report is sent with juju-log, so it would fail the same way,
+                # and reporting that failure would recurse.
                 error = ModelError(e.stderr)
                 # Leave the message out of the note for the same reasons it
                 # isn't traced: it's arbitrary charm content that may be long
