@@ -2265,6 +2265,11 @@ def _apply_extensions(meta: dict[str, Any], extensions: list[str], *, stacklevel
             ``containers``, ``resources`` or ``peers`` with a value different
             from the extension's (matching ``charmcraft pack`` behaviour).
     """
+    if isinstance(extensions, str):
+        # Iterating it would treat each character as an extension name.
+        raise ValueError(
+            f'extensions must be a list of extension names, not a string: {extensions!r}'
+        )
     for ext_name in extensions:
         ext_meta = _charmcraft_extensions.METADATA.get(ext_name, {})
         ext_config = _charmcraft_extensions.CONFIG.get(ext_name, {})
