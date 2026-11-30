@@ -65,14 +65,17 @@ class SQLiteStorage:
         # The isolation_level argument is set to None such that the implicit
         # transaction management behavior of the sqlite3 module is disabled.
 
-        if not os.path.exists(str(filename)):
+        # Work with the string form throughout, so that ':memory:' is
+        # recognised however it's passed.
+        filename = os.fspath(filename)
+        if not os.path.exists(filename):
             # sqlite3.connect creates the file silently if it does not exist
             logger.debug('Initializing SQLite local storage: %s.', filename)
 
-        if str(filename) != ':memory:':
-            self._ensure_db_permissions(str(filename))
+        if filename != ':memory:':
+            self._ensure_db_permissions(filename)
         self._db = sqlite3.connect(
-            str(filename), isolation_level=None, timeout=self.DB_LOCK_TIMEOUT.total_seconds()
+            filename, isolation_level=None, timeout=self.DB_LOCK_TIMEOUT.total_seconds()
         )
         try:
             self._setup()
