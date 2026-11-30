@@ -369,6 +369,17 @@ def test_a_part_source_outside_the_repository_is_an_error(tmp_path: pathlib.Path
         _charm_requirements.charm_requirements(root)
 
 
+def test_a_part_source_outside_a_charm_with_no_repository_is_an_error(tmp_path: pathlib.Path):
+    (tmp_path / 'elsewhere').mkdir()
+    root = _write_charmcraft_yaml(
+        tmp_path / 'charm', {'parts': {'charm': {'plugin': 'python', 'source': '../elsewhere'}}}
+    )
+    with pytest.raises(
+        _RequirementsError, match="outside the charm, and the charm isn't in a git"
+    ):
+        _charm_requirements.charm_requirements(root)
+
+
 def test_uv_plugin_with_a_stale_lockfile(tmp_path: pathlib.Path):
     root = _uv_charm(tmp_path)
     pyproject = root / 'pyproject.toml'

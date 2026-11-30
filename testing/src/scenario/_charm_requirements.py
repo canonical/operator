@@ -286,7 +286,14 @@ def _build_directory(charm_root: pathlib.Path, part: Mapping[str, object]) -> pa
     if '://' in source or source.startswith('git@'):
         raise _RequirementsError(f"The part's source, {source}, isn't a local directory.")
     directory = (charm_root / source / str(part.get('source-subdir', ''))).resolve()
-    if not directory.is_relative_to(_repository_root(charm_root.resolve())):
+    charm_root = charm_root.resolve()
+    repository = _repository_root(charm_root)
+    if repository is None and not directory.is_relative_to(charm_root):
+        raise _RequirementsError(
+            f"The part's source is {directory}, which is outside the charm, and the charm "
+            "isn't in a git repository, so charmcraft can't build it."
+        )
+    if repository is not None and not directory.is_relative_to(repository):
         raise _RequirementsError(
             f"The part's source is {directory}, which is outside the charm's git repository, "
             "so charmcraft can't build it."
@@ -296,12 +303,12 @@ def _build_directory(charm_root: pathlib.Path, part: Mapping[str, object]) -> pa
     return directory
 
 
-def _repository_root(charm_root: pathlib.Path) -> pathlib.Path:
-    """The root of the charm's git repository, or ``charm_root`` if there's no repository."""
+def _repository_root(charm_root: pathlib.Path) -> pathlib.Path | None:
+    """The root of the charm's git repository, or ``None`` if it isn't in one."""
     for directory in (charm_root, *charm_root.parents):
         if (directory / '.git').exists():
             return directory
-    return charm_root
+    return None
 
 
 def _python_requirements(
