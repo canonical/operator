@@ -86,7 +86,7 @@ class JujuVersion:
             s += f'.{self.build}'
         return s
 
-    def __eq__(self, other: str | JujuVersion) -> bool:
+    def __eq__(self, other: object) -> bool:
         if self is other:
             return True
         if isinstance(other, str):
