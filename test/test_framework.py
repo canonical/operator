@@ -927,8 +927,10 @@ class TestFramework:
 
         pub = MyNotifier(framework, '1')
         obs = MyObserver(framework, '1')
+        obs2 = MyObserver(framework, '2')
 
         framework.observe(pub.foo, obs._on_foo)
+        framework.observe(pub.foo, obs2._on_foo)
         pub.foo.emit()
 
         event_handle = obs.seen[0]
@@ -944,6 +946,8 @@ class TestFramework:
             framework_copy.reemit()
         assert 'Dropping the deferred event' in caplog.text
         assert str(event_handle) in caplog.text
+        # Both observers deferred it, but it's one event, so one warning.
+        assert caplog.text.count('Dropping the deferred event') == 1
 
         # Register the type and check that the event is gone from storage.
         framework_copy.register_type(MyEvent, event_handle.parent, event_handle.kind)
