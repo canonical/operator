@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import struct
-from typing import IO, Any
+from typing import IO, Any, cast
 
 _HEADER = struct.Struct('>I')
 
@@ -30,7 +30,12 @@ def read_message(stream: IO[bytes]) -> dict[str, Any] | None:
         return None
     (length,) = _HEADER.unpack(header)
     data = _read_exact(stream, length)
-    return None if data is None else json.loads(data)
+    if data is None:
+        return None
+    message = json.loads(data)
+    if not isinstance(message, dict):
+        raise ValueError(f'expected a JSON object, got {type(message).__name__}')
+    return cast('dict[str, Any]', message)
 
 
 def _read_exact(stream: IO[bytes], count: int) -> bytes | None:
