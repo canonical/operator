@@ -990,6 +990,7 @@ class Plan:
     _services: dict[str, Service]
     _checks: dict[str, Check]
     _log_targets: dict[str, LogTarget]
+    _unknown_fields: dict[str, Any]
 
     def __init__(self, raw: str | PlanDict | None = None):
         if isinstance(raw, str):  # ruff: ignore[if-else-block-instead-of-if-exp]
@@ -1089,6 +1090,8 @@ class Layer:
     checks: dict[str, Check]
     #: Mapping of target to :class:`LogTarget` defined by this layer.
     log_targets: dict[str, LogTarget]
+
+    _unknown_fields: dict[str, Any]
 
     def __init__(self, raw: str | LayerDict | None = None):
         if isinstance(raw, str):  # ruff: ignore[if-else-block-instead-of-if-exp]
@@ -1242,6 +1245,8 @@ class Service:
 
     kill_delay: str | None
     """Time to wait after sending SIGTERM before sending SIGKILL, for example ``'5s'``."""
+
+    _unknown_fields: dict[str, Any]
 
     def __init__(self, name: str, raw: ServiceDict | None = None):
         self.name = name
@@ -1450,6 +1455,8 @@ class Check:
 
     exec: ExecDict | None
     """Configuration for an exec check, or ``None`` if this isn't an exec check."""
+
+    _unknown_fields: dict[str, Any]
 
     def __init__(self, name: str, raw: CheckDict | None = None):
         self.name = name
@@ -1663,6 +1670,8 @@ class LogTarget:
 
     labels: dict[str, str]
     """Labels to add to the logs sent to this log target."""
+
+    _unknown_fields: dict[str, Any]
 
     def __init__(self, name: str, raw: LogTargetDict | None = None):
         self.name = name

@@ -815,13 +815,13 @@ services:
     foo: wl
 foos:
   wl: {override: replace, user: alice}
+  wl2: {override: replace, user: bob}
 """
     )
     other = ops.pebble.Layer(
         """
 foos:
   wl: {override: replace, user: carol}
-  wl2: {override: replace, user: bob}
 """
     )
     container = Container('foo', can_connect=True, layers={'base': layer, 'other': other})
