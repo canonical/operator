@@ -470,6 +470,20 @@ def test_init_with_charmcraft_yaml_extensions_and_empty_section(empty: dict[str,
     assert spec.actions is not None and 'rotate-secret-key' in spec.actions
 
 
+# Giving a section both in meta and separately is reported as that, rather
+# than as a conflict with the extension.
+def test_init_with_charmcraft_yaml_extensions_and_config_in_both_places():
+    charmcraft_yaml = {'name': 'flask', 'extensions': ['flask-framework'], 'config': CONFIG}
+    with pytest.raises(ValueError, match='Cannot specify config in both'):
+        Context(MyCharm, charmcraft_yaml, config=CONFIG)
+
+
+def test_init_with_charmcraft_yaml_extensions_and_actions_in_both_places():
+    charmcraft_yaml = {'name': 'flask', 'extensions': ['flask-framework'], 'actions': ACTIONS}
+    with pytest.raises(ValueError, match='Cannot specify actions in both'):
+        Context(MyCharm, charmcraft_yaml, actions=ACTIONS)
+
+
 def test_init_with_unknown_extension_and_explicit_config():
     charmcraft_yaml = {'name': 'foo', 'extensions': ['not-an-extension']}
     config = {'options': {'match': {'type': 'string', 'default': 'darcy'}}}
