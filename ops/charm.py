@@ -807,7 +807,13 @@ class StorageEvent(HookEvent):
 
     If the event was deferred, the storage may have been removed by the time the
     event is re-emitted. In that case, the storage isn't in :attr:`ops.Model.storages`,
-    and its location may no longer exist.
+    and its location may no longer exist. To check whether the storage is still
+    there::
+
+        any(
+            storage.index == event.storage.index
+            for storage in self.model.storages[event.storage.name]
+        )
     """
 
     def __init__(self, handle: Handle, storage: model.Storage) -> None:

@@ -415,6 +415,10 @@ storage:
     assert charm.seen[1].name == 'stor'
     assert charm.seen[1].index == 0
     assert charm.seen[1].location == Path('/var/srv/stor/0')
+    # The check the StorageEvent.storage docstring gives says it's gone.
+    assert not any(
+        storage.index == charm.seen[1].index for storage in charm.model.storages['stor']
+    )
 
 
 def test_workload_events(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch):
