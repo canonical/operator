@@ -177,3 +177,9 @@ def test_parse_duration(input: str, expected: datetime.timedelta):
 def test_parse_duration_errors(input: str):
     with pytest.raises(ValueError):
         timeconv.parse_duration(input)
+
+
+def test_parse_duration_out_of_range_keeps_the_sign():
+    duration = '-' + '9' * 30 + 'h'
+    with pytest.raises(ValueError, match=f"'{duration}' is out of range"):
+        timeconv.parse_duration(duration)

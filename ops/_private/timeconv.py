@@ -76,6 +76,7 @@ def parse_duration(s: str) -> datetime.timedelta:
     required after each number part, and valid units are "ns", "us", "µs",
     "ms", "s", "m", and "h".
     """
+    original = s
     negative = False
     if s and s[0] in '+-':
         negative = s[0] == '-'
@@ -121,7 +122,7 @@ def parse_duration(s: str) -> datetime.timedelta:
             microseconds=microseconds,
         )
     except OverflowError:
-        raise ValueError(f'invalid duration: {s!r} is out of range') from None
+        raise ValueError(f'invalid duration: {original!r} is out of range') from None
 
     return -duration if negative else duration
 
