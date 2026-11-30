@@ -460,6 +460,16 @@ def test_init_with_charmcraft_yaml_extensions_as_a_string():
         Context(MyCharm, charmcraft_yaml)
 
 
+@pytest.mark.parametrize(
+    'empty', [{'config': None}, {'actions': None}, {'config': {'options': None}}]
+)
+def test_init_with_charmcraft_yaml_extensions_and_empty_section(empty: dict[str, Any]):
+    charmcraft_yaml = {'name': 'flask', 'extensions': ['flask-framework'], **empty}
+    spec = Context(MyCharm, charmcraft_yaml)._charm_spec
+    assert spec.config is not None and 'webserver-threads' in spec.config['options']
+    assert spec.actions is not None and 'rotate-secret-key' in spec.actions
+
+
 def test_init_with_unknown_extension_and_explicit_config():
     charmcraft_yaml = {'name': 'foo', 'extensions': ['not-an-extension']}
     config = {'options': {'match': {'type': 'string', 'default': 'darcy'}}}

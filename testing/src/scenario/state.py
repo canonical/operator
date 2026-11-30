@@ -2320,8 +2320,8 @@ def _apply_extensions(meta: dict[str, Any], extensions: list[str], *, stacklevel
 
         # Merge config options; error on overlapping keys.
         if ext_config:
-            local_config = meta.get('config', {})
-            local_options = local_config.get('options', {})
+            local_config: dict[str, Any] = meta.get('config') or {}
+            local_options: dict[str, Any] = local_config.get('options') or {}
             overlap = set(ext_config) & set(local_options)
             if overlap:
                 raise ValueError(
@@ -2335,7 +2335,7 @@ def _apply_extensions(meta: dict[str, Any], extensions: list[str], *, stacklevel
 
         # Merge actions; error on overlapping keys.
         if ext_actions:
-            local_actions = meta.get('actions', {})
+            local_actions: dict[str, Any] = meta.get('actions') or {}
             overlap = set(ext_actions) & set(local_actions)
             if overlap:
                 raise ValueError(
