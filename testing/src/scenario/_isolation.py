@@ -6,10 +6,11 @@
 The main test process never imports the charm: it reads the metadata from disk,
 and events and ``State`` cross to the worker as JSON. Each application has its
 own worker, which starts on the first event and is kept for later ones. A
-charm that raises gives an :class:`IsolationError` with its traceback, and the
-worker carries on. A charm that can't be loaded, and a worker that dies or
-times out, also raise :class:`IsolationError`, but the worker isn't started
-again, so every later event on it raises too.
+charm that raises during an event gives a ``HookFailedError`` with its
+traceback, and the worker carries on. Anything else that stops an event
+running raises :class:`IsolationError`. If the charm can't be loaded, or the
+worker dies or times out, the worker isn't started again, so every later
+event on it raises too.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ from collections.abc import Sequence
 from typing import IO, Any
 
 from . import _state_json
-from ._isolation_errors import IsolationError
+from ._isolation_errors import HookFailedError, IsolationError
 from ._worker_protocol import read_message, write_message
 from .context import _DEFAULT_JUJU_VERSION
 from .state import State, _CharmSpec, _Event
@@ -131,8 +132,10 @@ class Worker:
         """Run ``event`` on ``state`` as unit ``unit_id``, and return the output ``State``.
 
         Raises:
-            IsolationError: if the charm raised or couldn't be loaded, or the
-                worker crashed or timed out, now or earlier.
+            HookFailedError: if the charm raised while handling the event.
+            IsolationError: if the event couldn't be run. For example, the charm couldn't
+                be loaded, the worker crashed or timed out (now or earlier), or the
+                ``State`` is inconsistent.
         """
         if self._crashed:
             raise IsolationError(
@@ -157,7 +160,9 @@ class Worker:
                 )
         response = self._send(request, doing='An event')
         if 'error' in response:
-            raise IsolationError(f'The charm failed in its worker:\n{response["error"]}')
+            if response.get('hook_failed'):
+                raise HookFailedError(response['error'])
+            raise IsolationError(f"The worker couldn't run the event:\n{response['error']}")
         return _state_json.decode_state(response['state'])
 
     def close(self) -> None:

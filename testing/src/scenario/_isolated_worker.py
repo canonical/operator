@@ -7,8 +7,9 @@
 ``_worker_protocol``) and writes a response to stdout for each one. The first
 message describes the charm. The worker imports it and responds with ``{}``,
 or with ``{"error": <traceback>}`` and exits. Each later message is an event
-and a ``State`` to run it on, and gets ``{"state": ...}`` or
-``{"error": <traceback>}`` back.
+and a ``State`` to run it on, and gets ``{"state": ...}`` back. If the charm
+raised, the response is ``{"error": <traceback>, "hook_failed": true}``, and if
+Scenario itself couldn't run the event, it's ``{"error": <traceback>}``.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from typing import Any
 
 import ops
 
-from . import _state_json
+from . import _runtime, _state_json
 from ._worker_protocol import read_message, write_message
 from .context import Context
 
@@ -64,9 +65,14 @@ def run(
         juju_version=setup['juju_version'],
         app_trusted=setup['app_trusted'],
     )
+    ctx._mark_charm_errors = True
     event = _state_json.decode_event(request['event'])
     state_in = _state_json.decode_state(request['state'])
-    state_out = ctx.run(event, state_in)
+    try:
+        state_out = ctx.run(event, state_in)
+    except _runtime._CharmRaisedError as e:
+        assert e.__cause__ is not None
+        return {'error': ''.join(traceback.format_exception(e.__cause__)), 'hook_failed': True}
     return {'state': _state_json.encode_state(state_out)}
 
 

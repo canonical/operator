@@ -11,9 +11,9 @@ import sys
 from collections.abc import Iterator
 
 import pytest
-from scenario import ActiveStatus, State
+from scenario import ActiveStatus, Relation, State
 from scenario._isolation import Worker
-from scenario._isolation_errors import IsolationError
+from scenario._isolation_errors import HookFailedError, IsolationError
 from scenario.context import CharmEvents
 from scenario.errors import MetadataNotFoundError
 from scenario.state import _CharmSpec
@@ -118,9 +118,19 @@ def test_a_charm_that_raises_leaves_the_worker_running(workers: list[Worker]):
     worker = Worker(CHARMS / 'hardexit')
     workers.append(worker)
     for _ in range(2):
-        with pytest.raises(IsolationError, match='update-status failed') as caught:
+        with pytest.raises(HookFailedError, match='update-status failed') as caught:
             worker.run(on.update_status(), State())
         assert 'crashed' not in str(caught.value)
+        assert caught.value.traceback.rstrip().endswith('RuntimeError: update-status failed')
+    assert worker.run(on.install(), State()).unit_status == ActiveStatus('installed')
+
+
+def test_an_event_scenario_rejects_isnt_a_hook_failure(workers: list[Worker]):
+    worker = Worker(CHARMS / 'hardexit')
+    workers.append(worker)
+    with pytest.raises(IsolationError, match="couldn't run the event") as caught:
+        worker.run(on.install(), State(relations={Relation('db')}))
+    assert 'InconsistentScenarioError' in str(caught.value)
     assert worker.run(on.install(), State()).unit_status == ActiveStatus('installed')
 
 
@@ -137,7 +147,7 @@ def test_a_charm_that_cant_be_loaded_stops_the_worker(workers: list[Worker]):
 def test_a_charm_that_calls_sys_exit_leaves_the_worker_running(workers: list[Worker]):
     worker = Worker(CHARMS / 'hardexit')
     workers.append(worker)
-    with pytest.raises(IsolationError, match='SystemExit: 3') as caught:
+    with pytest.raises(HookFailedError, match='SystemExit: 3') as caught:
         worker.run(on.stop(), State())
     assert 'crashed' not in str(caught.value)
     assert worker.run(on.install(), State()).unit_status == ActiveStatus('installed')
