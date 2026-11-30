@@ -879,7 +879,7 @@ def test_peers_see_a_new_unit_join_only_after_its_relation_created(juju: Juju):
     assert names.index((0, 'replicas_relation_joined')) > created
 
 
-def test_a_unit_sees_the_peer_s_data_when_it_joins(juju: Juju):
+def test_a_joining_unit_sees_the_peer_data(juju: Juju):
     app = juju.deploy(spec(PublishingCharm, PEER_META, config=None), num_units=2)
     trace = juju.settle()
     for unit in app.units.values():
@@ -953,7 +953,7 @@ def test_peer_databag_writes_reach_the_other_units_and_cause_relation_changed(ju
     assert app.units[1].state.unit_status == ActiveStatus("ready=['myapp/0']")
 
 
-def test_only_relations_change_between_a_unit_s_dispatches(juju: Juju):
+def test_only_relations_change_between_dispatches_to_a_unit(juju: Juju):
     # Other units' writes reach a unit's relations between its own dispatches.
     app = juju.deploy(spec(PublishingCharm, PEER_META, config=None), num_units=2)
     trace = juju.settle()
