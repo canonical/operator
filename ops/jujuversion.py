@@ -174,8 +174,9 @@ class JujuVersion:
             # First released in 3.1.6
             return False
         if (self.major, self.minor) == (3, 2) and self < '3.2.1':
-            # 3.2.0 was released before Pebble was updated, but all other 3.2
-            # releases have the change (3.2.1 tag was never released).
+            # 3.2.0 (and the 3.2 betas and RCs before it) was released before
+            # Pebble was updated, but all other 3.2 releases have the change
+            # (3.2.1 tag was never released).
             return False
         return True
 
