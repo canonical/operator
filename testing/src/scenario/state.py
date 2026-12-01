@@ -1378,38 +1378,8 @@ class Container:
     def __hash__(self) -> int:
         return hash(self.name)
 
-    def _render_services(self):
-        services: dict[str, pebble.Service] = {}
-        for layer in self.layers.values():
-            for name, service in layer.services.items():
-                if name in services and service.override == 'merge':
-                    # Safe: _merge only mutates the target (already a copy), not the source.
-                    services[name]._merge(service)
-                else:
-                    services[name] = copy.deepcopy(service)
-        return services
-
-    def _render_checks(self) -> dict[str, pebble.Check]:
-        checks: dict[str, pebble.Check] = {}
-        for layer in self.layers.values():
-            for name, check in layer.checks.items():
-                if name in checks and check.override == 'merge':
-                    # Safe: _merge only mutates the target (already a copy), not the source.
-                    checks[name]._merge(check)
-                else:
-                    checks[name] = copy.deepcopy(check)
-        return checks
-
-    def _render_log_targets(self) -> dict[str, pebble.LogTarget]:
-        log_targets: dict[str, pebble.LogTarget] = {}
-        for layer in self.layers.values():
-            for name, log_target in layer.log_targets.items():
-                if name in log_targets and log_target.override == 'merge':
-                    # Safe: _merge only mutates the target (already a copy), not the source.
-                    log_targets[name]._merge(log_target)
-                else:
-                    log_targets[name] = copy.deepcopy(log_target)
-        return log_targets
+    def _render_services(self) -> dict[str, pebble.Service]:
+        return pebble._combine_layers(self.layers.items()).services
 
     @property
     def plan(self) -> pebble.Plan:
@@ -1421,15 +1391,13 @@ class Container:
         """
         # copied over from ops.testing._TestingPebbleClient.get_plan().
         plan = pebble.Plan(yaml.safe_dump(self._base_plan))
-        services = self._render_services()
-        checks = self._render_checks()
-        log_targets = self._render_log_targets()
-        for name in sorted(services.keys()):
-            plan.services[name] = services[name]
-        for name in sorted(checks.keys()):
-            plan.checks[name] = checks[name]
-        for name in sorted(log_targets.keys()):
-            plan.log_targets[name] = log_targets[name]
+        combined = pebble._combine_layers(self.layers.items())
+        for name in sorted(combined.services.keys()):
+            plan.services[name] = combined.services[name]
+        for name in sorted(combined.checks.keys()):
+            plan.checks[name] = combined.checks[name]
+        for name in sorted(combined.log_targets.keys()):
+            plan.log_targets[name] = combined.log_targets[name]
         return plan
 
     @property

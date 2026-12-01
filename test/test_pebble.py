@@ -1347,6 +1347,120 @@ class TestLogTarget:
         assert one != 5
 
 
+# Each test links to the part of Pebble's CombineLayers that it matches, in
+# https://github.com/canonical/pebble/blob/4765ef090d78ec23da69cff63a0bbf44ba207c22/internals/plan/plan.go
+# The links are to the services, and checks and log targets work the same way.
+class TestCombineLayers:
+    def test_merge(self):
+        # Merge into the existing entry, or copy the new one if there isn't one: L738-L743.
+        base = pebble.Layer({
+            'services': {'s': {'override': 'replace', 'command': 'a', 'environment': {'A': '1'}}},
+            'checks': {'c': {'override': 'replace', 'period': '1s', 'exec': {'command': 'a'}}},
+            'log-targets': {'t': {'override': 'replace', 'type': 'loki', 'services': ['s']}},
+        })
+        over = pebble.Layer({
+            'services': {
+                's': {'override': 'merge', 'environment': {'B': '2'}},
+                'new': {'override': 'merge', 'command': 'b'},
+            },
+            'checks': {'c': {'override': 'merge', 'timeout': '2s'}},
+            'log-targets': {'t': {'override': 'merge', 'services': ['new']}},
+        })
+        combined = pebble._combine_layers([('base', base), ('over', over)])
+        assert combined.to_dict() == {
+            'services': {
+                's': {'override': 'replace', 'command': 'a', 'environment': {'A': '1', 'B': '2'}},
+                'new': {'override': 'merge', 'command': 'b'},
+            },
+            'checks': {
+                'c': {
+                    'override': 'replace',
+                    'period': '1s',
+                    'timeout': '2s',
+                    'exec': {'command': 'a'},
+                },
+            },
+            'log-targets': {
+                't': {'override': 'replace', 'type': 'loki', 'services': ['s', 'new']}
+            },
+        }
+
+    def test_replace(self):
+        # Replace copies the new entry: L744-L745.
+        base = pebble.Layer({
+            'services': {'s': {'override': 'replace', 'command': 'a', 'user': 'u'}}
+        })
+        over = pebble.Layer({'services': {'s': {'override': 'replace', 'command': 'b'}}})
+        combined = pebble._combine_layers([('base', base), ('over', over)])
+        assert combined.services['s'].to_dict() == {'override': 'replace', 'command': 'b'}
+
+    @pytest.mark.parametrize(
+        'section,kind',
+        [('services', 'service'), ('checks', 'check'), ('log-targets', 'log target')],
+    )
+    @pytest.mark.parametrize(
+        'override,error',
+        [
+            # L746-L750.
+            ('', 'layer "over" must define "override" for'),
+            # L751-L755.
+            ('blah', 'layer "over" has invalid "override" value for'),
+        ],
+    )
+    def test_check_override(self, section: str, kind: str, override: str, error: str):
+        layer = pebble.Layer(
+            typing.cast('pebble.LayerDict', {section: {'x': {'override': override}}})
+        )
+        layers = [('base', pebble.Layer()), ('over', layer)]
+        with pytest.raises(ValueError, match=f'^{error} {kind} "x"$'):
+            pebble._combine_layers(layers, check_override=True)
+        # Without the check, as for the layers in a Scenario State, the entry replaces.
+        combined = pebble._combine_layers(layers)
+        entries = {
+            'services': combined.services,
+            'checks': combined.checks,
+            'log-targets': combined.log_targets,
+        }
+        assert entries[section]['x'].override == override
+
+    @pytest.mark.parametrize('threshold', [None, 0, 5])
+    def test_no_defaults(self, threshold: int | None):
+        # Pebble fills in defaults here (L806-L839), including a check threshold of 3 that appears
+        # in the plan. _combine_layers deliberately doesn't, so that charm tests comparing the plan
+        # with their layers keep passing.
+        check: pebble.CheckDict = {'override': 'replace', 'exec': {'command': 'a'}}
+        if threshold is not None:
+            check['threshold'] = threshold
+        service: pebble.ServiceDict = {'override': 'replace', 'command': 'a'}
+        layer = pebble.Layer({'services': {'s': service}, 'checks': {'c': check}})
+        combined = pebble._combine_layers([('base', layer)])
+        assert combined.checks['c'].threshold == threshold
+        assert combined == layer
+
+    def test_summary_and_description(self):
+        # These come from the last layer: L732-L734.
+        first = pebble.Layer({'summary': 'first', 'description': 'first layer'})
+        last = pebble.Layer({'summary': 'last'})
+        combined = pebble._combine_layers([('first', first), ('last', last)])
+        assert combined.summary == 'last'
+        assert combined.description == ''
+
+    def test_layers_not_changed(self):
+        # Pebble only changes its copies of the entries.
+        base = pebble.Layer({
+            'services': {'s': {'override': 'replace', 'after': ['a']}},
+            'checks': {'c': {'override': 'replace', 'exec': {'command': 'a'}}},
+        })
+        over = pebble.Layer({'services': {'s': {'override': 'merge', 'after': ['b']}}})
+        base_dict, over_dict = base.to_dict(), over.to_dict()
+        combined = pebble._combine_layers([('base', base), ('over', over)])
+        assert combined.services['s'].after == ['a', 'b']
+        assert base.to_dict() == base_dict
+        assert over.to_dict() == over_dict
+        # Combining the same layers again gives the same result.
+        assert pebble._combine_layers([('base', base), ('over', over)]) == combined
+
+
 class TestServiceInfo:
     def test_service_startup(self):
         assert list(pebble.ServiceStartup) == [
