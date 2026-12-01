@@ -274,6 +274,17 @@ class SnappassTestCharm(ops.CharmBase):
         self.unit.status = ops.ActiveStatus()
 ```
 
+#### Restart or replan?
+
+Replan only restarts a service if the service's definition in the plan has changed, or the workload it uses has changed. Pebble compares them with what the service was last started with. Files that the service reads aren't part of the plan, so if your charm pushes a new configuration file and doesn't change the layer, replan leaves the service running with the old file. Call [`Container.restart`](ops.Container.restart) instead:
+
+```python
+container.push('/etc/snappass/config.yaml', config, make_dirs=True)
+container.restart('snappass')
+```
+
+Don't use `start` for this. Starting a service that's already running does nothing and doesn't raise an error. Pebble also records the service's current definition in the plan as the one it's running, without restarting it, so a later replan won't restart the service either.
+
 ### Check container health
 
 `ops` provides a way to ensure that your container is healthy. In the `Container` class, `Container.can_connect()` can be used if you only need to know that Pebble is responding at a specific point in time - for example to update a status message. This should *not* be used to guard against later Pebble operations, because that introduces a race condition where Pebble might be responsive when `can_connect()` is called, but is not when the later operation is executed. Instead, charms should always include `try`/`except` statements around Pebble operations, to avoid the unit going into error state.
