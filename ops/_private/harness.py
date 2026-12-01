@@ -57,7 +57,7 @@ from ..charm import CharmBase, CharmMeta, RelationRole
 from ..jujucontext import JujuContext
 from ..model import Container, RelationNotFoundError, _StatusName
 from ..pebble import ExecProcess
-from . import yaml
+from . import pebble_layers, yaml
 
 if typing.TYPE_CHECKING:
     from ..model import _NetworkDict
@@ -3406,12 +3406,12 @@ class _TestingPebbleClient:
             raise RuntimeError(f'400 Bad Request: layer "{label}" already exists')
         # Pebble checks the overrides in a new layer, not only when combining into an existing one.
         try:
-            pebble._combine_layers([(label, layer_obj)], check_override=True)
+            pebble_layers.combine_layers([(label, layer_obj)], check_override=True)
         except ValueError as e:
             raise RuntimeError(f'400 Bad Request: {e}') from None
         if label in self._layers:
             existing = (label, self._layers[label])
-            self._layers[label] = pebble._combine_layers([existing, (label, layer_obj)])
+            self._layers[label] = pebble_layers.combine_layers([existing, (label, layer_obj)])
         else:
             self._layers[label] = layer_obj
 
@@ -3449,14 +3449,14 @@ class _TestingPebbleClient:
         # the order is the order in which the API calls were made. If using this
         # testing class to simulate the former, then care must be taken to run
         # the add_layer calls in alphabetical (by filename) order.
-        return pebble._combine_layers(self._layers.items()).services
+        return pebble_layers.combine_layers(self._layers.items()).services
 
     def _render_checks(self) -> dict[str, pebble.Check]:
-        return pebble._combine_layers(self._layers.items()).checks
+        return pebble_layers.combine_layers(self._layers.items()).checks
 
     def get_plan(self) -> pebble.Plan:
         self._check_connection()
-        combined = pebble._combine_layers(self._layers.items())
+        combined = pebble_layers.combine_layers(self._layers.items())
         plan = pebble.Plan('{}')
         plan.services.update(combined.services)
         plan.checks.update(combined.checks)

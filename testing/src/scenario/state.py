@@ -38,6 +38,7 @@ from ops import CharmBase, CharmEvents, SecretRotate, StatusBase, pebble
 from ops import CloudCredential as CloudCredential_Ops
 from ops import CloudSpec as CloudSpec_Ops
 from ops import ProxyConfig as ProxyConfig_Ops
+from ops._private import pebble_layers
 
 from . import _charmcraft_extensions
 from .errors import MetadataNotFoundError, StateValidationError
@@ -1379,7 +1380,7 @@ class Container:
         return hash(self.name)
 
     def _render_services(self) -> dict[str, pebble.Service]:
-        return pebble._combine_layers(self.layers.items()).services
+        return pebble_layers.combine_layers(self.layers.items()).services
 
     @property
     def plan(self) -> pebble.Plan:
@@ -1391,7 +1392,7 @@ class Container:
         """
         # copied over from ops.testing._TestingPebbleClient.get_plan().
         plan = pebble.Plan(yaml.safe_dump(self._base_plan))
-        combined = pebble._combine_layers(self.layers.items())
+        combined = pebble_layers.combine_layers(self.layers.items())
         for name in sorted(combined.services.keys()):
             plan.services[name] = combined.services[name]
         for name in sorted(combined.checks.keys()):
