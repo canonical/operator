@@ -155,13 +155,10 @@ class TestFramework:
 
         framework.register_type(Foo, None, handle.kind)  # type: ignore
 
-        try:
+        with pytest.raises(NoSnapshotError) as excinfo:
             framework.load_snapshot(handle)
-        except NoSnapshotError as e:
-            assert e.handle_path == str(handle)
-            assert str(e) == 'no snapshot data found for a_foo[some_key] object'
-        else:
-            pytest.fail('exception NoSnapshotError not raised')
+        assert excinfo.value.handle_path == str(handle)
+        assert str(excinfo.value) == 'no snapshot data found for a_foo[some_key] object'
 
     @pytest.mark.parametrize('key', ['a/b', 'a[b', 'on/foo[1]', ']/'])
     @pytest.mark.parametrize('on_parent', [False, True], ids=['own-key', 'parent-key'])
@@ -1607,26 +1604,17 @@ class TestStoredState:
         obj = cls(framework, '1')
         assert isinstance(obj, _StoredProtocol)
 
-        try:
+        with pytest.raises(AttributeError) as excinfo:
             obj._stored.foo
-        except AttributeError as e:
-            assert str(e) == "attribute 'foo' is not stored"
-        else:
-            pytest.fail('AttributeError not raised')
+        assert str(excinfo.value) == "attribute 'foo' is not stored"
 
-        try:
+        with pytest.raises(AttributeError) as excinfo:
             obj._stored.on
-        except AttributeError as e:
-            assert str(e) == "attribute 'on' is reserved"
-        else:
-            pytest.fail('AttributeError not raised')
+        assert str(excinfo.value) == "attribute 'on' is reserved"
 
-        try:
+        with pytest.raises(AttributeError) as excinfo:
             obj._stored.on = 'nonono'
-        except AttributeError as e:
-            assert str(e) == "attribute 'on' is reserved and cannot be set"
-        else:
-            pytest.fail('AttributeError not raised')
+        assert str(excinfo.value) == "attribute 'on' is reserved and cannot be set"
 
         obj._stored.foo = 41
         obj._stored.foo = 42
@@ -1742,19 +1730,16 @@ class TestStoredState:
             _stored = ops.StoredState()
 
         obj = SomeObject(framework, '1')
-        try:
 
-            class CustomObject:
-                pass
+        class CustomObject:
+            pass
 
+        with pytest.raises(AttributeError) as excinfo:
             obj._stored.foo = CustomObject()
-        except AttributeError as e:
-            assert (
-                str(e)
-                == "attribute 'foo' cannot be a CustomObject: must be int/float/dict/list/etc"
-            )
-        else:
-            pytest.fail('AttributeError not raised')
+        assert (
+            str(excinfo.value)
+            == "attribute 'foo' cannot be a CustomObject: must be int/float/dict/list/etc"
+        )
 
         framework.commit()
 
