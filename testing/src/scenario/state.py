@@ -1860,15 +1860,7 @@ class Storage:
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
 class Resource:
-    """Represents a resource made available to the charm.
-
-    From the perspective of a 'real' deployed charm, if your charm _has_
-    resources defined in its metadata, they _must_ be made available to the
-    charm. That is a Juju-enforced constraint: you can't deploy a charm without
-    attaching all resources it needs to it. However, when testing, this
-    constraint is unnecessarily strict since a charm will only notice that a
-    resource is not available when it explicitly asks for it.
-    """
+    """Represents a resource made available to the charm."""
 
     name: str
     """The name of the resource, as found in the charm metadata."""
@@ -1923,7 +1915,12 @@ class State:
     The presence of a secret in this list entails that the charm can read it.
     Whether it can manage it or not depends on the individual secret's `owner` flag."""
     resources: frozenset[Resource]
-    """All resources that this charm can access."""
+    """Resources attached to this charm.
+
+    A resource can be declared in the metadata but not attached, which causes
+    :meth:`ops.Resources.fetch` to raise :class:`ops.ModelError`. Unlike Juju,
+    ops.testing doesn't check that ``oci-image`` resources are attached
+    before a charm runs."""
     planned_units: int
     """Number of non-dying planned units that are expected to be running this application.
 
