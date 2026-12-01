@@ -7081,6 +7081,21 @@ class PebbleNoticesMixin:
         assert notices[1].key == key3
         assert notices[0].last_repeated < notices[1].last_repeated
 
+    def test_get_notices_by_type(self, client: PebbleClientType):
+        key = 'example.com/' + os.urandom(16).hex()
+        client.notify(pebble.NoticeType.CUSTOM, key)
+
+        notices = client.get_notices(types=[pebble.NoticeType.CUSTOM], keys=[key])
+        assert len(notices) == 1
+        assert notices[0].key == key
+
+        notices = client.get_notices(types=['custom'], keys=[key])
+        assert len(notices) == 1
+        assert notices[0].key == key
+
+        notices = client.get_notices(types=[pebble.NoticeType.CHANGE_UPDATE], keys=[key])
+        assert notices == []
+
 
 class TestNotices(PebbleNoticesMixin):
     @pytest.fixture
@@ -7220,6 +7235,43 @@ class TestChecks:
         for info in container.get_checks('chk1').values():
             assert info.status == pebble.CheckStatus.UP
             assert info.change_id, 'Change ID should not be None or the empty string'
+
+    def test_check_threshold_of_zero_defaults_to_three(self, request: pytest.FixtureRequest):
+        # Pebble treats a check threshold of 0 as unset, and reports the default of 3.
+        harness = ops.testing.Harness(
+            ops.CharmBase,
+            meta='name: mycharm\ncontainers:\n  mycontainer:',
+        )
+        request.addfinalizer(harness.cleanup)
+        harness.set_can_connect('mycontainer', True)
+        harness.begin()
+        container = harness.charm.unit.get_container('mycontainer')
+        container.add_layer(
+            'base',
+            pebble.Layer({
+                'checks': {
+                    'chk1': {'override': 'replace', 'threshold': 0, 'exec': {'command': 'foo'}},
+                    'chk2': {'override': 'replace', 'threshold': 5, 'exec': {'command': 'foo'}},
+                }
+            }),
+        )
+        assert container.get_checks('chk1')['chk1'].threshold == 3
+        container.replan()
+        assert container.get_checks('chk1')['chk1'].threshold == 3
+        assert container.get_checks('chk2')['chk2'].threshold == 5
+
+        # A layer that replaces an existing check with a threshold of 0 also
+        # gets the default.
+        container.add_layer(
+            'base',
+            pebble.Layer({
+                'checks': {
+                    'chk2': {'override': 'replace', 'threshold': 0, 'exec': {'command': 'foo'}},
+                }
+            }),
+            combine=True,
+        )
+        assert container.get_checks('chk2')['chk2'].threshold == 3
 
     @pytest.mark.parametrize(
         'combine,new_layer_name',

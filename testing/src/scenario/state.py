@@ -57,7 +57,7 @@ if TYPE_CHECKING:  # pragma: no cover
     # defaults; these have no metadata equivalent and pass straight through.
     class _StateKwargsRest(TypedDict, total=False):
         networks: Iterable[Network]
-        opened_ports: Iterable[Port]
+        opened_ports: Iterable[Port | ops.Port]
         leader: bool
         model: Model
         secrets: Iterable[Secret]
@@ -615,11 +615,14 @@ class Network:
     def __init__(
         self,
         binding_name: str,
-        bind_addresses: Iterable[BindAddress] = (BindAddress([Address('192.0.2.0')]),),
+        bind_addresses: Iterable[BindAddress] | None = None,
         *,
         ingress_addresses: Iterable[str] = ('192.0.2.0',),
         egress_subnets: Iterable[str] = ('192.0.2.0/24',),
     ):
+        if bind_addresses is None:
+            # A fresh default each time: BindAddress.addresses is a list.
+            bind_addresses = (BindAddress([Address('192.0.2.0')]),)
         object.__setattr__(self, 'binding_name', binding_name)
         object.__setattr__(self, 'bind_addresses', list(bind_addresses))
         object.__setattr__(
@@ -835,7 +838,7 @@ class SubordinateRelation(RelationBase):
 
     def _get_databag_for_remote(self, unit_id: int) -> RawDataBagContents:
         """Return the databag for some remote unit ID."""
-        if unit_id is not self.remote_unit_id:
+        if unit_id != self.remote_unit_id:
             raise ValueError(
                 f'invalid unit id ({unit_id}): subordinate relation only has one '
                 f'remote and that has id {self.remote_unit_id}',
@@ -1722,16 +1725,22 @@ class Port:
                 'Port cannot be instantiated directly; please use TCPPort, UDPPort, or ICMPPort',
             )
 
+    # The subclasses use eq=False so that they inherit this, rather than the
+    # dataclass-generated __eq__, which would compare the class as well.
     def __eq__(self, other: object) -> bool:
         if isinstance(other, (Port, ops.Port)):
             return (self.protocol, self.port) == (other.protocol, other.port)
         return False
 
+    # This matches the hash of an equal ops.Port, whose fields are the other way around.
+    def __hash__(self) -> int:
+        return hash((self.protocol, self.port))
+
     def _to_ops(self) -> ops.Port:
         return ops.Port(port=self.port, protocol=self.protocol)
 
 
-@dataclasses.dataclass(frozen=True)
+@dataclasses.dataclass(frozen=True, eq=False)
 class TCPPort(Port):
     """Represents a TCP port on the charm host."""
 
@@ -1751,7 +1760,7 @@ class TCPPort(Port):
             )
 
 
-@dataclasses.dataclass(frozen=True)
+@dataclasses.dataclass(frozen=True, eq=False)
 class UDPPort(Port):
     """Represents a UDP port on the charm host."""
 
@@ -1771,7 +1780,7 @@ class UDPPort(Port):
             )
 
 
-@dataclasses.dataclass(frozen=True, kw_only=True)
+@dataclasses.dataclass(frozen=True, kw_only=True, eq=False)
 class ICMPPort(Port):
     """Represents an ICMP port on the charm host."""
 
@@ -1792,6 +1801,17 @@ _port_cls_by_protocol = {
     'udp': UDPPort,
     'icmp': ICMPPort,
 }
+
+
+def _port_from_ops(port: ops.Port) -> Port:
+    """Convert an :class:`ops.Port` to the matching Scenario port class."""
+    if port.protocol == 'icmp':
+        return ICMPPort(port=port.port)
+    if port.protocol not in _port_cls_by_protocol:
+        raise StateValidationError(f'unknown port protocol {port.protocol!r}')
+    if port.port is None:
+        raise StateValidationError(f'`port` is required for {port.protocol} ports')
+    return _port_cls_by_protocol[port.protocol](port.port)
 
 
 _next_storage_index_counter = 0  # storage indices start at 0
@@ -1840,15 +1860,7 @@ class Storage:
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
 class Resource:
-    """Represents a resource made available to the charm.
-
-    From the perspective of a 'real' deployed charm, if your charm _has_
-    resources defined in its metadata, they _must_ be made available to the
-    charm. That is a Juju-enforced constraint: you can't deploy a charm without
-    attaching all resources it needs to it. However, when testing, this
-    constraint is unnecessarily strict since a charm will only notice that a
-    resource is not available when it explicitly asks for it.
-    """
+    """Represents a resource made available to the charm."""
 
     name: str
     """The name of the resource, as found in the charm metadata."""
@@ -1888,7 +1900,11 @@ class State:
 
     # we don't use sets to make json serialization easier
     opened_ports: frozenset[Port]
-    """Ports opened by Juju on this charm."""
+    """Ports opened by Juju on this charm.
+
+    :class:`ops.Port` values passed to the constructor are converted to the
+    matching :class:`TCPPort`, :class:`UDPPort` or :class:`ICMPPort`.
+    """
     leader: bool
     """Whether this charm has leadership."""
     model: Model
@@ -1899,7 +1915,12 @@ class State:
     The presence of a secret in this list entails that the charm can read it.
     Whether it can manage it or not depends on the individual secret's `owner` flag."""
     resources: frozenset[Resource]
-    """All resources that this charm can access."""
+    """Resources attached to this charm.
+
+    A resource can be declared in the metadata but not attached, which causes
+    :meth:`ops.Resources.fetch` to raise :class:`ops.ModelError`. Unlike Juju,
+    ops.testing doesn't check that ``oci-image`` resources are attached
+    before a charm runs."""
     planned_units: int
     """Number of non-dying planned units that are expected to be running this application.
 
@@ -1930,7 +1951,7 @@ class State:
         networks: Iterable[Network] = (),
         containers: Iterable[Container] = (),
         storages: Iterable[Storage] = (),
-        opened_ports: Iterable[Port] = (),
+        opened_ports: Iterable[Port | ops.Port] = (),
         leader: bool = False,
         model: Model | None = None,
         secrets: Iterable[Secret] = (),
@@ -1962,8 +1983,7 @@ class State:
 
         # Normalise ops.Port to scenario Port.
         normalised_ports = frozenset(
-            Port(protocol=port.protocol, port=port.port) if isinstance(port, ops.Port) else port
-            for port in opened_ports
+            _port_from_ops(port) if isinstance(port, ops.Port) else port for port in opened_ports
         )
         object.__setattr__(self, 'opened_ports', normalised_ports)
 
@@ -2088,12 +2108,12 @@ class State:
         Args:
             relation: A relation ID, or a relation object from a previous state.
                 If a relation object is passed, its ID is used to find the relation, and the
-                type, endpoint and interface of the found relation are validated against it.
+                type and endpoint of the found relation are validated against it.
 
         Raises:
             KeyError: If no relation matching the id is found.
             ValueError: If a relation object is passed but the found relation
-                has a mismatched type, endpoint, or interface.
+                has a mismatched type or endpoint.
         """
         rel_id = relation.id if isinstance(relation, RelationBase) else relation
         for state_relation in self.relations:
@@ -2694,7 +2714,13 @@ class Event:
             raise ValueError(
                 f'cannot construct DeferredEvent from {handler}; please create one manually.',
             )
-        owner_name, handler_name = match.groups()[0].split('.')[-2:]
+        qualname_parts = match.groups()[0].split('.')
+        if len(qualname_parts) < 2 or qualname_parts[-2] == '<locals>':
+            raise ValueError(
+                f'cannot construct DeferredEvent from {handler}: the handler must be a method '
+                'of an ops.Object subclass, such as MyCharm._on_start.',
+            )
+        owner_name, handler_name = qualname_parts[-2:]
         handle_path = f'{owner_name}/on/{self.name}[{event_id}]'
 
         # Many events have no snapshot data: install, start, stop, remove, config-changed,
