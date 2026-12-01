@@ -47,9 +47,9 @@ env:
   # release should be reproducible, and these decide what the changelog and
   # the drafted notes say.
   CHANGELOG: >-
-    git+https://github.com/canonical/charm-tech-code@fbd3c89fcef4b1e84b5199aa3f561c0bf1a30541#subdirectory=changelog
+    git+https://github.com/canonical/charm-tech-code@97d9d3f288a573d5f772d388415db152a92abb3f#subdirectory=changelog
   DRAFT_RELEASE_NOTES: >-
-    git+https://github.com/canonical/charm-tech-code@fbd3c89fcef4b1e84b5199aa3f561c0bf1a30541#subdirectory=draft-release-notes
+    git+https://github.com/canonical/charm-tech-code@97d9d3f288a573d5f772d388415db152a92abb3f#subdirectory=draft-release-notes
 
 jobs:
   propose:
