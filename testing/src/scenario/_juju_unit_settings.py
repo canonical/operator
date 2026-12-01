@@ -31,7 +31,7 @@ _PEER_UNIT_NETWORK = '198.51.100'
 
 
 def juju_managed_keys(
-    juju_version: str,
+    juju_version: JujuVersion,
     *,
     ingress_addresses: Iterable[str],
     egress_subnets: Iterable[str],
@@ -50,12 +50,12 @@ def juju_managed_keys(
         keys[EGRESS_SUBNETS] = ','.join(egress)
     if ingress:
         keys[INGRESS_ADDRESS] = ingress[0]
-        if JujuVersion(juju_version).major < 4:
+        if juju_version.major < 4:
             keys[PRIVATE_ADDRESS] = ingress[0]
     return keys
 
 
-def charm_can_write(key: str, juju_version: str) -> bool:
+def charm_can_write(key: str, juju_version: JujuVersion) -> bool:
     """Whether Juju keeps a charm's write (or delete) of a key in its own unit databag.
 
     Juju 4 silently drops the charm's changes to ``ingress-address`` and
@@ -63,7 +63,7 @@ def charm_can_write(key: str, juju_version: str) -> bool:
     are kept (until the next ``config-changed`` hook, which Scenario doesn't
     model).
     """
-    if JujuVersion(juju_version).major >= 4:
+    if juju_version.major >= 4:
         return key not in (INGRESS_ADDRESS, EGRESS_SUBNETS)
     return True
 
@@ -76,7 +76,7 @@ def local_unit_network(state: State, endpoint: str) -> Network:
         return Network(endpoint)
 
 
-def local_unit_keys(state: State, endpoint: str, juju_version: str) -> dict[str, str]:
+def local_unit_keys(state: State, endpoint: str, juju_version: JujuVersion) -> dict[str, str]:
     """The Juju-managed keys for this unit's databag in a relation on ``endpoint``."""
     network = local_unit_network(state, endpoint)
     return juju_managed_keys(
@@ -90,7 +90,7 @@ def remote_unit_keys(
     state: State,
     relation: RelationBase,
     unit_id: int,
-    juju_version: str,
+    juju_version: JujuVersion,
 ) -> dict[str, str]:
     """The Juju-managed keys for another unit's databag in ``relation``.
 

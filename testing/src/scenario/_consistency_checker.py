@@ -651,11 +651,11 @@ def check_relation_consistency(
     # databag, so if they're in the input state, they must have the values that
     # Juju would have written.
     for relation in state.relations:
-        expected = _juju_unit_settings.local_unit_keys(state, relation.endpoint, str(juju_version))
+        expected = _juju_unit_settings.local_unit_keys(state, relation.endpoint, juju_version)
         for key, value in relation.local_unit_data.items():
             if key not in _juju_unit_settings.JUJU_MANAGED_KEYS:
                 continue
-            if _juju_unit_settings.charm_can_write(key, str(juju_version)):
+            if _juju_unit_settings.charm_can_write(key, juju_version):
                 continue
             if value == expected.get(key):
                 continue

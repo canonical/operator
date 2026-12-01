@@ -317,7 +317,7 @@ class _MockModelBackend(_ModelBackend):
         # state unless the test or the charm put them there, so fill in any
         # that are missing. Values in the state win.
         relation = self._get_relation_by_id(relation_id, relation_name)
-        juju_version = self._context.juju_version
+        juju_version = JujuVersion(self._context.juju_version)
         if member_name == self.unit_name:
             managed = _juju_unit_settings.local_unit_keys(
                 self._state, relation.endpoint, juju_version
@@ -497,7 +497,7 @@ class _MockModelBackend(_ModelBackend):
             tgt = cast('dict[str, str]', relation.local_app_data)
         else:
             tgt = cast('dict[str, str]', relation.local_unit_data)
-        juju_version = self._context.juju_version
+        juju_version = JujuVersion(self._context.juju_version)
         for key, value in data.items():
             if not is_app and not _juju_unit_settings.charm_can_write(key, juju_version):
                 # Juju drops the charm's change to this key when it commits the
