@@ -98,6 +98,14 @@ select = [
     "PERF",
     # pyflakes-docstrings
     "D",
+    # flake8-print
+    "print",  # T201
+    # pygrep-hooks
+    "blanket-noqa",  # PGH004
+    # tryceratops
+    "useless-try-except",  # TRY203
+    # flake8-pytest-style
+    "pytest-assert-in-except",  # PT017
 ]
 ignore = [
     # Incompatible with `blank-line-before-class`.
@@ -113,6 +121,7 @@ ignore = [
     # no need for docstring
     "D",
     "assert",  # S101
+    "print",  # T201
 ]
 
 [tool.pyright]
