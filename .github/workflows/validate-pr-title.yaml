@@ -22,9 +22,9 @@ jobs:
 
   suggest:
     # The title becomes the changelog entry, so this suggests the edits that
-    # the release review would otherwise make: code in backticks,
-    # abbreviations spelled out, product names capitalised. They are
-    # heuristics, so they are shown as warnings and never fail the check.
+    # the release review would otherwise make: code in backticks, "i.e."
+    # rephrased, product names capitalised. They are heuristics, so they
+    # are shown as warnings and never fail the check.
     name: Suggest PR title improvements
     runs-on: ubuntu-latest
     # Dependabot's titles name packages, which the product-name check would
@@ -32,7 +32,7 @@ jobs:
     if: github.event.pull_request.user.login != 'dependabot[bot]'
     env:
       CHANGELOG: >-
-        git+https://github.com/canonical/charm-tech-code@882e6185b074bdb5b48dcfe76cf3e7dceb8d0137#subdirectory=changelog
+        git+https://github.com/canonical/charm-tech-code@7eb4d60c14083d23c584adb18b0ff2b5366a701d#subdirectory=changelog
     steps:
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
         with:
