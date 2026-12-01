@@ -41,3 +41,5 @@ ${title}
 
 ${notes}
 <!-- release-notes:end -->
+
+${second_draft}

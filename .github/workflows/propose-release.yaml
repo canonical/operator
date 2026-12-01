@@ -47,9 +47,9 @@ env:
   # release should be reproducible, and these decide what the changelog and
   # the drafted notes say.
   CHANGELOG: >-
-    git+https://github.com/canonical/charm-tech-code@3448471e74d1c99aa9e0425c198c1afba3a17350#subdirectory=changelog
+    git+https://github.com/canonical/charm-tech-code@fbd3c89fcef4b1e84b5199aa3f561c0bf1a30541#subdirectory=changelog
   DRAFT_RELEASE_NOTES: >-
-    git+https://github.com/canonical/charm-tech-code@3448471e74d1c99aa9e0425c198c1afba3a17350#subdirectory=draft-release-notes
+    git+https://github.com/canonical/charm-tech-code@fbd3c89fcef4b1e84b5199aa3f561c0bf1a30541#subdirectory=draft-release-notes
 
 jobs:
   propose:
@@ -142,7 +142,8 @@ jobs:
             --docs-url https://canonical.com/juju/docs/ops/latest \
             --newest-release "$NEWEST" \
             --output "$RUNNER_TEMP/release-notes.md" \
-            --title-output "$RUNNER_TEMP/release-title.md"
+            --title-output "$RUNNER_TEMP/release-title.md" \
+            --second-output "$RUNNER_TEMP/second-draft.md"
 
       - name: Write the pull request description and the run summary
         env:
@@ -162,6 +163,9 @@ jobs:
           repo_url = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}"
           title = (temp / 'release-title.md').read_text()
           notes = (temp / 'release-notes.md').read_text()
+          # A second draft from the same prompt, for the reviewer to compare
+          # the notes with, or nothing if there isn't one.
+          second_draft = (temp / 'second-draft.md').read_text()
           changes_entry = (temp / 'changes-entry.md').read_text()
           template = pathlib.Path('release-tools/.github/release/release-pr-body.md').read_text()
           # GitHub ticks "Set as the latest release" on every draft, whatever
@@ -180,6 +184,7 @@ jobs:
               repo_url=repo_url,
               title=title,
               notes=notes,
+              second_draft=second_draft,
               latest_advice=latest_advice,
           )
           (temp / 'pr-body.md').write_text(body)
@@ -199,7 +204,8 @@ jobs:
           {version}: {title}
           ### Draft release notes
 
-          {notes}"""
+          {notes}
+          {second_draft}"""
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
               f.write(summary)
 
