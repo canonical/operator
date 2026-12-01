@@ -1425,9 +1425,9 @@ class TestCombineLayers:
 
     @pytest.mark.parametrize('threshold', [None, 0, 5])
     def test_no_defaults(self, threshold: int | None):
-        # Pebble fills in defaults here (L806-L839), including a check threshold
-        # of 3 that appears in the plan. _combine_layers deliberately doesn't,
-        # so that charm tests comparing the plan with their layers keep passing.
+        # Pebble fills in defaults here (L806-L839), including a check threshold of 3 that appears
+        # in the plan. _combine_layers deliberately doesn't, so that charm tests comparing the plan
+        # with their layers keep passing.
         check: pebble.CheckDict = {'override': 'replace', 'exec': {'command': 'a'}}
         if threshold is not None:
             check['threshold'] = threshold

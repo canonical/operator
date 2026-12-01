@@ -1653,13 +1653,11 @@ def _combine_layers(  # pyright: ignore[reportUnusedFunction]
         combine(label, 'check', combined.checks, layer.checks)
         combine(label, 'log target', combined.log_targets, layer.log_targets)
 
-    # Pebble then fills in defaults, including a check threshold of 3, which
-    # does appear in the plan:
+    # Pebble then fills in defaults, including a check threshold of 3, which appears in the plan:
     # https://github.com/canonical/pebble/blob/4765ef090d78ec23da69cff63a0bbf44ba207c22/internals/plan/plan.go#L806-L839
-    # This deliberately doesn't. Charm tests compare the plan with the layers
-    # they added, so a threshold they didn't set would break them. The default
-    # is filled in where the threshold is reported instead: in Harness's
-    # CheckInfo, and in Scenario's consistency checker.
+    # This deliberately doesn't. Charm tests compare the plan with the layers they added, so a
+    # threshold they didn't set would break them. The default is filled in where the threshold is
+    # reported instead: in Harness's CheckInfo, and in Scenario's consistency checker.
     return combined
 
 

@@ -3393,8 +3393,7 @@ class _TestingPebbleClient:
         if isinstance(layer, (str, dict)):
             layer_obj = pebble.Layer(layer)
         elif isinstance(layer, pebble.Layer):
-            # Pebble parses its own copy of the layer, so later changes to it
-            # don't change the plan.
+            # Pebble parses its own copy of the layer, so later changes to it don't alter the plan.
             layer_obj = copy.deepcopy(layer)
         else:
             raise TypeError(
@@ -3405,8 +3404,7 @@ class _TestingPebbleClient:
 
         if label in self._layers and not combine:
             raise RuntimeError(f'400 Bad Request: layer "{label}" already exists')
-        # Pebble checks the overrides in a new layer as well as when combining
-        # into an existing one.
+        # Pebble checks the overrides in a new layer, not only when combining into an existing one.
         try:
             pebble._combine_layers([(label, layer_obj)], check_override=True)
         except ValueError as e:
@@ -3456,15 +3454,13 @@ class _TestingPebbleClient:
     def _render_checks(self) -> dict[str, pebble.Check]:
         return pebble._combine_layers(self._layers.items()).checks
 
-    def _render_log_targets(self) -> dict[str, pebble.LogTarget]:
-        return pebble._combine_layers(self._layers.items()).log_targets
-
     def get_plan(self) -> pebble.Plan:
         self._check_connection()
+        combined = pebble._combine_layers(self._layers.items())
         plan = pebble.Plan('{}')
-        plan.services.update(self._render_services())
-        plan.checks.update(self._render_checks())
-        plan.log_targets.update(self._render_log_targets())
+        plan.services.update(combined.services)
+        plan.checks.update(combined.checks)
+        plan.log_targets.update(combined.log_targets)
         return plan
 
     def get_services(self, names: list[str] | None = None) -> list[pebble.ServiceInfo]:

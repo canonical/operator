@@ -1381,12 +1381,6 @@ class Container:
     def _render_services(self) -> dict[str, pebble.Service]:
         return pebble._combine_layers(self.layers.items()).services
 
-    def _render_checks(self) -> dict[str, pebble.Check]:
-        return pebble._combine_layers(self.layers.items()).checks
-
-    def _render_log_targets(self) -> dict[str, pebble.LogTarget]:
-        return pebble._combine_layers(self.layers.items()).log_targets
-
     @property
     def plan(self) -> pebble.Plan:
         """The 'computed' Pebble plan.
@@ -1397,15 +1391,13 @@ class Container:
         """
         # copied over from ops.testing._TestingPebbleClient.get_plan().
         plan = pebble.Plan(yaml.safe_dump(self._base_plan))
-        services = self._render_services()
-        checks = self._render_checks()
-        log_targets = self._render_log_targets()
-        for name in sorted(services.keys()):
-            plan.services[name] = services[name]
-        for name in sorted(checks.keys()):
-            plan.checks[name] = checks[name]
-        for name in sorted(log_targets.keys()):
-            plan.log_targets[name] = log_targets[name]
+        combined = pebble._combine_layers(self.layers.items())
+        for name in sorted(combined.services.keys()):
+            plan.services[name] = combined.services[name]
+        for name in sorted(combined.checks.keys()):
+            plan.checks[name] = combined.checks[name]
+        for name in sorted(combined.log_targets.keys()):
+            plan.log_targets[name] = combined.log_targets[name]
         return plan
 
     @property
