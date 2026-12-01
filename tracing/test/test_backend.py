@@ -15,10 +15,12 @@
 from __future__ import annotations
 
 import email.message
+import http.server
 import io
 import logging
 import pathlib
 import ssl
+import threading
 import urllib.error
 import urllib.request
 from unittest.mock import ANY, MagicMock, patch
@@ -107,7 +109,7 @@ def test_exporter_http_error_log_format(tmp_path: pathlib.Path, caplog: pytest.L
         io.BytesIO(long_body),
     )
 
-    with patch('urllib.request.urlopen', side_effect=http_error), caplog.at_level(
+    with patch('ops_tracing._export._urlopen', side_effect=http_error), caplog.at_level(
         logging.ERROR, logger='ops_tracing._export'
     ):
         exporter.do_export(buffered_id=0, data=b'\x00', mime='application/x-protobuf')
@@ -151,7 +153,7 @@ def test_exporter_rejected_payload_is_dropped(tmp_path: pathlib.Path, code: int,
     rv = exporter.buffer.pushpop((b'\x00', 'application/json'))
     assert rv
 
-    with patch('urllib.request.urlopen', side_effect=_http_error(url, code)):
+    with patch('ops_tracing._export._urlopen', side_effect=_http_error(url, code)):
         exporter.do_export(*rv)
 
     assert (exporter.buffer.pushpop() is not None) is kept
@@ -167,7 +169,7 @@ def test_exporter_invalid_ca_is_reported_once(
     rv = exporter.buffer.pushpop((b'\x00', 'application/json'))
     assert rv
 
-    with patch('urllib.request.urlopen') as urlopen, caplog.at_level(
+    with patch('ops_tracing._export._urlopen') as urlopen, caplog.at_level(
         logging.ERROR, logger='ops_tracing._export'
     ):
         exporter.do_export(*rv)
@@ -188,7 +190,7 @@ def test_exporter_retries_after_ca_change(tmp_path: pathlib.Path):
     rv = exporter.buffer.pushpop((b'\x00', 'application/json'))
     assert rv
 
-    with patch('urllib.request.urlopen') as urlopen:
+    with patch('ops_tracing._export._urlopen') as urlopen:
         exporter.do_export(*rv)
         urlopen.assert_not_called()
 
@@ -218,7 +220,7 @@ def test_export_stops_at_the_first_chunk_not_sent(tmp_path: pathlib.Path, code: 
             raise urllib.error.URLError('unreachable')
         raise _http_error(request.full_url, code)
 
-    with patch('urllib.request.urlopen', side_effect=urlopen_result) as urlopen, patch(
+    with patch('ops_tracing._export._urlopen', side_effect=urlopen_result) as urlopen, patch(
         'ops_tracing._otlp_json.encode_spans', return_value=b'{}'
     ):
         exporter.export([ANY])
@@ -230,7 +232,7 @@ def test_export_without_destination_sends_nothing(tmp_path: pathlib.Path):
     exporter = BufferingSpanExporter(tmp_path / 'buffer')
     exporter.buffer.pushpop((b'{}', 'application/json'))
 
-    with patch('urllib.request.urlopen') as urlopen, patch(
+    with patch('ops_tracing._export._urlopen') as urlopen, patch(
         'ops_tracing._otlp_json.encode_spans', return_value=b'{}'
     ):
         exporter.export([ANY])
@@ -249,10 +251,81 @@ def test_export_sends_the_backlog(tmp_path: pathlib.Path, code: int | None):
         # Each response needs its own error, because the exporter closes the body.
         raise _http_error(request.full_url, code)
 
-    with patch('urllib.request.urlopen', side_effect=urlopen_result) as urlopen, patch(
+    with patch('ops_tracing._export._urlopen', side_effect=urlopen_result) as urlopen, patch(
         'ops_tracing._otlp_json.encode_spans', return_value=b'{}'
     ):
         exporter.export([ANY])
 
     assert urlopen.call_count == 3
+    assert exporter.buffer.pushpop() is None
+
+
+class _Collector(http.server.BaseHTTPRequestHandler):
+    """Answer POSTs to `/v1/traces` with `status`, redirecting to `/new` if it's a 3xx."""
+
+    status = 200
+    received: list[tuple[str, str, int]]
+
+    def _reply(self, status: int) -> None:
+        self.send_response(status)
+        if 300 <= status < 400:
+            self.send_header('Location', '/new/v1/traces')
+        self.send_header('Content-Length', '0')
+        self.end_headers()
+
+    def do_POST(self) -> None:
+        body = self.rfile.read(int(self.headers.get('Content-Length', 0)))
+        self.received.append(('POST', self.path, len(body)))
+        self._reply(self.status if self.path == '/v1/traces' else 200)
+
+    def do_GET(self) -> None:
+        self.received.append(('GET', self.path, 0))
+        self._reply(200)
+
+
+@pytest.fixture
+def collector():
+    """A local collector; set `status` on the returned handler class to change its reply."""
+    handler = type('Collector', (_Collector,), {'received': []})
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield server, handler
+    server.shutdown()
+    server.server_close()
+    thread.join()
+
+
+@pytest.mark.parametrize('code', [301, 302, 303, 307, 308])
+def test_exporter_keeps_the_chunk_after_a_redirect(
+    tmp_path: pathlib.Path, collector: tuple[http.server.HTTPServer, type[_Collector]], code: int
+):
+    """A redirect isn't followed, because urllib would turn a 301, 302 or 303 into a GET."""
+    server, handler = collector
+    handler.status = code
+    exporter = BufferingSpanExporter(tmp_path / 'buffer')
+    url = f'http://127.0.0.1:{server.server_address[1]}/v1/traces'
+    exporter.buffer.save_destination(Destination(url, None))
+    rv = exporter.buffer.pushpop((b'{}', 'application/json'))
+    assert rv
+
+    assert exporter.do_export(*rv) is False
+
+    assert handler.received == [('POST', '/v1/traces', 2)]
+    assert exporter.buffer.pushpop() == rv
+
+
+def test_exporter_sends_to_a_real_collector(
+    tmp_path: pathlib.Path, collector: tuple[http.server.HTTPServer, type[_Collector]]
+):
+    server, handler = collector
+    exporter = BufferingSpanExporter(tmp_path / 'buffer')
+    url = f'http://127.0.0.1:{server.server_address[1]}/v1/traces'
+    exporter.buffer.save_destination(Destination(url, None))
+    rv = exporter.buffer.pushpop((b'{}', 'application/json'))
+    assert rv
+
+    assert exporter.do_export(*rv) is True
+
+    assert handler.received == [('POST', '/v1/traces', 2)]
     assert exporter.buffer.pushpop() is None

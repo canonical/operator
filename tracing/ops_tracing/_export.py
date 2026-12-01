@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import http.client
 import logging
 import pathlib
 import ssl
@@ -43,6 +44,28 @@ be fixed later, so the chunk is kept and tried again.
 """
 
 logger = logging.getLogger(__name__)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Don't follow redirects, so that a 3xx response raises an HTTPError.
+
+    urllib follows a 301, 302 or 303 by sending a GET without the body, so a
+    successful response after the redirect doesn't mean the collector got the data.
+    """
+
+    def redirect_request(self, *args: object, **kwargs: object) -> None:
+        return None
+
+
+def _urlopen(
+    request: urllib.request.Request, *, context: ssl.SSLContext | None, timeout: float
+) -> http.client.HTTPResponse:
+    """Open the request without following redirects."""
+    handlers: list[urllib.request.BaseHandler] = [_NoRedirect()]
+    if context is not None:
+        handlers.append(urllib.request.HTTPSHandler(context=context))
+    return urllib.request.build_opener(*handlers).open(request, timeout=timeout)
+
 
 # We should really be using TLSv1_3.
 # However at least this deployment option doesn't support 1.3 yet
@@ -163,7 +186,7 @@ class BufferingSpanExporter(SpanExporter):
                 return False
 
         try:
-            with urllib.request.urlopen(  # ruff: ignore[suspicious-url-open-usage]
+            with _urlopen(
                 urllib.request.Request(  # ruff: ignore[suspicious-url-open-usage]
                     config.url,
                     data=data,
