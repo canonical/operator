@@ -3838,6 +3838,11 @@ class _ModelBackend:
                 This relies on ``relation-get`` passing ``app``, ``unit`` and
                 ``endpoint``, and ``relation-set`` passing ``app``.
         """
+        # `secret-grant` and `secret-revoke` check their `--relation` before the
+        # secret. Only that check's "relation not found" counts for them, so a
+        # real authorisation failure from them is never taken for a gone relation.
+        if cmd in ('secret-grant', 'secret-revoke'):
+            return 'relation not found' in stderr
         if cmd not in (
             'relation-ids',
             'relation-list',
