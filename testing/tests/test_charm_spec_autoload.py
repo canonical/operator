@@ -476,6 +476,23 @@ class TestExtensions:
             assert set(spec.meta['containers']) == {'flask-app'}
             assert 'secret-storage' in spec.meta['peers']
 
+    def test_extension_unsupported_base_warns(self, tmp_path: Path):
+        """A base the extension doesn't support warns, then uses the newest variant."""
+        with create_tempcharm(
+            tmp_path,
+            meta={
+                'type': 'charm',
+                'name': 'my-go',
+                'summary': 'foo',
+                'description': 'foo',
+                'base': 'ubuntu@22.04',
+                'extensions': ['go-framework'],
+            },
+        ) as charm:
+            with pytest.warns(UserWarning, match=r'does not support base\(s\): ubuntu@22\.04'):
+                spec = _CharmSpec.autoload(charm)
+            assert set(spec.meta['containers']) == {'app'}
+
     def test_unknown_extension_warns(self, tmp_path: Path):
         """An unknown extension name emits a warning and is skipped."""
         with create_tempcharm(

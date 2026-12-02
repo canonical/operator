@@ -2305,6 +2305,7 @@ def _extension_variant(ext_name: str, meta: Mapping[str, Any]) -> str | None:
     one that V1 supports, and as V2 otherwise. The generated data maps each base
     to its variant, so use the variant for the oldest matching base, and the
     newest variant if no base matches (including when the charm has no base).
+    Warn if the charm has bases but the extension supports none of them.
     """
     ext_bases = _charmcraft_extensions.BASES.get(ext_name)
     if not ext_bases:
@@ -2313,7 +2314,15 @@ def _extension_variant(ext_name: str, meta: Mapping[str, Any]) -> str | None:
     for base, variant in ext_bases.items():
         if base in project_bases:
             return variant
-    return list(ext_bases.values())[-1]
+    newest_base, newest_variant = list(ext_bases.items())[-1]
+    if project_bases:
+        # Charmcraft refuses to expand the extension in this case.
+        warnings.warn(
+            f'Charmcraft extension {ext_name!r} does not support base(s): '
+            f'{", ".join(sorted(project_bases))}; using the {newest_base} expansion.',
+            stacklevel=3,
+        )
+    return newest_variant
 
 
 def _apply_extensions(meta: dict[str, Any], extensions: list[str]) -> None:
