@@ -456,7 +456,8 @@ class TestExtensions:
             {'platforms': {'mine': {'build-on': ['amd64'], 'build-for': ['ubuntu@22.04:amd64']}}},
             {'bases': [{'name': 'ubuntu', 'channel': '22.04'}]},
             {'bases': [{'build-on': [{'name': 'ubuntu', 'channel': '22.04'}], 'run-on': []}]},
-            # Charmcraft uses V1 if any of the bases is one that V1 supports.
+            # Charmcraft rejects more than one base for these extensions; ops uses
+            # the variant for the oldest one.
             {'platforms': {'ubuntu@24.04:amd64': None, 'ubuntu@26.04:amd64': None}},
         ],
     )
