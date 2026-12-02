@@ -2705,11 +2705,10 @@ class Container:
     def replan(self) -> None:
         """Replan all services: restart changed services and start startup-enabled services.
 
-        A service has changed if its definition in the plan, or the workload it
-        uses, is different from what the service was last started with. Files
-        that the service reads aren't part of the plan. After pushing a new
-        configuration file without changing the layer, call :meth:`restart`
-        instead.
+        A service has changed if its definition in the plan is different from
+        what the service was last started with. Files that the service reads
+        aren't part of the plan. After pushing a new configuration file without
+        changing the layer, call :meth:`restart` instead.
 
         Services marked ``startup: enabled`` that aren't running are started.
         """

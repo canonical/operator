@@ -276,14 +276,14 @@ class SnappassTestCharm(ops.CharmBase):
 
 #### Restart or replan?
 
-Replan only restarts a service if the service's definition in the plan has changed, or the workload it uses has changed. Pebble compares them with what the service was last started with. Files that the service reads aren't part of the plan, so if your charm pushes a new configuration file and doesn't change the layer, replan leaves the service running with the old file. Call [`Container.restart`](ops.Container.restart) instead:
+Replan only restarts a service if the service's definition in the plan has changed. Pebble compares it with what the service was last started with. Files that the service reads aren't part of the plan, so if your charm pushes a new configuration file and doesn't change the layer, replan leaves the service running with the old file. Call [`Container.restart`](ops.Container.restart) instead:
 
 ```python
 container.push('/etc/snappass/config.yaml', config, make_dirs=True)
 container.restart('snappass')
 ```
 
-Don't use `start` for this. Starting a service that's already running does nothing and doesn't raise an error. Pebble also records the service's current definition in the plan as the one it's running, without restarting it, so a later replan won't restart the service either.
+Use `restart` rather than `start` here. [Starting a service that's already running](#run-workloads-with-a-charm-kubernetes-start-and-stop) leaves it running with the old file, and Pebble records the service's current definition as the one it's running, so a later replan won't restart it either.
 
 ### Check container health
 
