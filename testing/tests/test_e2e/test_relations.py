@@ -156,6 +156,45 @@ def test_relation_validates_access(is_leader: bool, test_context: str):
     assert validated
 
 
+@pytest.mark.parametrize('is_leader', [True, False])
+def test_relation_broken_validates_access(is_leader: bool):
+    """Test that relation-broken has the same databag read access as other relation events."""
+    validated = False
+
+    class ValidateCharm(ops.CharmBase):
+        def __init__(self, framework: ops.Framework):
+            super().__init__(framework)
+            framework.observe(self.on['my-rel'].relation_broken, self._on_broken)
+
+        def _on_broken(self, event: ops.RelationBrokenEvent):
+            nonlocal validated
+            assert event.relation.data[event.relation.app]['k'] == 'remote val'
+            local_app_data = event.relation.data[self.app]
+            if self.unit.is_leader():
+                assert local_app_data['k'] == 'local val'
+            else:
+                with pytest.raises(ops.RelationDataAccessError):
+                    local_app_data['k']
+                with pytest.raises(ops.RelationDataAccessError):
+                    _ = 'k' in local_app_data
+            validated = True
+
+    ctx = Context(
+        ValidateCharm,
+        meta={
+            'name': 'charm',
+            'requires': {'my-rel': {'interface': 'my-face'}},
+        },
+    )
+    rel_in = Relation(
+        endpoint='my-rel',
+        local_app_data={'k': 'local val'},
+        remote_app_data={'k': 'remote val'},
+    )
+    ctx.run(ctx.on.relation_broken(rel_in), State(relations={rel_in}, leader=is_leader))
+    assert validated
+
+
 def test_relation_set_single_add_del_change():
     relation_name = 'relation-name'
 

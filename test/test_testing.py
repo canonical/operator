@@ -7595,3 +7595,43 @@ my-act:
     harness.begin()  # run Charm.__init__
     harness.run_action('my-act')  # run Charm._on_action
     assert harness.charm.validated
+
+
+@pytest.mark.parametrize('is_leader', [True, False])
+def test_relation_broken_validates_access(request: pytest.FixtureRequest, is_leader: bool):
+    """Test that relation-broken has the same databag read access as other relation events."""
+
+    class Charm(ops.CharmBase):
+        def __init__(self, framework: ops.Framework):
+            super().__init__(framework)
+            framework.observe(self.on['my-rel'].relation_broken, self._on_broken)
+            self.validated = False
+
+        def _on_broken(self, event: ops.RelationBrokenEvent):
+            assert event.relation.data[event.relation.app]['k'] == 'remote val'
+            local_app_data = event.relation.data[self.app]
+            if self.unit.is_leader():
+                assert local_app_data['k'] == 'local val'
+            else:
+                with pytest.raises(ops.RelationDataAccessError):
+                    local_app_data['k']
+                with pytest.raises(ops.RelationDataAccessError):
+                    _ = 'k' in local_app_data
+            self.validated = True
+
+    harness = ops.testing.Harness(
+        Charm,
+        meta="""
+name: my-charm
+requires:
+  my-rel:
+    interface: my-face
+""",
+    )
+    request.addfinalizer(harness.cleanup)
+    rid = harness.add_relation('my-rel', remote_app='remote', app_data={'k': 'remote val'})
+    harness.update_relation_data(rid, 'my-charm', {'k': 'local val'})
+    harness.set_leader(is_leader)
+    harness.begin()
+    harness.remove_relation(rid)
+    assert harness.charm.validated
