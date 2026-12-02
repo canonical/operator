@@ -167,7 +167,11 @@ charmcraft upload-resource my-charm webserver-image \
     --image=docker://docker.io/library/nginx:1.29
 ```
 
-`--image` also accepts a local OCI archive file, such as a rock.
+`--image` also accepts a local OCI archive file, such as a rock. For example:
+
+```text
+charmcraft upload-resource my-charm webserver-image --image=./my-webserver_1.0_amd64.rock
+```
 
 Then release the charm revision together with the resource revisions that it should use:
 
@@ -181,7 +185,6 @@ To see the resources and resource revisions on Charmhub, use `charmcraft resourc
 See more:
 
 - {external+charmcraft:ref}`Charmcraft | Publish a resource on Charmhub <publish-a-resource>`
-- {external+charmcraft:ref}`Charmcraft | upload-resource <ref_commands_upload-resource>`
 - {ref}`publish-your-charm`
 
 ## Test the feature
