@@ -113,7 +113,7 @@ def _resolve_alias(tp: Any) -> Any:
 
 
 _Shape = Literal['mapping', 'sequence', 'scalar']
-_ANY_SHAPE: frozenset[_Shape] = frozenset({'mapping', 'sequence', 'scalar'})
+_ANY_SHAPE: frozenset[_Shape] = frozenset(typing.get_args(_Shape))
 
 
 def _value_shape(value: Any) -> _Shape:
