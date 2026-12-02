@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import sqlite3
 from tempfile import TemporaryDirectory
 
 import pytest
@@ -205,6 +206,24 @@ def test_load_config_blocked_in_init_manager():
         state_out = mgr.run()
     assert not ctx.emitted_events
     assert state_out.unit_status == ops.BlockedStatus('Invalid config: port out of range')
+
+
+def test_load_config_blocked_in_init_closes_framework():
+    frameworks: list[ops.Framework] = []
+
+    class MyCharm(LoadConfigBlockedCharm):
+        def __init__(self, framework: ops.Framework):
+            frameworks.append(framework)
+            super().__init__(framework)
+
+    ctx = Context(
+        MyCharm,
+        meta={'name': 'foo'},
+        config={'options': {'port': {'type': 'int', 'default': 8080}}},
+    )
+    ctx.run(ctx.on.config_changed(), State(config={'port': 0}))
+    with pytest.raises(sqlite3.ProgrammingError, match='closed database'):
+        frameworks[0]._storage._db.execute('SELECT 1')
 
 
 @pytest.mark.parametrize('exit_code', (-1, 1, 42))

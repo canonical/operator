@@ -157,6 +157,8 @@ class Ops(_Manager):
             # that as before.
             if e.exit_code != 0 or not hasattr(self, 'framework'):
                 raise
+            # run() won't reach its own framework.close(), so close it here.
+            self.framework.close()
             self._aborted_in_init = True
 
     def run(self):
