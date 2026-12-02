@@ -101,6 +101,7 @@ def run_charmcraft(profile: str, base: str, workdir: pathlib.Path) -> dict[str, 
     try:
         subprocess.check_call([*init, '--base', base], cwd=workdir)
     except subprocess.CalledProcessError:
+        print(f'No {base} template for {profile}; using the default template.')
         subprocess.check_call(init, cwd=workdir)
     charmcraft_yaml = workdir / 'charmcraft.yaml'
     project = yaml.safe_load(charmcraft_yaml.read_text())
