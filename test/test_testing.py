@@ -7617,6 +7617,10 @@ def test_relation_broken_validates_access(request: pytest.FixtureRequest, is_lea
                     local_app_data['k']
                 with pytest.raises(ops.RelationDataAccessError):
                     _ = 'k' in local_app_data
+                with pytest.raises(ops.RelationDataAccessError):
+                    len(local_app_data)
+                with pytest.raises(ops.RelationDataAccessError):
+                    list(local_app_data)
             self.validated = True
 
     harness = ops.testing.Harness(
@@ -7635,3 +7639,68 @@ requires:
     harness.begin()
     harness.remove_relation(rid)
     assert harness.charm.validated
+
+
+def test_peer_relation_broken_allows_app_data_read(request: pytest.FixtureRequest):
+    """Test that a non-leader can read its peer app databag in relation-broken."""
+
+    class Charm(ops.CharmBase):
+        def __init__(self, framework: ops.Framework):
+            super().__init__(framework)
+            framework.observe(self.on['my-peer'].relation_broken, self._on_broken)
+            self.peer_data: dict[str, str] | None = None
+
+        def _on_broken(self, event: ops.RelationBrokenEvent):
+            self.peer_data = dict(event.relation.data[self.app])
+
+    harness = ops.testing.Harness(
+        Charm,
+        meta="""
+name: my-charm
+peers:
+  my-peer:
+    interface: my-face
+""",
+    )
+    request.addfinalizer(harness.cleanup)
+    rid = harness.add_relation('my-peer', 'my-charm', app_data={'k': 'peer val'})
+    harness.set_leader(False)
+    harness.begin()
+    harness.remove_relation(rid)
+    assert harness.charm.peer_data == {'k': 'peer val'}
+
+
+def test_gone_relation_app_data_reads_as_empty(request: pytest.FixtureRequest):
+    """Test that a non-leader's own app databag on a removed relation is empty."""
+
+    class Charm(ops.CharmBase):
+        def __init__(self, framework: ops.Framework):
+            super().__init__(framework)
+            framework.observe(self.on.update_status, self._on_update_status)
+            self.relation_id = 0
+            self.app_data: dict[str, str] | None = None
+
+        def _on_update_status(self, event: ops.UpdateStatusEvent):
+            relation = self.model.get_relation('my-rel', self.relation_id)
+            assert relation is not None
+            assert not relation.active
+            self.app_data = dict(relation.data[self.app])
+
+    harness = ops.testing.Harness(
+        Charm,
+        meta="""
+name: my-charm
+requires:
+  my-rel:
+    interface: my-face
+""",
+    )
+    request.addfinalizer(harness.cleanup)
+    rid = harness.add_relation('my-rel', remote_app='remote')
+    harness.update_relation_data(rid, 'my-charm', {'k': 'local val'})
+    harness.set_leader(False)
+    harness.begin()
+    harness.remove_relation(rid)
+    harness.charm.relation_id = rid
+    harness.charm.on.update_status.emit()
+    assert harness.charm.app_data == {}
