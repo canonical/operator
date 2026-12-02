@@ -3657,7 +3657,7 @@ def _format_action_result_dict(
                 raise ValueError(
                     f'key {key!r} is invalid: part {part!r} must start and end with a '
                     'lowercase letter or digit, and contain only lowercase letters, '
-                    "digits, and hyphens (similar to 'key', 'some-key2', or 'some.key')"
+                    "digits, and hyphens (similar to 'key' or 'some-key2')"
                 )
 
         if parent_key:
