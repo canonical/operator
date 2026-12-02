@@ -2303,25 +2303,29 @@ def _extension_variant(ext_name: str, meta: Mapping[str, Any]) -> str | None:
     Charmcraft picks how to expand an extension from the charm's bases: for
     example, a 12-factor extension expands as V1 if any of the charm's bases is
     one that V1 supports, and as V2 otherwise. The generated data maps each base
-    to its variant, so use the variant for the oldest matching base, and the
-    newest variant if no base matches (including when the charm has no base).
-    Warn if the charm has bases but the extension supports none of them.
+    to its variant, so use the variant for the oldest matching base.
+
+    Charmcraft won't expand an extension for a charm with no base, so in that
+    case use the oldest variant, which is how the extension expanded before
+    charmcraft had a variant per base. If the charm has bases but the
+    extension supports none of them, warn and use the newest variant.
     """
     ext_bases = _charmcraft_extensions.BASES.get(ext_name)
     if not ext_bases:
         return None
     project_bases = _project_bases(meta)
+    if not project_bases:
+        return next(iter(ext_bases.values()))
     for base, variant in ext_bases.items():
         if base in project_bases:
             return variant
     newest_base, newest_variant = list(ext_bases.items())[-1]
-    if project_bases:
-        # Charmcraft refuses to expand the extension in this case.
-        warnings.warn(
-            f'Charmcraft extension {ext_name!r} does not support base(s): '
-            f'{", ".join(sorted(project_bases))}; using the {newest_base} expansion.',
-            stacklevel=3,
-        )
+    # Charmcraft refuses to expand the extension in this case.
+    warnings.warn(
+        f'Charmcraft extension {ext_name!r} does not support base(s): '
+        f'{", ".join(sorted(project_bases))}; using the {newest_base} expansion.',
+        stacklevel=3,
+    )
     return newest_variant
 
 

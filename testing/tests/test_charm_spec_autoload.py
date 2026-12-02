@@ -431,8 +431,8 @@ class TestExtensions:
             assert spec.actions is not None
             assert 'create-superuser' in spec.actions
 
-    def test_extension_without_base_uses_newest(self, tmp_path: Path):
-        """With no base to go on, use the newest variant, as charmcraft does."""
+    def test_extension_without_base_uses_oldest(self, tmp_path: Path):
+        """With no base to go on, use the expansion from before there was one per base."""
         with create_tempcharm(
             tmp_path,
             meta={
@@ -444,7 +444,8 @@ class TestExtensions:
             },
         ) as charm:
             spec = _CharmSpec.autoload(charm)
-            assert set(spec.meta['containers']) == {'app'}
+            assert set(spec.meta['containers']) == {'flask-app'}
+            assert 'secret-storage' in spec.meta['peers']
 
     @pytest.mark.parametrize(
         'bases',
