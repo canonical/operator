@@ -2041,7 +2041,7 @@ class RelationDataContent(LazyMapping, MutableMapping[str, str]):
         # Validate every uncached read here, so that all read paths raise
         # RelationDataAccessError rather than a bare ModelError from Juju. Reads
         # served from the cache are validated in _validate_cached_read.
-        self._validate_read_if_active()
+        self._validate_read()
         try:
             return self._backend.relation_get(
                 self.relation.id,
@@ -2052,19 +2052,6 @@ class RelationDataContent(LazyMapping, MutableMapping[str, str]):
         except RelationNotFoundError:
             # Dead relations tell no tales (and have no data).
             return {}
-
-    def _validate_read_if_active(self) -> None:
-        """Validate a read, except on a relation that is already gone.
-
-        Dead relations tell no tales: reading a broken relation's databag gives
-        `{}` rather than raising, and that has to hold whether or not this unit
-        could have read the databag while the relation was alive. Without this,
-        validating before the read turns the empty dict `_load` returns for a
-        `RelationNotFoundError` into an access error -- and for a follower's own
-        app databag, into one that talks about a remote application.
-        """
-        if self.relation.active:
-            self._validate_read()
 
     def _validate_read(self) -> None:
         """Raise if the data content cannot be read."""
@@ -2103,8 +2090,11 @@ class RelationDataContent(LazyMapping, MutableMapping[str, str]):
             )
 
         # type guard; we should not be accessing relation data
-        # if the remote app does not exist.
-        if app is None:
+        # if the remote app does not exist. A relation that's already gone,
+        # such as the one in relation-broken, may have no remote app, and
+        # reading its remote app databag gives `{}` rather than raising: dead
+        # relations tell no tales.
+        if app is None and self.relation.active:
             raise RelationDataAccessError(
                 f'Remote application instance cannot be retrieved for {self.relation}.'
             )
@@ -2191,7 +2181,7 @@ class RelationDataContent(LazyMapping, MutableMapping[str, str]):
         validating here as well would mean a redundant leadership check.
         """
         if self._lazy_data is not None:
-            self._validate_read_if_active()
+            self._validate_read()
 
     def __getitem__(self, key: str) -> str:
         self._validate_cached_read()
