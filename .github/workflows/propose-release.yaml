@@ -47,9 +47,9 @@ env:
   # release should be reproducible, and these decide what the changelog and
   # the drafted notes say.
   CHANGELOG: >-
-    git+https://github.com/canonical/charm-tech-code@42689cde40883b464a79768e3a274a64a6458e0a#subdirectory=changelog
+    git+https://github.com/canonical/charm-tech-code@a989a5fa7a580265da641e4a0b20e320a73bf7de#subdirectory=changelog
   DRAFT_RELEASE_NOTES: >-
-    git+https://github.com/canonical/charm-tech-code@42689cde40883b464a79768e3a274a64a6458e0a#subdirectory=draft-release-notes
+    git+https://github.com/canonical/charm-tech-code@a989a5fa7a580265da641e4a0b20e320a73bf7de#subdirectory=draft-release-notes
 
 jobs:
   propose:
@@ -105,6 +105,20 @@ jobs:
           uv lock
           git --no-pager diff --stat
 
+      # What ops, ops.pebble, ops.testing and ops.hookcmds export at this
+      # release, which the model treats as fact: a commit message often names
+      # a class by the module it was written in rather than where a charm
+      # imports it from. Like the notes, this never blocks the release: if it
+      # fails, the file is empty and the model goes without.
+      - name: List the public API
+        run: |
+          set -uo pipefail
+          if ! uv run --frozen --no-dev --extra testing \
+            python release-tools/.github/release/public-api.py > "$RUNNER_TEMP/public-api.txt"; then
+            echo "::warning::Couldn't list the public API, so the notes are drafted without it."
+            : > "$RUNNER_TEMP/public-api.txt"
+          fi
+
       # The exemplars in .github/release/release-note-exemplars.md are chosen
       # for how they read rather than for being the most recent: 2.23.4 for a
       # fixes release, 3.8.1 for features and polish, 3.8.2 for a release that
@@ -139,6 +153,7 @@ jobs:
             --exemplars release-tools/.github/release/release-note-exemplars.md \
             --compare-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$PREVIOUS...$VERSION" \
             --commits "$RUNNER_TEMP/commits.txt" \
+            --public-api "$RUNNER_TEMP/public-api.txt" \
             --docs-url https://canonical.com/juju/docs/ops/latest \
             --newest-release "$NEWEST" \
             --output "$RUNNER_TEMP/release-notes.md" \
