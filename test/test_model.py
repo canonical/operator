@@ -2181,7 +2181,7 @@ containers:
     def test_restart_fallback(self, container: ops.Container):
         def restart_services(service_names: str):
             container.pebble.requests.append(('restart', service_names))  # type: ignore
-            raise pebble.APIError({}, 400, '', '')
+            raise pebble.APIError({}, 400, '', 'action "restart" is unsupported')
 
         container.pebble.restart_services = restart_services  # type: ignore
         # Setup the Pebble client to respond to a call to get_services()
@@ -2217,6 +2217,32 @@ containers:
         with pytest.raises(pebble.APIError) as excinfo:
             container.restart('foo')
         assert excinfo.value.code == 500
+
+    def test_restart_unknown_service(self, container: ops.Container):
+        def restart_services(service_names: str):
+            container.pebble.requests.append(('restart', service_names))  # type: ignore
+            raise pebble.APIError(
+                {}, 400, '', 'cannot restart services: service "bar" does not exist'
+            )
+
+        container.pebble.restart_services = restart_services  # type: ignore
+        # Pebble validates every name before it acts, so 'foo' is still running.
+        # Queue a get_services() response anyway: without the fix, the fallback
+        # calls get_services(), stops 'foo' and returns normally, so the test
+        # fails on pytest.raises rather than erroring on a missing response.
+        container.pebble.responses.append([  # type: ignore
+            pebble.ServiceInfo.from_dict({
+                'name': 'foo',
+                'startup': 'enabled',
+                'current': 'active',
+            }),
+        ])
+
+        with pytest.raises(pebble.APIError) as excinfo:
+            container.restart('foo', 'bar')
+        assert excinfo.value.code == 400
+        # The fallback must not stop 'foo', which Pebble has left running.
+        assert container.pebble.requests == [('restart', ('foo', 'bar'))]  # type: ignore
 
     def test_restart_no_arguments(self, container: ops.Container):
         with pytest.raises(TypeError):
