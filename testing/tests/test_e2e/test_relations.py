@@ -176,6 +176,10 @@ def test_relation_broken_validates_access(is_leader: bool):
                     local_app_data['k']
                 with pytest.raises(ops.RelationDataAccessError):
                     _ = 'k' in local_app_data
+                with pytest.raises(ops.RelationDataAccessError):
+                    len(local_app_data)
+                with pytest.raises(ops.RelationDataAccessError):
+                    list(local_app_data)
             validated = True
 
     ctx = Context(
@@ -192,6 +196,50 @@ def test_relation_broken_validates_access(is_leader: bool):
     )
     ctx.run(ctx.on.relation_broken(rel_in), State(relations={rel_in}, leader=is_leader))
     assert validated
+
+
+def test_peer_relation_broken_allows_app_data_read():
+    """Test that a non-leader can read its peer app databag in relation-broken."""
+    peer_data: dict[str, str] | None = None
+
+    class PeerCharm(ops.CharmBase):
+        def __init__(self, framework: ops.Framework):
+            super().__init__(framework)
+            framework.observe(self.on['my-peer'].relation_broken, self._on_broken)
+
+        def _on_broken(self, event: ops.RelationBrokenEvent):
+            nonlocal peer_data
+            peer_data = dict(event.relation.data[self.app])
+
+    ctx = Context(
+        PeerCharm, meta={'name': 'charm', 'peers': {'my-peer': {'interface': 'my-face'}}}
+    )
+    rel_in = PeerRelation(endpoint='my-peer', local_app_data={'k': 'peer val'})
+    ctx.run(ctx.on.relation_broken(rel_in), State(relations={rel_in}, leader=False))
+    assert peer_data == {'k': 'peer val'}
+
+
+def test_gone_relation_app_data_reads_as_empty():
+    """Test that a non-leader's own app databag on a removed relation is empty."""
+    app_data: dict[str, str] | None = None
+
+    class GoneCharm(ops.CharmBase):
+        def __init__(self, framework: ops.Framework):
+            super().__init__(framework)
+            framework.observe(self.on.update_status, self._on_update_status)
+
+        def _on_update_status(self, event: ops.UpdateStatusEvent):
+            nonlocal app_data
+            relation = self.model.get_relation('my-rel', 42)
+            assert relation is not None
+            assert not relation.active
+            app_data = dict(relation.data[self.app])
+
+    ctx = Context(
+        GoneCharm, meta={'name': 'charm', 'requires': {'my-rel': {'interface': 'my-face'}}}
+    )
+    ctx.run(ctx.on.update_status(), State(leader=False))
+    assert app_data == {}
 
 
 def test_relation_set_single_add_del_change():
