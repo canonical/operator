@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from scenario import Context
+from scenario.errors import UncaughtCharmError
 from scenario.state import CheckInfo, Container, Exec, Mount, Notice, State
 
 import ops
@@ -283,14 +284,14 @@ class PlanCharm(ops.CharmBase):
             {
                 'summary': 'bla',
                 'description': 'deadbeef',
-                'services': {'barserv': {'startup': 'disabled'}},
+                'services': {'barserv': {'override': 'replace', 'startup': 'disabled'}},
             },
         )
 
         foo.replan()
         assert foo.get_plan().to_dict() == {
             'services': {
-                'barserv': {'startup': 'disabled'},
+                'barserv': {'override': 'replace', 'startup': 'disabled'},
                 'fooserv': {'startup': 'enabled'},
             }
         }
@@ -338,7 +339,7 @@ def test_pebble_plan(
 
     container = out.get_container(container.name)
     assert container.plan.services == {
-        'barserv': serv('barserv', {'startup': 'disabled'}),
+        'barserv': serv('barserv', {'override': 'replace', 'startup': 'disabled'}),
         'fooserv': serv('fooserv', {'startup': 'enabled'}),
     }
     assert container.services['fooserv'].current == ops.pebble.ServiceStatus.ACTIVE
@@ -346,6 +347,30 @@ def test_pebble_plan(
 
     assert container.services['barserv'].current == ops.pebble.ServiceStatus.ACTIVE
     assert container.services['barserv'].startup == ops.pebble.ServiceStartup.DISABLED
+
+
+class AddLayerWithoutOverrideCharm(ops.CharmBase):
+    def __init__(self, framework: ops.Framework):
+        super().__init__(framework)
+        framework.observe(self.on['foo'].pebble_ready, self._on_pebble_ready)
+
+    def _on_pebble_ready(self, event: ops.PebbleReadyEvent):
+        event.workload.add_layer('charm', {'services': {'srv': {'command': 'sleep 1000'}}})
+
+
+def test_add_layer_without_override(monkeypatch: pytest.MonkeyPatch):
+    # Pebble rejects a layer without an override, even with nothing to combine it with. A layer
+    # that is already in the State isn't checked, so the one here is accepted.
+    monkeypatch.setenv('SCENARIO_BARE_CHARM_ERRORS', 'false')
+    ctx = Context(AddLayerWithoutOverrideCharm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    state_layer = ops.pebble.Layer({'services': {'base': {'command': 'sleep 1000'}}})
+    container = Container('foo', can_connect=True, layers={'base': state_layer})
+    with pytest.raises(UncaughtCharmError) as excinfo:
+        ctx.run(ctx.on.pebble_ready(container), State(containers={container}))
+    assert isinstance(excinfo.value.__cause__, RuntimeError)
+    assert str(excinfo.value.__cause__) == (
+        '400 Bad Request: layer "charm" must define "override" for service "srv"'
+    )
 
 
 def test_exec_wait_error():

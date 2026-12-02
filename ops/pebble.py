@@ -1610,6 +1610,57 @@ class LogTarget:
                 setattr(self, name, value)
 
 
+_LayerItemT = typing.TypeVar('_LayerItemT', Service, Check, LogTarget)
+
+
+def _combine_layers(  # pyright: ignore[reportUnusedFunction]
+    layers: Iterable[tuple[str, Layer]], *, check_override: bool = False
+) -> Layer:
+    """Combine layers into a single layer, the way Pebble's ``CombineLayers`` does.
+
+    Later layers override earlier ones. The layers passed in are not changed.
+
+    Args:
+        layers: The label and layer of each layer, in the order to combine them.
+        check_override: Whether a missing or invalid ``override`` is an error, as it
+            is in Pebble. If it isn't checked, anything other than ``merge`` replaces.
+
+    Raises:
+        ValueError: If ``check_override`` is true and a service, check, or log target
+            has a missing or invalid ``override``.
+    """
+    combined = Layer()
+
+    def combine(
+        label: str, kind: str, old: dict[str, _LayerItemT], new: dict[str, _LayerItemT]
+    ) -> None:
+        for name, item in new.items():
+            if check_override and not item.override:
+                raise ValueError(f'layer "{label}" must define "override" for {kind} "{name}"')
+            if check_override and item.override not in ('merge', 'replace'):
+                raise ValueError(
+                    f'layer "{label}" has invalid "override" value for {kind} "{name}"'
+                )
+            if item.override == 'merge' and name in old:
+                old[name]._merge(item)
+            else:
+                old[name] = copy.deepcopy(item)
+
+    for label, layer in layers:
+        combined.summary = layer.summary
+        combined.description = layer.description
+        combine(label, 'service', combined.services, layer.services)
+        combine(label, 'check', combined.checks, layer.checks)
+        combine(label, 'log target', combined.log_targets, layer.log_targets)
+
+    # Pebble then fills in defaults, including a check threshold of 3, which appears in the plan:
+    # https://github.com/canonical/pebble/blob/4765ef090d78ec23da69cff63a0bbf44ba207c22/internals/plan/plan.go#L806-L839
+    # This deliberately doesn't. Charm tests compare the plan with the layers they added, so a
+    # threshold they didn't set would break them. The default is filled in where the threshold is
+    # reported instead: in Harness's CheckInfo, and in Scenario's consistency checker.
+    return combined
+
+
 class FileType(enum.Enum):
     """Enum of file types."""
 
