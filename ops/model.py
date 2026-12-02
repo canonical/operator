@@ -1896,10 +1896,8 @@ class Relation:
         kwargs = copy.deepcopy(kwargs)
         # For plain (non-pydantic) dataclass targets, recursively coerce the data to
         # match each field's type hint. Pydantic targets handle their own coercion.
-        # '__pydantic_validator__' is what pydantic.dataclasses.is_pydantic_dataclass
-        # checked for before 2.11; '__is_pydantic_dataclass__' only exists from 2.11.
         # The args and kwargs provided by the caller are passed through uncoerced.
-        if dataclasses.is_dataclass(cls) and '__pydantic_validator__' not in cls.__dict__:
+        if dataclasses.is_dataclass(cls) and not dataclass_coercion.is_pydantic_class(cls):
             return dataclass_coercion.build_dataclass(cls, data, args, kwargs)
         # Relation data wins over a keyword argument of the same name.
         return cls(*args, **{**kwargs, **data})

@@ -55,18 +55,24 @@ _ABSTRACT_COLLECTION_TYPES: dict[Any, type] = {
 _MAPPING_KEY_TYPES = (collections.abc.Iterable, collections.abc.Collection)
 
 
+def is_pydantic_class(tp: Any) -> bool:
+    """Report whether ``tp`` is a Pydantic model or Pydantic dataclass, without importing Pydantic.
+
+    Every Pydantic 2 model and dataclass has its own ``__pydantic_validator__``.
+    ``pydantic.dataclasses.is_pydantic_dataclass`` checked for it before
+    Pydantic 2.11, and ``__is_pydantic_dataclass__`` only exists from 2.11.
+    """
+    # The validator must be the class's own: a plain dataclass that subclasses
+    # a Pydantic class inherits its parent's, and validating with that builds
+    # the parent and drops the subclass's fields.
+    return isinstance(tp, type) and '__pydantic_validator__' in tp.__dict__
+
+
 def _is_pydantic_model(tp: Any) -> bool:
     """Report whether class ``tp`` is a Pydantic ``BaseModel``, without importing Pydantic."""
-    # A Pydantic dataclass also has a validator, but no model_validate. The
-    # validator must be the class's own: a plain dataclass that subclasses a
-    # Pydantic class inherits its parent's, which would build the parent and
-    # drop the subclass's fields. model_validate is only defined on BaseModel,
-    # so a model always inherits it.
-    return (
-        isinstance(tp, type)
-        and '__pydantic_validator__' in tp.__dict__
-        and hasattr(tp, 'model_validate')
-    )
+    # A Pydantic dataclass also has a validator, but no model_validate.
+    # model_validate is only defined on BaseModel, so a model always inherits it.
+    return is_pydantic_class(tp) and hasattr(tp, 'model_validate')
 
 
 def _type_alias_types() -> tuple[type, ...]:
@@ -227,10 +233,9 @@ def _coerce_class(tp: type[Any], value: Any) -> Any:
         except ValueError:
             # The stdlib message includes the value, which may be sensitive.
             raise ValueError(f'invalid value for {tp.__name__}') from None
-    if '__pydantic_validator__' in tp.__dict__:
+    if is_pydantic_class(tp):
         # A Pydantic model or Pydantic dataclass does its own coercion and
-        # validation, including aliases. A plain dataclass that subclasses one
-        # inherits its validator, so this checks for the class's own.
+        # validation, including aliases.
         # Pydantic isn't imported, so its validator is untyped here.
         return cast('Any', tp).__pydantic_validator__.validate_python(value)
     if dataclasses.is_dataclass(tp):
