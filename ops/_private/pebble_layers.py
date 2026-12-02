@@ -28,7 +28,7 @@ from .. import pebble
 
 
 def merge_service(service: pebble.Service, other: pebble.Service) -> None:
-    """Merges ``service`` with another service definition.
+    """Merge ``other`` into ``service``, modifying ``service`` in place.
 
     For attributes present in both objects, the attributes of ``other`` take precedence.
     """
