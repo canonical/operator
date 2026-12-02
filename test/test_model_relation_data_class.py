@@ -1116,6 +1116,35 @@ def test_relation_load_pydantic_dataclass_guard_without_is_pydantic_dataclass():
     pydantic is None,
     reason='pydantic is not available, so we cannot test pydantic-based classes.',
 )
+def test_relation_load_dataclass_subclass_of_pydantic_dataclass():
+    """A plain dataclass that subclasses a Pydantic dataclass is loaded as itself.
+
+    It inherits the parent's ``__pydantic_validator__``, which would build the
+    parent class and drop the subclass's own fields.
+    """
+    assert pydantic is not None
+
+    @pydantic.dataclasses.dataclass
+    class Parent:
+        a: int
+
+    @dataclasses.dataclass
+    class Child(Parent):
+        b: int = 0
+
+    # Built with make_dataclass so the annotation is the class itself, not a
+    # string naming a local that get_type_hints can't resolve.
+    data_class = dataclasses.make_dataclass('Data', [('child', Child)])
+    obj = _load_into(data_class, {'child': json.dumps({'a': 1, 'b': 2})})
+    assert type(obj.child) is Child
+    assert obj.child.a == 1
+    assert obj.child.b == 2
+
+
+@pytest.mark.skipif(
+    pydantic is None,
+    reason='pydantic is not available, so we cannot test pydantic-based classes.',
+)
 def test_relation_load_nested_pydantic_model():
     """A nested Pydantic model is built by Pydantic, which applies its aliases and validation."""
     assert pydantic is not None

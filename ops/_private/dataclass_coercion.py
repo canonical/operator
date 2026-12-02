@@ -57,7 +57,11 @@ _MAPPING_KEY_TYPES = (collections.abc.Iterable, collections.abc.Collection)
 
 def _is_pydantic_model(tp: Any) -> bool:
     """Report whether class ``tp`` is a Pydantic ``BaseModel``, without importing Pydantic."""
-    # A Pydantic dataclass also has a validator, but no model_validate.
+    # A Pydantic dataclass also has a validator, but no model_validate. The
+    # validator must be the class's own: a plain dataclass that subclasses a
+    # Pydantic class inherits its parent's, which would build the parent and
+    # drop the subclass's fields. model_validate is only defined on BaseModel,
+    # so a model always inherits it.
     return (
         isinstance(tp, type)
         and '__pydantic_validator__' in tp.__dict__
@@ -225,7 +229,8 @@ def _coerce_class(tp: type[Any], value: Any) -> Any:
             raise ValueError(f'invalid value for {tp.__name__}') from None
     if '__pydantic_validator__' in tp.__dict__:
         # A Pydantic model or Pydantic dataclass does its own coercion and
-        # validation, including aliases.
+        # validation, including aliases. A plain dataclass that subclasses one
+        # inherits its validator, so this checks for the class's own.
         # Pydantic isn't imported, so its validator is untyped here.
         return cast('Any', tp).__pydantic_validator__.validate_python(value)
     if dataclasses.is_dataclass(tp):
