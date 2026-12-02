@@ -300,8 +300,8 @@ As with `charmcraft pack`, the charm's base decides which version of the extensi
 used. For example, the 12-factor extensions expand differently for a charm on Ubuntu
 26.04 than for one on 22.04 or 24.04: on 26.04, the workload container is called `app`
 and the peer relation is called `peers`. The base comes from `base`, `platforms`, or
-`bases`. If the charm has no base, the testing framework uses the 22.04 and 24.04
-expansion.
+`bases`. If the charm has no base, the testing framework uses the expansion for bases
+before 26.04.
 
 If your `charmcraft.yaml` defines keys that overlap with what the extension
 provides (for example, a config option or relation with the same name), both
