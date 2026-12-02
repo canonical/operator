@@ -2309,6 +2309,9 @@ def _extension_variant(ext_name: str, meta: Mapping[str, Any]) -> str | None:
     case use the oldest variant, which is how the extension expanded before
     charmcraft had a variant per base. If the charm has bases but the
     extension supports none of them, warn and use the newest variant.
+
+    This relies on the generated data listing bases oldest first, and on each
+    newer variant only adding newer bases.
     """
     ext_bases = _charmcraft_extensions.BASES.get(ext_name)
     if not ext_bases:
