@@ -24,8 +24,14 @@ import logging
 import sys
 import types
 import typing
-from collections.abc import Mapping, Sequence
-from typing import Any, Literal, cast, get_type_hints
+from collections.abc import Iterable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Literal, TypeGuard, TypeVar, cast, get_type_hints
+
+if TYPE_CHECKING:
+    from _typeshed import DataclassInstance
+    from typing_extensions import TypeAliasType
+
+_D = TypeVar('_D', bound='DataclassInstance')
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +46,7 @@ _BUILTIN_MAPPING_TYPES: tuple[type, ...] = (dict,) if _FROZENDICT is None else (
 # built as a concrete type that satisfies it. The read-only sequence types
 # would be better built as a tuple, but charms may rely on getting a list, so
 # that change is left for the next major release (#2350).
-_ABSTRACT_COLLECTION_TYPES: dict[Any, type] = {
+_ABSTRACT_COLLECTION_TYPES: dict[object, type] = {
     collections.abc.Iterable: list,
     collections.abc.Collection: list,
     collections.abc.Sequence: list,
@@ -55,7 +61,7 @@ _ABSTRACT_COLLECTION_TYPES: dict[Any, type] = {
 _MAPPING_KEY_TYPES = (collections.abc.Iterable, collections.abc.Collection)
 
 
-def is_pydantic_class(tp: Any) -> bool:
+def is_pydantic_class(tp: object) -> bool:
     """Report whether ``tp`` is a Pydantic model or Pydantic dataclass, without importing Pydantic.
 
     Every Pydantic 2 model and dataclass has its own ``__pydantic_validator__``.
@@ -68,14 +74,14 @@ def is_pydantic_class(tp: Any) -> bool:
     return isinstance(tp, type) and '__pydantic_validator__' in tp.__dict__
 
 
-def _is_pydantic_model(tp: Any) -> bool:
+def _is_pydantic_model(tp: object) -> bool:
     """Report whether class ``tp`` is a Pydantic ``BaseModel``, without importing Pydantic."""
     # A Pydantic dataclass also has a validator, but no model_validate.
     # model_validate is only defined on BaseModel, so a model always inherits it.
     return is_pydantic_class(tp) and hasattr(tp, 'model_validate')
 
 
-def _type_alias_types() -> tuple[type, ...]:
+def _type_alias_types() -> tuple[type[TypeAliasType], ...]:
     """Return the ``TypeAliasType`` classes that a charm may be using."""
     # Before Python 3.12, typing_extensions.TypeAliasType is the only one, and
     # it can only be in use if the charm has imported it.
@@ -84,10 +90,10 @@ def _type_alias_types() -> tuple[type, ...]:
         getattr(typing, 'TypeAliasType', None),
         getattr(typing_extensions, 'TypeAliasType', None),
     )
-    return tuple(c for c in candidates if isinstance(c, type))
+    return tuple(c for c in candidates if c is not None)
 
 
-def _resolve_alias(tp: Any) -> Any:
+def _resolve_alias(tp: object) -> object:
     """Resolve a ``type`` statement alias, such as ``type Pets = list[Pet]``, to its value.
 
     An alias that can't be evaluated, for example because it refers to a name
@@ -116,18 +122,28 @@ _Shape = Literal['mapping', 'sequence', 'scalar']
 _ANY_SHAPE: frozenset[_Shape] = frozenset(typing.get_args(_Shape))
 
 
-def _value_shape(value: Any) -> _Shape:
-    """Report whether a decoded ``value`` is a mapping, a sequence, or a scalar."""
-    if isinstance(value, Mapping):
-        return 'mapping'
+def _is_mapping(value: object) -> TypeGuard[Mapping[object, object]]:
+    """Report whether a decoded ``value`` is a mapping."""
+    return isinstance(value, Mapping)
+
+
+def _is_collection(value: object) -> TypeGuard[Iterable[object]]:
+    """Report whether a decoded ``value`` is a sequence or a mapping."""
     # A str or bytes is iterable, but isn't a collection of anything the
     # charm meant.
-    if isinstance(value, (str, bytes)) or not isinstance(value, collections.abc.Iterable):
-        return 'scalar'
-    return 'sequence'
+    return isinstance(value, Iterable) and not isinstance(value, (str, bytes))
 
 
-def _accepted_shapes(tp: Any) -> frozenset[_Shape]:
+def _value_shape(value: object) -> _Shape:
+    """Report whether a decoded ``value`` is a mapping, a sequence, or a scalar."""
+    if _is_mapping(value):
+        return 'mapping'
+    if _is_collection(value):
+        return 'sequence'
+    return 'scalar'
+
+
+def _accepted_shapes(tp: object) -> frozenset[_Shape]:
     """Report which value shapes the annotation ``tp`` can be coerced from.
 
     Only the annotation is inspected; nothing is constructed, so the check has
@@ -159,27 +175,25 @@ def _accepted_shapes(tp: Any) -> frozenset[_Shape]:
     return frozenset({'scalar'})
 
 
-def _shape_fits(tp: Any, value: Any) -> bool:
+def _shape_fits(tp: object, value: object) -> bool:
     """Report whether a decoded ``value`` has a shape that annotation ``tp`` accepts."""
     return _value_shape(value) in _accepted_shapes(tp)
 
 
-def _check_shape(tp: Any, value: Any) -> None:
-    """Raise ``TypeError`` if a decoded ``value`` has a shape that ``tp`` doesn't accept.
+def _shape_error(tp: object, value: object) -> TypeError:
+    """Describe a decoded ``value`` that has a shape that ``tp`` doesn't accept.
 
     A str, bytes or mapping is iterable, so coercing it element-wise would
     silently give a list of characters or keys, and a non-mapping for a
     dataclass would give an object built entirely from defaults: refuse
     rather than hand back the wrong answer.
     """
-    if _shape_fits(tp, value):
-        return
     expected = 'sequence' if 'sequence' in _accepted_shapes(tp) else 'mapping'
     name = tp.__name__ if isinstance(tp, type) else tp
-    raise TypeError(f'expected a {expected} for {name}, got {type(value).__name__}')
+    return TypeError(f'expected a {expected} for {name}, got {type(value).__name__}')
 
 
-def _coerce_field(tp: Any, value: Any) -> Any:
+def _coerce_field(tp: object, value: object) -> object:
     """Coerce a decoded ``value`` into the dataclass field type ``tp``.
 
     The rules are documented on :meth:`ops.Relation.load`. Raises
@@ -192,9 +206,8 @@ def _coerce_field(tp: Any, value: Any) -> Any:
     if origin is None:
         # A bare collection annotation, such as `set` or `Sequence`, still names
         # the collection to build, although not the type of its items.
-        if tp in _ABSTRACT_COLLECTION_TYPES or tp in (
-            *_BUILTIN_COLLECTION_TYPES,
-            *_BUILTIN_MAPPING_TYPES,
+        if tp in _ABSTRACT_COLLECTION_TYPES or (
+            isinstance(tp, type) and tp in (*_BUILTIN_COLLECTION_TYPES, *_BUILTIN_MAPPING_TYPES)
         ):
             origin = tp
         elif isinstance(tp, type):
@@ -221,7 +234,7 @@ def _coerce_field(tp: Any, value: Any) -> Any:
     return value
 
 
-def _coerce_class(tp: type[Any], value: Any) -> Any:
+def _coerce_class(tp: type[object], value: object) -> object:
     """Coerce ``value`` against a class ``tp`` with no type arguments.
 
     Builds a dataclass, enum, or Pydantic model; any other class is passed
@@ -247,12 +260,14 @@ def _coerce_class(tp: type[Any], value: Any) -> Any:
         # dataclass belongs gets a default-constructed object that corresponds
         # to nothing in the databag: `field.name not in 'oops'` is False for
         # every field, so every one is skipped.
-        _check_shape(tp, value)
-        return build_dataclass(tp, value)
+        if not _is_mapping(value):
+            raise _shape_error(tp, value)
+        # Only a str key can name a field, and the dataclass rejects any other.
+        return build_dataclass(tp, cast('Mapping[str, object]', value))
     return value
 
 
-def _coerce_union(tp: Any, args: tuple[Any, ...], value: Any) -> Any:
+def _coerce_union(tp: object, args: tuple[object, ...], value: object) -> object:
     """Coerce ``value`` against the member of union ``tp`` that its shape matches."""
     # A null can only be for the None member, so there is nothing to coerce.
     # Without a None member, it is passed through as-is.
@@ -260,7 +275,7 @@ def _coerce_union(tp: Any, args: tuple[Any, ...], value: Any) -> Any:
         return None
     # Nested unions are flattened when defined, but not through a type alias,
     # so expand those here.
-    members: list[Any] = []
+    members: list[object] = []
     pending = list(args)
     seen: set[int] = set()
     while pending:
@@ -287,7 +302,7 @@ def _coerce_union(tp: Any, args: tuple[Any, ...], value: Any) -> Any:
     return value
 
 
-def _is_unpacked(arg: Any) -> bool:
+def _is_unpacked(arg: object) -> bool:
     """Report whether type argument ``arg`` is unpacked, such as ``*tuple[str, ...]``."""
     if getattr(arg, '__unpacked__', False):
         return True
@@ -302,11 +317,12 @@ def _is_unpacked(arg: Any) -> bool:
     )
 
 
-def _coerce_sequence(tp: Any, origin: type, args: tuple[Any, ...], value: Any) -> Any:
+def _coerce_sequence(tp: object, origin: type, args: tuple[object, ...], value: object) -> object:
     """Coerce the elements of ``value`` against sequence type ``tp``."""
     # A mapping passes the check only for an Iterable or Collection field, and
     # iterating it gives its keys.
-    _check_shape(tp, value)
+    if not (_is_collection(value) and _shape_fits(tp, value)):
+        raise _shape_error(tp, value)
     if origin is tuple:
         if len(args) == 2 and args[1] is Ellipsis:
             return tuple(_coerce_field(args[0], v) for v in value)
@@ -324,19 +340,22 @@ def _coerce_sequence(tp: Any, origin: type, args: tuple[Any, ...], value: Any) -
     return [_coerce_field(args[0], v) for v in value]
 
 
-def _coerce_mapping(tp: Any, origin: type, key_type: Any, value_type: Any, value: Any) -> Any:
+def _coerce_mapping(
+    tp: object, origin: type, key_type: object, value_type: object, value: object
+) -> object:
     """Coerce the keys and values of ``value`` against the key and value types of ``tp``."""
-    _check_shape(tp, value)
+    if not _is_mapping(value):
+        raise _shape_error(tp, value)
     coerced = {_coerce_field(key_type, k): _coerce_field(value_type, v) for k, v in value.items()}
     return coerced if origin is dict else origin(coerced)
 
 
 def build_dataclass(
-    cls: Any,
-    data: Mapping[str, Any],
-    args: Sequence[Any] = (),
-    extra_kwargs: Mapping[str, Any] | None = None,
-) -> Any:
+    cls: type[_D],
+    data: Mapping[str, object],
+    args: Sequence[object] = (),
+    extra_kwargs: Mapping[str, object] | None = None,
+) -> _D:
     """Construct dataclass ``cls`` from ``data``, ``args``, and ``extra_kwargs``.
 
     Recursively coerces the values in ``data`` to match each field's type
@@ -355,7 +374,7 @@ def build_dataclass(
     ``ValueError``/``TypeError`` from coercion of malformed values.
     """
     extra_kwargs = extra_kwargs or {}
-    kwargs: Mapping[str, Any]
+    kwargs: Mapping[str, object]
     try:
         hints = get_type_hints(cls)
     except (NameError, TypeError) as e:
