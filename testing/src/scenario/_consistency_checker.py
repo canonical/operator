@@ -520,10 +520,10 @@ def check_secrets_consistency(
             f'(a secret with the same ID is not sufficient - you must pass the object '
             f'in the state to the event).',
         )
-    elif juju_version < '3.0':
+    elif not juju_version.has_secrets:
         errors.append(
             f'secrets are not supported in the specified juju version {juju_version}. '
-            f'Should be at least 3.0.',
+            f'Should be at least 3.0.3.',
         )
 
     return Results(errors, [])
@@ -767,14 +767,15 @@ def check_containers_consistency(
                     f'container {container.name!r} has a check {check.name!r} with a '
                     f"different 'startup' ({check.startup}) than the plan ({plan_check.startup}).",
                 )
-            # Scenario and Pebble allow None, collapsing to 3.
+            # Scenario and Pebble allow None, collapsing to 3. Pebble also treats a
+            # threshold of 0 in the plan as unset.
             check_threshold = 3 if check.threshold is None else check.threshold
-            plan_threshold = 3 if plan_check.threshold is None else plan_check.threshold
+            plan_threshold = plan_check.threshold or 3
             if check_threshold != plan_threshold:
                 errors.append(
                     f'container {container.name!r} has a check {check.name!r} with a '
-                    f"different 'threshold' ({check.threshold}) than the plan "
-                    f'({plan_check.threshold}).',
+                    f"different 'threshold' ({check_threshold}) than the plan "
+                    f'({plan_threshold}).',
                 )
 
     return Results(errors, [])
@@ -818,6 +819,22 @@ def check_storedstate_consistency(
         if len(owner_names) != len(set(owner_names)):
             errors.append(
                 f'{owner} has multiple StoredState objects with the same name.',
+            )
+
+    # A StoredState with no owner (None or '') is the framework's own, which
+    # must have the framework's content. It's much more likely that the
+    # owner_path was left out by mistake.
+    for ss in state.stored_states:
+        if (
+            not ss.owner_path
+            and ss.name == '_stored'
+            and not isinstance(ss.content.get('event_count'), int)
+        ):
+            errors.append(
+                f"{ss} has no owner_path, so it is the framework's own stored state, "
+                "but it doesn't have the framework's content. To provide stored state "
+                'for the charm, set owner_path to the name of the charm class, '
+                "such as owner_path='MyCharm'.",
             )
 
     # The content must be marshallable.
