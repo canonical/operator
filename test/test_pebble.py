@@ -1040,81 +1040,6 @@ class TestService:
         layer = pebble.Layer({'services': {'Name 1': d}})
         assert layer.to_dict() == {'services': {'Name 1': d}}
 
-    def test_merge(self):
-        s = pebble.Service(
-            'Name 1',
-            {
-                'summary': 'Sum Mary',
-                'description': 'The lazy quick brown',
-                'startup': 'enabled',
-                'override': 'merge',
-                'command': 'echo sum mary',
-                'after': ['a1', 'a2'],
-                'before': ['b1', 'b2'],
-                'requires': ['r1', 'r2'],
-                'environment': {'k1': 'v1', 'k2': 'v2'},
-                'user': 'bob',
-                'user-id': 1000,
-                'group': 'staff',
-                'group-id': 2000,
-                'working-dir': '/working/dir',
-                'on-success': 'restart',
-                'on-failure': 'ignore',
-                'on-check-failure': {'chk1': 'halt'},
-                'backoff-delay': '1s',
-                'backoff-factor': 4,
-                'backoff-limit': '10s',
-                'kill-delay': '420s',
-            },
-        )
-        s._merge(
-            pebble.Service(
-                'Name 2',
-                {
-                    'summary': 'New summary',
-                    'description': '',
-                    'startup': 'disabled',
-                    'override': 'replace',
-                    'command': 'echo new',
-                    'after': ['a3'],
-                    'before': ['b3'],
-                    'requires': ['r3'],
-                    'environment': {'k3': 'v3'},
-                    'user': '',
-                    'user-id': 0,
-                    'group': 'wheel',
-                    'working-dir': '/new/dir',
-                    'on-success': 'shutdown',
-                    'on-failure': 'restart',
-                    'on-check-failure': {'chk2': 'ignore'},
-                    'backoff-delay': '2s',
-                    'kill-delay': '60s',
-                },
-            )
-        )
-        assert s.name == 'Name 1'
-        assert s.summary == 'New summary'
-        assert s.description == 'The lazy quick brown'
-        assert s.startup == 'disabled'
-        assert s.override == 'replace'
-        assert s.command == 'echo new'
-        assert s.after == ['a1', 'a2', 'a3']
-        assert s.before == ['b1', 'b2', 'b3']
-        assert s.requires == ['r1', 'r2', 'r3']
-        assert s.environment == {'k1': 'v1', 'k2': 'v2', 'k3': 'v3'}
-        assert s.user == 'bob'
-        assert s.user_id == 0
-        assert s.group == 'wheel'
-        assert s.group_id == 2000
-        assert s.working_dir == '/new/dir'
-        assert s.on_success == 'shutdown'
-        assert s.on_failure == 'restart'
-        assert s.on_check_failure == {'chk1': 'halt', 'chk2': 'ignore'}
-        assert s.backoff_delay == '2s'
-        assert s.backoff_factor == 4
-        assert s.backoff_limit == '10s'
-        assert s.kill_delay == '60s'
-
     def test_equality(self):
         d: pebble.ServiceDict = {
             'summary': 'Sum Mary',
@@ -1240,28 +1165,6 @@ class TestCheck:
         d['level'] = 'ready'
         assert one != d
         assert one != 5
-
-    def test_merge_exec_zero_ids(self):
-        check = pebble.Check(
-            'chk',
-            {
-                'override': 'merge',
-                'exec': {'command': 'echo foo', 'user-id': 1000, 'group-id': 2000},
-            },
-        )
-        check._merge(
-            pebble.Check(
-                'chk',
-                {
-                    'override': 'merge',
-                    'exec': {'command': 'echo foo', 'user-id': 0, 'group-id': 0},
-                },
-            )
-        )
-        assert check.exec == {'command': 'echo foo', 'user-id': 0, 'group-id': 0}
-
-        check._merge(pebble.Check('chk', {'override': 'merge', 'exec': {'command': 'echo bar'}}))
-        assert check.exec == {'command': 'echo bar', 'user-id': 0, 'group-id': 0}
 
 
 class TestLogTarget:
@@ -2502,7 +2405,7 @@ Content-Disposition: form-data; name="response"\r
 --01234567890123456789012345678901\r
 Content-Disposition: form-data; name="files"; filename="/etc/hosts"\r
 \r
-127.0.0.1 localhost  # \xf0\x9f\x98\x80\nfoo\r\nbar\r
+127.0.0.1 localhost  # \xf0\x9f\x98\x80\nfoo\r\nbar\xff\xfe\x00\x80\r
 --01234567890123456789012345678901\r
 Content-Disposition: form-data; name="response"\r
 \r
@@ -2518,7 +2421,7 @@ Content-Disposition: form-data; name="response"\r
 
         with client.pull('/etc/hosts', encoding=None) as infile:
             content = infile.read()
-        assert content == b'127.0.0.1 localhost  # \xf0\x9f\x98\x80\nfoo\r\nbar'
+        assert content == b'127.0.0.1 localhost  # \xf0\x9f\x98\x80\nfoo\r\nbar\xff\xfe\x00\x80'
 
         assert client.requests == [
             (
@@ -2564,6 +2467,57 @@ Content-Disposition: form-data; name="response"\r
                 None,
             ),
         ]
+
+    def test_pull_non_ascii_path(self, client: MockClient):
+        client.responses.append((
+            {'Content-Type': 'multipart/form-data; boundary=01234567890123456789012345678901'},
+            b"""\
+--01234567890123456789012345678901\r
+Content-Disposition: form-data; name="files"; filename="/tmp/cr\xc3\xa8me.txt"\r
+\r
+contents\r
+--01234567890123456789012345678901\r
+Content-Disposition: form-data; name="response"\r
+\r
+{
+    "result": [{"path": "/tmp/cr\xc3\xa8me.txt"}],
+    "status": "OK",
+    "status-code": 200,
+    "type": "sync"
+}\r
+--01234567890123456789012345678901--\r
+""",
+        ))
+        with client.pull('/tmp/crème.txt') as infile:  # ruff: ignore[hardcoded-temp-file]
+            assert infile.read() == 'contents'
+
+    @pytest.mark.parametrize('path', ['/srv/file ', '/srv/file\t', ' /srv/file', '/srv/ file '])
+    def test_pull_path_with_surrounding_whitespace(self, client: MockClient, path: str):
+        client.responses.append((
+            {'Content-Type': 'multipart/form-data; boundary=01234567890123456789012345678901'},
+            b"""\
+--01234567890123456789012345678901\r
+Content-Disposition: form-data; name="files"; filename="%s"\r
+\r
+contents\r
+--01234567890123456789012345678901\r
+Content-Disposition: form-data; name="response"\r
+\r
+%s\r
+--01234567890123456789012345678901--\r
+"""
+            % (
+                path.encode(),
+                json.dumps({
+                    'result': [{'path': path}],
+                    'status': 'OK',
+                    'status-code': 200,
+                    'type': 'sync',
+                }).encode(),
+            ),
+        ))
+        with client.pull(path) as infile:
+            assert infile.read() == 'contents'
 
     def test_pull_protocol_errors(self, client: MockClient):
         client.responses.append(({'Content-Type': 'c/t'}, b''))
@@ -2809,6 +2763,49 @@ bad path\r
             'action': 'write',
             'files': [{'path': '/foo/bar'}],
         }
+
+    @pytest.mark.parametrize(
+        'path,escaped',
+        [
+            ('/foo/b"ar', b'/foo/b\\"ar'),
+            ('/foo/b\\ar', b'/foo/b\\\\ar'),
+            ('/foo/b\\"ar', b'/foo/b\\\\\\"ar'),
+            ('/foo/b\\/ar', b'/foo/b\\\\/ar'),
+            ('/foo/bar\\', b'/foo/bar\\\\'),
+        ],
+    )
+    def test_push_path_escaping(self, client: MockClient, path: str, escaped: bytes):
+        client.responses.append((
+            {'Content-Type': 'application/json'},
+            json.dumps({
+                'result': [{'path': path}],
+                'status': 'OK',
+                'status-code': 200,
+                'type': 'sync',
+            }).encode(),
+        ))
+
+        client.push(path, 'content')
+
+        headers, body = client.requests[0][3:]
+        chunks = list(body)
+        # Pebble reads the filename with Go's mime.ParseMediaType, where a
+        # backslash escapes the next character if it's a tspecial. This is the
+        # assertion that checks that: the email-based parse below unescapes only
+        # \\ and \", so it would round-trip the old escaping too.
+        assert b'; filename="' + escaped + b'"\r\n' in b''.join(chunks)
+        req, filename, content = self._parse_write_multipart(
+            headers['Content-Type'], (chunk for chunk in chunks)
+        )
+        assert filename == path
+        assert content == b'content'
+        assert req == {'action': 'write', 'files': [{'path': path}]}
+
+    @pytest.mark.parametrize('path', ['/foo/b\rar', '/foo/b\nar', '/foo/b\x00ar'])
+    def test_push_path_with_control_character(self, client: MockClient, path: str):
+        with pytest.raises(ValueError, match='CR, LF, or NUL'):
+            client.push(path, 'content')
+        assert client.requests == []
 
     def _parse_write_multipart(self, content_type: str, body: _bytes_generator):
         message = email.message.Message()
