@@ -44,7 +44,7 @@ class MyCharm(ops.CharmBase):
 :class: hint
 :name: best-practice-proxy-url-handling
 
-Don't include the proxy URLs in log messages or in the status message, as they can contain credentials. The workload might expect the proxy configuration in a particular format -- especially `no_proxy`. Validate the proxy configuration before passing it to the workload.
+Don't include the proxy URLs in log messages or in the status message, as they can contain credentials. The workload might expect the proxy configuration in a particular format -- especially `no_proxy`. Validate the proxy configuration before passing it to the workload. If the workload has an application-specific option, such as a configuration file or a CLI option, prefer it over the `*_PROXY` environment variables.
 
 In a Canonical Kubernetes model, requests to the Kubernetes API and to other pods and services might need to bypass the proxy. Add those destinations to `juju-no-proxy`, as in the [Canonical Kubernetes proxy guide](https://documentation.ubuntu.com/canonical-kubernetes/latest/charm/howto/proxy/). For example, [`mysql-k8s`](https://github.com/canonical/mysql-operators/blob/main/kubernetes/src/utils.py) adds `.svc.cluster.local`.
 ```
@@ -287,7 +287,7 @@ In an integration test, change the proxy configuration with [](jubilant.Juju.mod
 These tests assume:
 
 - The charm is already deployed as `my-charm`, for example by a `test_deploy` test that uses the `charm` fixture, as described in {ref}`write-integration-tests-for-a-charm`.
-- The charm has a configuration option `proxy-update`. We only use it to trigger `config-changed` and make the charm apply the new proxy configuration.
+- The charm has a configuration option `reconcile-trigger`. We use it to trigger `config-changed`, run the reconciller, and make the charm apply the new proxy configuration. You can even wait for `update-status` to fire, as long as the Charm's reconciler is run.
 - The charm has an action `show-proxy` that returns the proxy host and port from the workload. For example `proxy.example.com:3128`, or an empty string if no proxy configuration is set.
 
 Let's add a handler for the `show-proxy` action:
@@ -308,13 +308,13 @@ class MyCharm(ops.CharmBase):
         event.set_results({'https-proxy': proxy})
 ```
 
-In the test, change the proxy configuration, then change the `proxy-update` option to a new value. Probe the `show-proxy` action with [](jubilant.Juju.run) until it reports the expected proxy:
+In the test, change the proxy configuration, then change the `reconcile-trigger` option to a new value. Probe the `show-proxy` action with [](jubilant.Juju.run) until it reports the expected proxy:
 
 ```python
 def test_proxy_configuration(juju: jubilant.Juju):
     proxy_url = 'http://proxy.example.com:3128'
     juju.model_config({'juju-https-proxy': proxy_url})
-    juju.config('my-charm', {'proxy-update': 'boo'})
+    juju.config('my-charm', {'reconcile-trigger': 'boo'})
     juju.wait(
         lambda _: (
             juju.run('my-charm/0', 'show-proxy').results['https-proxy']
@@ -326,7 +326,7 @@ def test_proxy_configuration(juju: jubilant.Juju):
     )
 
     juju.model_config(reset='juju-https-proxy')
-    juju.config('my-charm', {'proxy-update': 'bar'})
+    juju.config('my-charm', {'reconcile-trigger': 'bar'})
     juju.wait(
         lambda _: (
             juju.run('my-charm/0', 'show-proxy').results['https-proxy'] == ''
