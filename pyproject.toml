@@ -58,7 +58,7 @@ ty = [
 unit = [
     "ops[testing,tracing]",
     "pytest~=9.0",
-    "pydantic~=2.10",
+    "pydantic~=2.14",
 ]
 xdist = [
     "pytest-xdist~=3.6",
