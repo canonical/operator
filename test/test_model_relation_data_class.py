@@ -32,9 +32,13 @@ except ImportError:
     pydantic = None
 
 try:
-    from pydantic.experimental.missing_sentinel import MISSING
+    from pydantic import MISSING
 except ImportError:
-    MISSING = None  # type: ignore
+    try:
+        # Deprecated in Pydantic 2.14; remove this when we require 2.14.
+        from pydantic.experimental.missing_sentinel import MISSING
+    except ImportError:
+        MISSING = None  # type: ignore
 
 import ops
 from ops import testing
