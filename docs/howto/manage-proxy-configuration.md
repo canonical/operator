@@ -23,7 +23,7 @@ class MyCharm(ops.CharmBase):
 
 The `no` attribute of [](ops.ProxyConfig) contains the comma-separated entries of `juju-no-proxy` as a tuple of strings. An empty `juju-no-proxy` is an empty tuple. Entries in `no` can contain wildcards (`*.example.com`, or `*` for everything), domain suffixes (`.example.com`), or CIDRs (`10.0.0.0/8`).
 
-Juju doesn't fire an event when the proxy configuration changes, so the charm can only observe the change the next time an event fires. Charms can read the proxy configuration using the {ref}`reconciler pattern <handling-events-holistically>`:
+Juju doesn't fire an event when the proxy configuration changes, so the charm can only observe a change the next time an event fires. Charms can read the proxy configuration using the {ref}`reconciler pattern <handling-events-holistically>`:
 
 ```python
 class MyCharm(ops.CharmBase):
@@ -31,6 +31,7 @@ class MyCharm(ops.CharmBase):
         super().__init__(framework)
         framework.observe(self.on.config_changed, self._reconcile)
         framework.observe(self.on.update_status, self._reconcile)
+        self.container = self.unit.get_container('workload')
 
     def _reconcile(self, event: ops.EventBase) -> None:
         if not self.container.can_connect():
@@ -43,12 +44,12 @@ class MyCharm(ops.CharmBase):
 :class: hint
 :name: best-practice-proxy-url-handling
 
-Don't include the proxy URLs in log messages or in the status message, as they can contain credentials. Tools accept the proxy configuration in different formats, especially `no_proxy`. Validate the proxy configuration before passing it to the workload.
+Don't include the proxy URLs in log messages or in the status message, as they can contain credentials. The workload might expect the proxy configuration in a particular format -- especially `no_proxy`. Validate the proxy configuration before passing it to the workload.
 
 In a Canonical Kubernetes model, requests to the Kubernetes API and to other pods and services might need to bypass the proxy. Add those destinations to `juju-no-proxy`, as in the [Canonical Kubernetes proxy guide](https://documentation.ubuntu.com/canonical-kubernetes/latest/charm/howto/proxy/). For example, [`mysql-k8s`](https://github.com/canonical/mysql-operators/blob/main/kubernetes/src/utils.py) adds `.svc.cluster.local`.
 ```
 
-## Manage proxy configuration for the workload
+## Provide the proxy configuration to the workload
 
 The workload typically reads the proxy configuration itself, so the charm needs to put the proxy configuration where the workload expects.
 
@@ -74,7 +75,7 @@ class MyCharm(ops.CharmBase):
         })
 ```
 
-This method defines a service with `override` set to `replace`, so that [](ops.Container.replan) restart the workload when the proxy configuration changes:
+This method defines a service with `override` set to `replace`, so that [](ops.Container.replan) restarts the workload when the proxy configuration changes:
 
 ```python
 class MyCharm(ops.CharmBase):
@@ -88,7 +89,7 @@ class MyCharm(ops.CharmBase):
         self.container.replan()
 ```
 
-A workload may read proxy configuration from CLI options. The CLI options are part of the startup command for the service layer. The example below assumes that the `workload` command accepts the proxy configuration as CLI options:
+A workload may read proxy configuration from CLI options. The CLI options are part of the startup command for the service layer. The following example assumes that the `workload` command accepts the proxy configuration as CLI options:
 
 ```python
 class MyCharm(ops.CharmBase):
@@ -120,7 +121,7 @@ class MyCharm(ops.CharmBase):
         self.container.replan()
 ```
 
-If the workload reads a configuration file, write the proxy configuration to {ref}`a file in the workload container <files-in-containers-write-a-file>`. A configuration file isn't part of the plan, so `replan()` can't detect changes to it. In the reconciler, only push the new file and restart the service with [](ops.Container.restart) when the config file changes.
+If the workload reads a configuration file, write the proxy configuration to {ref}`a file in the workload container <files-in-containers-write-a-file>`. A configuration file isn't part of the Pebble plan, so `replan()` can't detect changes to it. In the reconciler, write the file with {external+charmlibs:func}`pathops.ensure_contents <pathops.ensure_contents>`, which returns `True` if the file changed. If `ensure_contents` returns `True`, restart the service with [](ops.Container.restart).
 
 For example, [`wordpress-k8s-operator`](https://github.com/canonical/wordpress-k8s-operator/blob/main/src/charm.py) renders the proxy configuration into `wp-config.php`. [`trino-k8s-operator`](https://github.com/canonical/trino-k8s-operator/blob/main/src/charm.py) renders the proxy configuration as JVM flags into its `jvm.config` file.
 
@@ -131,8 +132,8 @@ If the workload reads the proxy configuration from a file, write the file with {
 
 A machine workload can receive proxy configuration from its API or CLI options:
 - A snap workload can be configured with {external+charmlibs:ref}`charmlibs-snap <charmlibs-snap>`.
-- The workload's start-up command can include the proxy configuration.
 - The charm can use the workload's API. For example, the [`lxd`](https://github.com/canonical/charm-lxd/tree/main/src/charm.py) charm uses the LXD API to set its `core.proxy_http`, `core.proxy_https`, and `core.proxy_ignore_hosts` options.
+- The workload's start-up command can include the proxy configuration.
 
 The reconciler is similar to a Kubernetes charm: convert [](ops.ProxyConfig) into the format that the workload expects, compare the result with what the workload has, and restart the workload only if they differ. For example, a systemd service:
 
@@ -161,23 +162,20 @@ class MyCharm(ops.CharmBase):
                 systemd.service_restart(SERVICE)
 ```
 
-## Manage proxy configuration for the charm process
+## Use the proxy configuration in the charm process
 
 The charm process can make its own HTTP requests, for example to download a file or call an API.
 
-Refer to the libraries' documentation such as {external+python:mod}`urllib.request` and [requests | Proxies](https://requests.readthedocs.io/en/latest/user/advanced/#proxies) for more information.
+Refer to general documentation such as {external+python:mod}`urllib.request` and [requests | Proxies](https://requests.readthedocs.io/en/latest/user/advanced/#proxies) for more information.
 
-If the charm uses {external+python:func}`subprocess.run`, it can pass the proxy configuration with the `env` argument. For example:
+If the charm uses {external+python:func}`subprocess.run`, it can pass the proxy configuration with the `env` argument:
 
 ```python
 subprocess.run(
     [
         'backup-tool',
     ],
-    env={
-        **os.environ,
-        'HTTP_PROXY': 'https://proxy.example.com:3128',
-    },
+    env={**os.environ, **self._get_proxy_environ()},
 )
 ```
 
@@ -187,17 +185,17 @@ subprocess.run(
 
 See first: {ref}`write-unit-tests-for-a-charm`
 
-To set the proxy configuration in a unit test, pass a [](ops.testing.ProxyConfig) to [](ops.testing.Model). A default `ProxyConfig()` creates a model with `juju-http-proxy` and `juju-https-proxy` as empty strings, and `juju-no-proxy` is set to `127.0.0.1,localhost,::1`.
+To set the proxy configuration in a unit test, pass an [](ops.testing.ProxyConfig) to [](ops.testing.Model). A default `ProxyConfig()` creates a model with `juju-http-proxy` and `juju-https-proxy` as empty strings, and `juju-no-proxy` is set to `127.0.0.1,localhost,::1`.
 
 ```{note}
-If you don't pass a `proxy_config` to [](ops.testing.Model), the charm gets no proxy configuration, and `self.model.proxy_config.no` is an empty tuple. This exists for backward compatibility, and might change in a future major release of Ops.
+If you don't pass a `ProxyConfig` to `Model`, the charm gets no proxy configuration, and `self.model.proxy_config.no` is an empty tuple. This exists for backward compatibility, and might change in a future major release of Ops.
 ```
 
 We want to test that the proxy configuration reaches the workload.
 
 #### Test a Kubernetes charm
 
-These tests are for the {ref}`Kubernetes charm shown above <manage-proxy-configuration-kubernetes>`:
+These tests are for the Kubernetes charm shown above:
 
 ```python
 def test_proxy_configuration_reaches_the_workload():
@@ -226,10 +224,10 @@ def test_proxy_configuration_reaches_the_workload():
 
 For a machine charm, check the file or API that the charm writes the proxy configuration to. Mock out those parts so that the unit tests do not modify the testing environment, and are deterministic.
 
-These tests are for the {ref}`machine charm shown above <manage-proxy-configuration-machine>`:
+These tests are for the machine charm shown above:
 
 ```python
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def service_restart(monkeypatch: pytest.MonkeyPatch) -> mock.Mock:
     restart = mock.Mock(return_value=True)
     monkeypatch.setattr(charm.systemd, 'daemon_reload', lambda: True)
@@ -239,7 +237,9 @@ def service_restart(monkeypatch: pytest.MonkeyPatch) -> mock.Mock:
 
 
 def test_proxy_configuration_reaches_the_workload(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    service_restart: mock.Mock,
 ):
     proxy_url = 'http://proxy.example.com:3128'
     drop_in = tmp_path / 'proxy.conf'
@@ -308,7 +308,7 @@ class MyCharm(ops.CharmBase):
         event.set_results({'https-proxy': proxy})
 ```
 
-In the test, change the proxy configuration, then change the `proxy-update` option to a new value, and probe the `show-proxy` action with [](jubilant.Juju.run) until it reports the expected proxy:
+In the test, change the proxy configuration, then change the `proxy-update` option to a new value. Probe the `show-proxy` action with [](jubilant.Juju.run) until it reports the expected proxy:
 
 ```python
 def test_proxy_configuration(juju: jubilant.Juju):
@@ -340,7 +340,7 @@ def test_proxy_configuration(juju: jubilant.Juju):
 
 #### Test a machine charm
 
-For a machine charm, the integration test is similar to the Kubernetes charm example above. The difference is how the test reads the proxy configuration that the workload receives.
+For a machine charm, the integration test is similar to the Kubernetes charm example. The difference is how the test reads the proxy configuration that the workload receives.
 
 For example, if the workload runs as a systemd service, use `systemctl show`:
 

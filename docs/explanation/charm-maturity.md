@@ -63,7 +63,7 @@ See more: [](#set-up-production-integrations), [Charmlibs documentation](https:/
 
 `juju-http-proxy`, `juju-https-proxy`, and `juju-no-proxy` should influence the charm's behavior when the charm or charm workload makes any HTTP request.
 
-To access these settings for your charm, see {ref}`manage-proxy-configuration`.
+To access these settings in your charm, see {ref}`manage-proxy-configuration`.
 
 ### The charm upgrades the application safely
 
