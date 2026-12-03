@@ -2210,18 +2210,32 @@ def _is_valid_charmcraft_25_metadata(meta: dict[str, Any]):
     return True
 
 
-def _apply_extensions(meta: dict[str, Any], extensions: list[str]) -> None:
+# charmcraft accepts these in charmcraft.yaml alongside a framework extension
+# only if they're the same as what the extension provides.
+_EXTENSION_PROTECTED_FIELDS = frozenset({'assumes', 'containers', 'resources', 'peers'})
+
+
+def _apply_extensions(meta: dict[str, Any], extensions: list[str], *, stacklevel: int = 1) -> None:
     """Merge charmcraft extension defaults into the charm metadata in place.
 
     Extension defaults are applied first, then the local charmcraft.yaml
     values are merged on top, simulating what ``charmcraft expand-extensions``
     does.
 
+    ``stacklevel`` is passed on to the unknown-extension warning, counting
+    from the caller, so that each caller can point it at the user's code.
+
     Raises:
         ValueError: if the local charmcraft.yaml defines keys that overlap
-            with what the extension provides (matching ``charmcraft pack``
-            behaviour).
+            with what the extension provides, or gives ``assumes``,
+            ``containers``, ``resources`` or ``peers`` with a value different
+            from the extension's (matching ``charmcraft pack`` behaviour).
     """
+    if isinstance(extensions, str):
+        # Iterating it would treat each character as an extension name.
+        raise ValueError(
+            f'extensions must be a list of extension names, not a string: {extensions!r}'
+        )
     for ext_name in extensions:
         ext_meta = _charmcraft_extensions.METADATA.get(ext_name, {})
         ext_config = _charmcraft_extensions.CONFIG.get(ext_name, {})
@@ -2231,15 +2245,22 @@ def _apply_extensions(meta: dict[str, Any], extensions: list[str]) -> None:
             warnings.warn(
                 f'Unknown charmcraft extension {ext_name!r}; ignoring. '
                 "Ensure you're running the latest ops, and open an issue if this persists.",
-                stacklevel=2,
+                stacklevel=stacklevel + 1,
             )
             continue
 
-        # Merge metadata: for dicts, error on overlapping keys
-        # (matching charmcraft behaviour). For lists, combine them.
+        # Merge metadata, matching charmcraft. The protected fields may be
+        # given only if they're identical to the extension's. For the other
+        # dicts, error on overlapping keys, and combine lists.
         for key, ext_value in ext_meta.items():
             if key not in meta:
                 meta[key] = copy.deepcopy(ext_value)
+            elif key in _EXTENSION_PROTECTED_FIELDS:
+                if meta[key] != ext_value:
+                    raise ValueError(
+                        f'{key!r} in charmcraft.yaml conflicts with a reserved field '
+                        f'in the {ext_name} extension, please remove it'
+                    )
             elif isinstance(ext_value, dict) and isinstance(meta[key], dict):
                 ext_dict = cast('dict[str, Any]', ext_value)
                 overlap = set(ext_dict) & set(meta[key])
@@ -2265,8 +2286,8 @@ def _apply_extensions(meta: dict[str, Any], extensions: list[str]) -> None:
 
         # Merge config options; error on overlapping keys.
         if ext_config:
-            local_config = meta.get('config', {})
-            local_options = local_config.get('options', {})
+            local_config: dict[str, Any] = meta.get('config') or {}
+            local_options: dict[str, Any] = local_config.get('options') or {}
             overlap = set(ext_config) & set(local_options)
             if overlap:
                 raise ValueError(
@@ -2280,7 +2301,7 @@ def _apply_extensions(meta: dict[str, Any], extensions: list[str]) -> None:
 
         # Merge actions; error on overlapping keys.
         if ext_actions:
-            local_actions = meta.get('actions', {})
+            local_actions: dict[str, Any] = meta.get('actions') or {}
             overlap = set(ext_actions) & set(local_actions)
             if overlap:
                 raise ValueError(
@@ -2342,7 +2363,9 @@ class _CharmSpec(Generic[_CharmTypeCo]):
         # Apply charmcraft extensions before extracting config/actions.
         extensions = meta.pop('extensions', None)
         if extensions:
-            _apply_extensions(meta, extensions)
+            # The user's code called Context(), which called autoload(), which
+            # called this.
+            _apply_extensions(meta, extensions, stacklevel=4)
 
         config = meta.pop('config', None)
         actions = meta.pop('actions', None)
