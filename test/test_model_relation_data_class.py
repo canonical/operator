@@ -28,7 +28,6 @@ import pytest
 try:
     import pydantic
     import pydantic.dataclasses
-    from pydantic import MISSING
 except ImportError:
     pydantic = None
 
@@ -221,7 +220,7 @@ if pydantic:
         bar: int = pydantic.Field(default=0, ge=0)
         baz: list[str] = pydantic.Field(default_factory=list)
         quux: Nested = pydantic.Field(default_factory=Nested)
-        miss: str | MISSING = MISSING  # type: ignore
+        miss: str | pydantic.MISSING = pydantic.MISSING  # type: ignore
 
         @pydantic.field_validator('baz')
         @classmethod
