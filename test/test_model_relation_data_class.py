@@ -28,13 +28,9 @@ import pytest
 try:
     import pydantic
     import pydantic.dataclasses
+    from pydantic import MISSING
 except ImportError:
     pydantic = None
-
-try:
-    from pydantic.experimental.missing_sentinel import MISSING
-except ImportError:
-    MISSING = None  # type: ignore
 
 import ops
 from ops import testing
@@ -218,7 +214,7 @@ if pydantic:
     _test_classes.extend((MyPydanticDataclassCharm, MyPydanticBaseModelCharm))
 
 
-if pydantic and MISSING is not None:
+if pydantic:
 
     class MissingPydanticDatabag(pydantic.BaseModel):
         foo: str
