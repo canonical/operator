@@ -4,9 +4,9 @@
 """Print what each public module of ops exports, for the release notes draft.
 
 Called by the propose-release workflow, from its own checkout of the default
-branch, in an environment with the branch being released installed with its
-`testing` extra. The model drafting the notes treats the output as fact, so
-that it can check where a charm imports a name from rather than guess from
+branch. The calling environment needs the branch being released to be
+installed with its `testing` extra. The model drafting the notes uses the
+output to check where a charm imports a name from, instead of guessing from
 the module a commit message names.
 """
 
@@ -24,7 +24,7 @@ def exported(module: types.ModuleType) -> list[str]:
     """The module's `__all__`, or its own public names if it has none."""
     names = getattr(module, '__all__', None)
     if names is not None:
-        return sorted(names)
+        return sorted(set(names))
     # ops.pebble has no __all__, so take the names it defines itself, rather
     # than the ones it imports.
     return sorted(
