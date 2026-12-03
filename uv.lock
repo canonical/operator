@@ -895,7 +895,7 @@ tiobe = [
 ty = [{ name = "ty", specifier = "==0.0.91" }]
 unit = [
     { name = "ops", extras = ["testing", "tracing"], editable = "." },
-    { name = "pydantic", specifier = "~=2.10" },
+    { name = "pydantic", specifier = "~=2.14" },
     { name = "pytest", specifier = "~=9.0" },
 ]
 xdist = [{ name = "pytest-xdist", specifier = "~=3.6" }]
