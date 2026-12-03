@@ -17,6 +17,7 @@ runs:
     - name: Lock dependencies
       working-directory: ${{ inputs.charm-dir }}
       # Not all charms have a lock file. Lock carefully, rejecting a stale file.
+      shell: bash
       run: |
         if [ -f uv.lock ]; then
           uv lock --check
@@ -32,6 +33,7 @@ runs:
         GITHUB_REPOSITORY: ${{ github.repository }}
         GITHUB_SERVER_URL: ${{ github.server_url }}
         GITHUB_SHA: ${{ github.sha }}
+      shell: bash
       run: |
         if [ -z "$CLONE_SHA" ]; then
           ops_source="ops @ git+$GITHUB_SERVER_URL/$GITHUB_REPOSITORY@$GITHUB_SHA#egg=ops"
@@ -51,10 +53,12 @@ runs:
         yq --inplace '.parts.charm.build-packages = ["git"]' charmcraft.yaml
     - name: Fetch any charm libraries
       working-directory: ${{ inputs.charm-dir }}
+      shell: bash
       run: |
         if grep -Eq "^charm-libs:" charmcraft.yaml; then
           charmcraft fetch-libs
         fi
     - name: Pack the charm
       working-directory: ${{ inputs.charm-dir }}
+      shell: bash
       run: charmcraft pack --verbose
