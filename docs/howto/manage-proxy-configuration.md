@@ -11,6 +11,9 @@ Use [](ops.Model.proxy_config) to get the model's proxy configuration. This retu
 class MyCharm(ops.CharmBase):
     def _get_proxy_environ(self) -> dict[str, str]:
         proxy = self.model.proxy_config
+        # Sort so that the value is stable. Otherwise, a change in the order of
+        # the entries could look like a change in the proxy configuration, and
+        # restart the workload unnecessarily.
         no_proxy = ','.join(sorted(proxy.no))
         return {
             'HTTP_PROXY': proxy.http or '',
@@ -287,7 +290,7 @@ In an integration test, change the proxy configuration with [](jubilant.Juju.mod
 These tests assume:
 
 - The charm is already deployed as `my-charm`, for example by a `test_deploy` test that uses the `charm` fixture, as described in {ref}`write-integration-tests-for-a-charm`.
-- The charm has a configuration option `reconcile-trigger`. We use it to trigger `config-changed`, run the reconciller, and make the charm apply the new proxy configuration. You can even wait for `update-status` to fire, as long as the Charm's reconciler is run.
+- The charm has a configuration option `reconcile-trigger`. We use it to trigger `config-changed`, run the reconciler, and make the charm apply the new proxy configuration. You can even wait for `update-status` to fire, as long as the Charm's reconciler is run.
 - The charm has an action `show-proxy` that returns the proxy host and port from the workload. For example `proxy.example.com:3128`, or an empty string if no proxy configuration is set.
 
 Let's add a handler for the `show-proxy` action:
