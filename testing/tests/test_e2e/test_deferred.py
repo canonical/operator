@@ -8,7 +8,7 @@ from collections.abc import Mapping
 
 import pytest
 from scenario import Context
-from scenario.state import Container, Relation, State, _Event
+from scenario.state import Container, Event, Relation, State
 
 import ops
 
@@ -56,14 +56,14 @@ def test_deferred_evt_emitted(mycharm: type[ops.CharmBase]):
     mycharm.defer_next = 2  # type: ignore
 
     out = trigger(
-        State(deferred=[_Event('update_status').deferred(handler=mycharm._on_event)]),  # type: ignore
+        State(deferred=[Event('update_status').deferred(handler=mycharm._on_event)]),  # type: ignore
         'start',
         mycharm,
         meta=mycharm.META,  # type: ignore
     )
 
     # we deferred the first 2 events we saw: update-status, start.
-    start, update_status = out.deferred
+    update_status, start = out.deferred
     assert start.name == 'start'
     assert update_status.name == 'update_status'
 
@@ -82,7 +82,7 @@ def test_deferred_relation_event(mycharm: type[ops.CharmBase]):
         State(
             relations={rel},
             deferred=[
-                _Event('foo_relation_changed', relation=rel).deferred(
+                Event('foo_relation_changed', _relation=rel).deferred(
                     handler=mycharm._on_event,  # type: ignore
                 )
             ],
@@ -145,7 +145,7 @@ def test_deferred_workload_event(mycharm: type[ops.CharmBase]):
         State(
             containers={ctr},
             deferred=[
-                _Event('foo_pebble_ready', container=ctr).deferred(handler=mycharm._on_event)  # type: ignore
+                Event('foo_pebble_ready', _container=ctr).deferred(handler=mycharm._on_event)  # type: ignore
             ],
         ),
         'start',
@@ -311,3 +311,86 @@ def test_defer_custom_event(mycharm: type[ops.CharmBase]):
         == {'arg0': 'foo', 'arg1': 28}
     )
     assert not state_2.deferred
+
+
+class WorkloadEvents(ops.ObjectEvents):
+    workload_started = ops.EventSource(CustomEventWithArgs)
+
+
+def test_defer_custom_event_without_on():
+    """Custom events are re-emitted even when the handle path has no ``on/``.
+
+    ops re-emits every deferred notice, whatever the event's handle path, so
+    an event from an ``ObjectEvents`` created with a key, or from an
+    ``EventSource`` directly on the charm, must survive into the next run.
+    """
+    captured: list[CustomEventWithArgs] = []
+    defer = True
+
+    class MyCharm(ops.CharmBase):
+        restart_workload = ops.EventSource(CustomEventWithArgs)
+
+        def __init__(self, framework: ops.Framework):
+            super().__init__(framework)
+            self.workload_events = WorkloadEvents(self, 'workload_events')
+            framework.observe(self.on.start, self._on_start)
+            framework.observe(self.workload_events.workload_started, self._on_custom)
+            framework.observe(self.restart_workload, self._on_custom)
+
+        def _on_start(self, event: ops.StartEvent):
+            self.workload_events.workload_started.emit('started', 1)
+            self.restart_workload.emit('restart', 2)
+
+        def _on_custom(self, event: CustomEventWithArgs):
+            captured.append(event)
+            if defer:
+                event.defer()
+
+    ctx = Context(MyCharm, meta={'name': 'mycharm'})
+    state_1 = ctx.run(ctx.on.start(), State())
+    assert [e.handle_path for e in state_1.deferred] == [
+        'MyCharm/on[workload_events]/workload_started[2]',
+        'MyCharm/restart_workload[3]',
+    ]
+    assert [e.name for e in state_1.deferred] == ['workload_started', 'restart_workload']
+    assert [e.snapshot_data for e in state_1.deferred] == [
+        {'arg0': 'started', 'arg1': 1},
+        {'arg0': 'restart', 'arg1': 2},
+    ]
+    assert {s.name for s in state_1.stored_states} == {'_stored'}
+
+    defer = False
+    captured.clear()
+    state_2 = ctx.run(ctx.on.update_status(), state_1)
+    assert [(e.handle.kind, e.arg0, e.arg1) for e in captured] == [
+        ('workload_started', 'started', 1),
+        ('restart_workload', 'restart', 2),
+    ]
+    assert not state_2.deferred
+
+
+def _plain_function(event: ops.EventBase):
+    pass
+
+
+def test_deferred_handler_must_be_a_method():
+    with pytest.raises(ValueError, match='must be a method'):
+        Event('start').deferred(handler=_plain_function)
+
+
+def test_deferred_handler_must_not_be_a_nested_function():
+    def nested(event: ops.EventBase):
+        pass
+
+    with pytest.raises(ValueError, match='must be a method'):
+        Event('start').deferred(handler=nested)
+
+
+def test_deferred_handler_can_be_a_method_of_a_nested_class():
+    class NestedCharm(ops.CharmBase):
+        def _on_start(self, event: ops.EventBase):
+            pass
+
+    deferred = Event('start').deferred(handler=NestedCharm._on_start)
+    assert deferred.handle_path == 'NestedCharm/on/start[1]'
+    assert deferred.observer == '_on_start'

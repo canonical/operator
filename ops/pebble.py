@@ -33,12 +33,14 @@ from __future__ import annotations
 
 import binascii
 import builtins
+import codecs
 import contextlib
 import copy
 import dataclasses
 import datetime
 import email.message
 import email.parser
+import email.utils
 import enum
 import http.client
 import io
@@ -70,6 +72,7 @@ from typing import (
     Literal,
     Protocol,
     TextIO,
+    TypeAlias,
     TypedDict,
 )
 
@@ -99,7 +102,7 @@ ServiceDict = typing.TypedDict(
         'on-failure': str,
         'on-check-failure': dict[str, Any],
         'backoff-delay': str,
-        'backoff-factor': int | None,
+        'backoff-factor': float | None,
         'backoff-limit': str,
         'kill-delay': str | None,
     },
@@ -215,31 +218,31 @@ class _BodyHandler(Protocol):
     def __call__(self, data: bytearray, done: bool = False) -> None: ...
 
 
-_HeaderHandler = Callable[[bytearray], None]
+_HeaderHandler: TypeAlias = Callable[[bytearray], None]
 
 # tempfile.NamedTemporaryFile has an odd interface because of that
 # 'name' attribute, so we need to make a Protocol for it.
 
 
 class _Tempfile(Protocol):
-    name = ''
+    name: str
 
-    def write(self, data: bytearray): ...
+    def write(self, data: bytearray, /) -> int: ...
 
-    def close(self): ...
+    def close(self) -> None: ...
 
 
 class _FileLikeIO(Protocol[typing.AnyStr]):  # That also covers TextIO and BytesIO
-    def read(self, __n: int = ...) -> typing.AnyStr: ...  # for BinaryIO
+    def read(self, n: int = ..., /) -> typing.AnyStr: ...  # for BinaryIO
 
-    def write(self, __s: typing.AnyStr) -> int: ...
+    def write(self, s: typing.AnyStr, /) -> int: ...
 
     def __enter__(self) -> typing.IO[typing.AnyStr]: ...
 
 
-_AnyStrFileLikeIO = _FileLikeIO[bytes] | _FileLikeIO[str]
-_TextOrBinaryIO = TextIO | BinaryIO
-_IOSource = str | bytes | _AnyStrFileLikeIO
+_AnyStrFileLikeIO: TypeAlias = _FileLikeIO[bytes] | _FileLikeIO[str]
+_TextOrBinaryIO: TypeAlias = TextIO | BinaryIO
+_IOSource: TypeAlias = str | bytes | _AnyStrFileLikeIO
 
 _SystemInfoDict = TypedDict('_SystemInfoDict', {'version': str})
 
@@ -343,18 +346,18 @@ if TYPE_CHECKING:
 class _WebSocket(Protocol):
     sock: socket.socket | None
 
-    def connect(self, url: str, socket: socket.socket): ...
+    def connect(self, url: str, socket: socket.socket) -> None: ...
 
-    def shutdown(self): ...
+    def shutdown(self) -> None: ...
 
-    def send(self, payload: str): ...
+    def send(self, payload: str) -> int | None: ...
 
-    def send_binary(self, payload: bytes): ...
+    def send_binary(self, payload: bytes) -> int | None: ...
 
     def recv(self) -> str | bytes: ...
 
 
-logger = logging.getLogger(__name__)
+logger: logging.Logger = logging.getLogger(__name__)
 
 
 class _NotProvidedFlag:
@@ -377,7 +380,7 @@ class _UnixSocketConnection(http.client.HTTPConnection):
             super().__init__(host, timeout=timeout)
         self.socket_path = socket_path
 
-    def connect(self):
+    def connect(self) -> None:
         """Override connect to use Unix socket (instead of TCP socket)."""
         if not hasattr(socket, 'AF_UNIX'):
             raise NotImplementedError(f'Unix sockets not supported on {sys.platform}')
@@ -394,7 +397,7 @@ class _UnixSocketHandler(urllib.request.AbstractHTTPHandler):
         super().__init__()
         self.socket_path = socket_path
 
-    def http_open(self, req: urllib.request.Request):
+    def http_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
         """Override http_open to use a Unix socket connection (instead of TCP)."""
         return self.do_open(
             _UnixSocketConnection,  # type:ignore
@@ -425,7 +428,7 @@ def _start_thread(target: Callable[..., Any], *args: Any, **kwargs: Any) -> thre
     return thread
 
 
-def _force_close_websocket(ws: _WebSocket):
+def _force_close_websocket(ws: _WebSocket) -> None:
     """Close a websocket so that reads and writes blocked on it unblock.
 
     ``WebSocket.shutdown()`` only closes the socket's file descriptor, and
@@ -458,7 +461,25 @@ class TimeoutError(TimeoutError, Error):
 
 
 class ConnectionError(Error):
-    """Raised when the Pebble client can't connect to the socket."""
+    """Raised when the Pebble client can't connect to the socket.
+
+    This is also raised if the connection fails or times out before Pebble's
+    response is complete.
+    """
+
+
+class _ConnectionTimeoutError(ConnectionError, builtins.TimeoutError):
+    """Raised when a request to Pebble times out.
+
+    This is also a built-in ``TimeoutError``, because :meth:`Client.wait_change`
+    needs to tell a timeout apart from losing the connection.
+    """
+
+
+def _wrap_response_error(e: OSError | http.client.HTTPException) -> ConnectionError:
+    """Return the ConnectionError to raise for an error reading a response from Pebble."""
+    cls = _ConnectionTimeoutError if isinstance(e, builtins.TimeoutError) else ConnectionError
+    return cls(f'{type(e).__name__} - {e}')
 
 
 class ProtocolError(Error):
@@ -618,6 +639,9 @@ class ChangeState(enum.Enum):
 class SystemInfo:
     """System information object."""
 
+    version: str
+    """Version of the Pebble daemon."""
+
     def __init__(self, version: str):
         self.version = version
 
@@ -632,6 +656,24 @@ class SystemInfo:
 
 class Warning:
     """Warning object."""
+
+    message: str
+    """Human-readable warning message."""
+
+    first_added: datetime.datetime
+    """Time the warning was first added."""
+
+    last_added: datetime.datetime
+    """Time the warning was last added."""
+
+    last_shown: datetime.datetime | None
+    """Time the warning was last shown, or ``None`` if it hasn't been shown."""
+
+    expire_after: str
+    """Duration after which the warning expires, for example ``'672h0m0s'``."""
+
+    repeat_after: str
+    """Duration after which the warning is shown again, for example ``'24h0m0s'``."""
 
     def __init__(
         self,
@@ -680,6 +722,15 @@ class Warning:
 class TaskProgress:
     """Task progress object."""
 
+    label: str
+    """Short description of the progress."""
+
+    done: int
+    """Number of units completed."""
+
+    total: int
+    """Total number of units."""
+
     def __init__(
         self,
         label: str,
@@ -712,6 +763,33 @@ class TaskID(str):
 
 class Task:
     """Task object."""
+
+    id: TaskID
+    """Server-generated ID for this task."""
+
+    kind: str
+    """Kind of task, for example ``'exec'`` or ``'start'``."""
+
+    summary: str
+    """Human-readable summary of the task."""
+
+    status: str
+    """Status of the task, for example ``'Doing'`` or ``'Done'``."""
+
+    log: list[str]
+    """Log entries recorded while running the task."""
+
+    progress: TaskProgress
+    """Progress of the task."""
+
+    spawn_time: datetime.datetime
+    """Time the task was created."""
+
+    ready_time: datetime.datetime | None
+    """Time the task finished, or ``None`` if it hasn't finished."""
+
+    data: dict[str, Any]
+    """Additional data associated with the task."""
 
     def __init__(
         self,
@@ -778,6 +856,36 @@ class ChangeID(str):
 
 class Change:
     """Change object."""
+
+    id: ChangeID
+    """Server-generated ID for this change."""
+
+    kind: str
+    """Kind of change, for example ``'exec'`` or ``'replan'``."""
+
+    summary: str
+    """Human-readable summary of the change."""
+
+    status: str
+    """Status of the change, for example ``'Doing'`` or ``'Done'``."""
+
+    tasks: list[Task]
+    """Tasks that make up the change."""
+
+    ready: bool
+    """Whether the change has finished."""
+
+    err: str | None
+    """Error message if the change failed, or ``None`` otherwise."""
+
+    spawn_time: datetime.datetime
+    """Time the change was created."""
+
+    ready_time: datetime.datetime | None
+    """Time the change finished, or ``None`` if it hasn't finished."""
+
+    data: dict[str, Any]
+    """Additional data associated with the change."""
 
     def __init__(
         self,
@@ -847,6 +955,10 @@ class Plan:
     https://ubuntu.com/docs/pebble/reference/layer-specification/
     """
 
+    _services: dict[str, Service]
+    _checks: dict[str, Check]
+    _log_targets: dict[str, LogTarget]
+
     def __init__(self, raw: str | PlanDict | None = None):
         if isinstance(raw, str):  # ruff: ignore[if-else-block-instead-of-if-exp]
             d = yaml.safe_load(raw) or {}  # type: ignore
@@ -855,13 +967,11 @@ class Plan:
         d = typing.cast('PlanDict', d)
 
         self._raw = raw
-        self._services: dict[str, Service] = {
+        self._services = {
             name: Service(name, service) for name, service in d.get('services', {}).items()
         }
-        self._checks: dict[str, Check] = {
-            name: Check(name, check) for name, check in d.get('checks', {}).items()
-        }
-        self._log_targets: dict[str, LogTarget] = {
+        self._checks = {name: Check(name, check) for name, check in d.get('checks', {}).items()}
+        self._log_targets = {
             name: LogTarget(name, target) for name, target in d.get('log-targets', {}).items()
         }
 
@@ -939,7 +1049,7 @@ class Layer:
 
     def __init__(self, raw: str | LayerDict | None = None):
         if isinstance(raw, str):  # ruff: ignore[if-else-block-instead-of-if-exp]
-            d = yaml.safe_load(raw) or {}  # type: ignore # (Any 'raw' type)
+            d = yaml.safe_load(raw) or {}  # type: ignore
         else:
             d = raw or {}
         d = typing.cast('LayerDict', d)
@@ -987,6 +1097,81 @@ class Layer:
 
 class Service:
     """Represents a service description in a Pebble configuration layer."""
+
+    name: str
+    """Name of the service."""
+
+    summary: str
+    """Short description of the service."""
+
+    description: str
+    """Longer description of the service."""
+
+    startup: str
+    """Startup mode, ``'enabled'`` or ``'disabled'``, or an empty string if not set."""
+
+    override: str
+    """How this service combines with a service of the same name in earlier layers.
+
+    Either ``'merge'`` or ``'replace'``, or an empty string if not set.
+    """
+
+    command: str
+    """Command to run the service."""
+
+    after: list[str]
+    """Services that this service starts after."""
+
+    before: list[str]
+    """Services that this service starts before."""
+
+    requires: list[str]
+    """Services that must start along with this service."""
+
+    environment: dict[str, str]
+    """Environment variables for the service's command."""
+
+    user: str
+    """Username to run the service as."""
+
+    user_id: int | None
+    """User ID to run the service as."""
+
+    group: str
+    """Group name to run the service as."""
+
+    group_id: int | None
+    """Group ID to run the service as."""
+
+    working_dir: str
+    """Working directory for the service's command."""
+
+    on_success: str
+    """Action to take when the service exits successfully.
+
+    For example, ``'restart'`` or ``'shutdown'``.
+    """
+
+    on_failure: str
+    """Action to take when the service exits with an error.
+
+    For example, ``'restart'`` or ``'shutdown'``.
+    """
+
+    on_check_failure: dict[str, Any]
+    """Actions to take when a health check fails, keyed by check name."""
+
+    backoff_delay: str
+    """Initial delay before restarting the service, for example ``'500ms'``."""
+
+    backoff_factor: float | None
+    """Factor by which the backoff delay increases after each restart."""
+
+    backoff_limit: str
+    """Maximum backoff delay, for example ``'30s'``."""
+
+    kill_delay: str | None
+    """Time to wait after sending SIGTERM before sending SIGKILL, for example ``'5s'``."""
 
     def __init__(self, name: str, raw: ServiceDict | None = None):
         self.name = name
@@ -1038,24 +1223,12 @@ class Service:
             ('backoff-limit', self.backoff_limit),
             ('kill-delay', self.kill_delay),
         ]
-        dct = {name: value for name, value in fields if value}
+        dct = {
+            name: value
+            for name, value in fields
+            if value or (name in ('user-id', 'group-id') and value is not None)
+        }
         return typing.cast('ServiceDict', dct)
-
-    def _merge(self, other: Service):
-        """Merges this service object with another service definition.
-
-        For attributes present in both objects, the passed in service
-        attributes take precedence.
-        """
-        for name, value in other.__dict__.items():
-            if not value or name == 'name':
-                continue
-            if name in ['after', 'before', 'requires']:
-                getattr(self, name).extend(value)
-            elif name in ['environment', 'on_check_failure']:
-                getattr(self, name).update(value)
-            else:
-                setattr(self, name, value)
 
     def __repr__(self) -> str:
         return f'Service({self.to_dict()!r})'
@@ -1087,6 +1260,15 @@ class ServiceStatus(enum.Enum):
 
 class ServiceInfo:
     """Service status information."""
+
+    name: str
+    """Name of the service."""
+
+    startup: ServiceStartup | str
+    """Startup mode, or the raw string if Pebble returns an unknown value."""
+
+    current: ServiceStatus | str
+    """Current status of the service, or the raw string if Pebble returns an unknown value."""
 
     def __init__(
         self,
@@ -1126,34 +1308,67 @@ class ServiceInfo:
 class Check:
     """Represents a check in a Pebble configuration layer."""
 
+    name: str
+    """Name of the check."""
+
+    override: str
+    """How this check combines with a check of the same name in earlier layers.
+
+    Either ``'merge'`` or ``'replace'``, or an empty string if not set.
+    """
+
+    level: CheckLevel | str
+    """Level of the check, or the raw string if the level is unknown."""
+
+    startup: CheckStartup
+    """Startup mode of the check. :attr:`CheckStartup.UNSET` is treated as enabled."""
+
+    period: str | None
+    """How often to run the check, for example ``'10s'``."""
+
+    timeout: str | None
+    """How long to wait for the check to complete before it fails, for example ``'3s'``."""
+
+    threshold: int | None
+    """Number of consecutive failures before the check is considered down."""
+
+    http: HttpDict | None
+    """Configuration for an HTTP check, or ``None`` if this isn't an HTTP check."""
+
+    tcp: TcpDict | None
+    """Configuration for a TCP check, or ``None`` if this isn't a TCP check."""
+
+    exec: ExecDict | None
+    """Configuration for an exec check, or ``None`` if this isn't an exec check."""
+
     def __init__(self, name: str, raw: CheckDict | None = None):
         self.name = name
         dct: CheckDict = raw or {}
-        self.override: str = dct.get('override', '')
+        self.override = dct.get('override', '')
         try:
             level: CheckLevel | str = CheckLevel(dct.get('level', ''))
         except ValueError:
             level = dct.get('level', '')
         self.level = level
         self.startup = CheckStartup(dct.get('startup', ''))
-        self.period: str | None = dct.get('period', '')
-        self.timeout: str | None = dct.get('timeout', '')
-        self.threshold: int | None = dct.get('threshold')
+        self.period = dct.get('period', '')
+        self.timeout = dct.get('timeout', '')
+        self.threshold = dct.get('threshold')
 
         http = dct.get('http')
         if http is not None:
             http = copy.deepcopy(http)
-        self.http: HttpDict | None = http
+        self.http = http
 
         tcp = dct.get('tcp')
         if tcp is not None:
             tcp = copy.deepcopy(tcp)
-        self.tcp: TcpDict | None = tcp
+        self.tcp = tcp
 
         exec_ = dct.get('exec')
         if exec_ is not None:
             exec_ = copy.deepcopy(exec_)
-        self.exec: ExecDict | None = exec_
+        self.exec = exec_
 
     def to_dict(self) -> CheckDict:
         """Convert this check object to its dict representation."""
@@ -1184,81 +1399,6 @@ class Check:
         else:
             return NotImplemented
 
-    def _merge_exec(self, other: ExecDict) -> None:
-        """Merges this exec object with another exec definition.
-
-        For attributes present in both objects, the passed in exec
-        attributes take precedence.
-        """
-        if self.exec is None:
-            self.exec = {}
-        for name, value in other.items():
-            if not value:
-                continue
-            if name == 'environment':
-                current = self.exec.get(name, {})
-                current.update(value)  # type: ignore
-                self.exec[name] = current
-            else:
-                self.exec[name] = value
-
-    def _merge_http(self, other: HttpDict) -> None:
-        """Merges this http object with another http definition.
-
-        For attributes present in both objects, the passed in http
-        attributes take precedence.
-        """
-        if self.http is None:
-            self.http = {}
-        for name, value in other.items():
-            if not value:
-                continue
-            if name == 'headers':
-                current = self.http.get(name, {})
-                current.update(value)  # type: ignore
-                self.http[name] = current
-            else:
-                self.http[name] = value
-
-    def _merge_tcp(self, other: TcpDict) -> None:
-        """Merges this tcp object with another tcp definition.
-
-        For attributes present in both objects, the passed in tcp
-        attributes take precedence.
-        """
-        if self.tcp is None:
-            self.tcp = {}
-        for name, value in other.items():
-            if not value:
-                continue
-            self.tcp[name] = value
-
-    def _merge(self, other: Check):
-        """Merges this check object with another check definition.
-
-        For attributes present in both objects, the passed in check
-        attributes take precedence.
-        """
-        for name, value in other.__dict__.items():
-            # 'not value' is safe here because a threshold of 0 is valid but
-            # inconsistently applied and not of any actual use, and the other
-            # fields are strings where the empty string means 'not in the layer'.
-            if not value or name == 'name':
-                continue
-            if name == 'http':
-                self._merge_http(value)
-            elif name == 'tcp':
-                self._merge_tcp(value)
-            elif name == 'exec':
-                self._merge_exec(value)
-            elif name == 'startup' and value == CheckStartup.UNSET:
-                continue
-            # Note that CheckLevel.UNSET has a different meaning to
-            # CheckStartup.UNSET. In the former, it means 'there is no level';
-            # in the latter it means 'use the default'.
-            else:
-                setattr(self, name, value)
-
 
 class CheckLevel(enum.Enum):
     """Enum of check levels."""
@@ -1287,16 +1427,41 @@ class CheckStartup(enum.Enum):
 class LogTarget:
     """Represents a log target in a Pebble configuration layer."""
 
+    name: str
+    """Name of the log target."""
+
+    override: str
+    """How this log target combines with a log target of the same name in earlier layers.
+
+    Either ``'merge'`` or ``'replace'``, or an empty string if not set.
+    """
+
+    type: str
+    """Type of the log target, for example ``'loki'`` or ``'opentelemetry'``."""
+
+    location: str
+    """URL of the log target's endpoint."""
+
+    services: list[str]
+    """Services whose logs are forwarded to this log target.
+
+    ``'all'`` selects all services, and a ``-`` prefix removes a service selected by
+    an earlier layer.
+    """
+
+    labels: dict[str, str]
+    """Labels to add to the logs sent to this log target."""
+
     def __init__(self, name: str, raw: LogTargetDict | None = None):
         self.name = name
         dct: LogTargetDict = raw or {}
-        self.override: str = dct.get('override', '')
+        self.override = dct.get('override', '')
         self.type = dct.get('type', '')
         self.location = dct.get('location', '')
-        self.services: list[str] = list(dct.get('services', []))
+        self.services = list(dct.get('services', []))
         labels = dct.get('labels')
         labels = copy.deepcopy(labels) if labels is not None else {}
-        self.labels: dict[str, str] = labels
+        self.labels = labels
 
     def to_dict(self) -> LogTargetDict:
         """Convert this log target object to its dict representation."""
@@ -1313,29 +1478,13 @@ class LogTarget:
     def __repr__(self):
         return f'LogTarget({self.to_dict()!r})'
 
-    def __eq__(self, other: LogTargetDict | LogTarget):
+    def __eq__(self, other: LogTargetDict | LogTarget) -> bool:
         if isinstance(other, dict):
             return self.to_dict() == other
         elif isinstance(other, LogTarget):
             return self.to_dict() == other.to_dict()
         else:
             return NotImplemented
-
-    def _merge(self, other: LogTarget):
-        """Merges this log target object with another log target definition.
-
-        For attributes present in both objects, the passed in log target
-        attributes take precedence.
-        """
-        for name, value in other.__dict__.items():
-            if not value or name == 'name':
-                continue
-            if name == 'labels':
-                getattr(self, name).update(value)
-            elif name == 'services':
-                getattr(self, name).extend(value)
-            else:
-                setattr(self, name, value)
 
 
 class FileType(enum.Enum):
@@ -1455,7 +1604,9 @@ class CheckInfo:
     level: CheckLevel | str | None
     """Check level.
 
-    This can be :attr:`CheckLevel.ALIVE`, :attr:`CheckLevel.READY`, or ``None`` (level not set).
+    This can be :attr:`CheckLevel.ALIVE`, :attr:`CheckLevel.READY`, or
+    :attr:`CheckLevel.UNSET` (level not set). A level that this version of ops
+    doesn't recognise is kept as a ``str``.
     """
 
     startup: CheckStartup
@@ -1567,7 +1718,7 @@ class CheckInfo:
         )
 
     @property
-    def has_run(self):
+    def has_run(self) -> bool:
         """Report whether this check has run at least once (successfully or otherwise).
 
         Raises:
@@ -1796,7 +1947,7 @@ class ExecProcess(Generic[AnyStr]):
             msg = 'ExecProcess instance garbage collected without call to wait() or wait_output()'
             warnings.warn(msg, ResourceWarning)
 
-    def wait(self):
+    def wait(self) -> None:
         """Wait for the process to finish.
 
         If a timeout was specified to the :meth:`Client.exec` call, this waits
@@ -1861,7 +2012,7 @@ class ExecProcess(Generic[AnyStr]):
             exit_code = change.tasks[0].data.get('exit-code', -1)
         return exit_code
 
-    def _teardown_after_error(self):
+    def _teardown_after_error(self) -> None:
         # If stdin reader thread is running, stop it.
         if self._cancel_stdin is not None:
             self._cancel_stdin()
@@ -1932,7 +2083,7 @@ class ExecProcess(Generic[AnyStr]):
 
             return (out_value, err_value)
 
-    def send_signal(self, sig: int | str):
+    def send_signal(self, sig: int | str) -> None:
         """Send the given signal to the running process.
 
         Args:
@@ -1968,7 +2119,7 @@ def _reader_to_websocket(
     encoding: str,
     cancel_reader: int | None = None,
     bufsize: int = 16 * 1024,
-):
+) -> None:
     """Read reader through to EOF and send each chunk read to the websocket."""
     try:
         while True:
@@ -1995,8 +2146,14 @@ def _reader_to_websocket(
         logger.debug('exec stdin forwarder stopped: %s', e)
 
 
-def _websocket_to_writer(ws: _WebSocket, writer: _WebsocketWriter, encoding: str | None):
+def _websocket_to_writer(ws: _WebSocket, writer: _WebsocketWriter, encoding: str | None) -> None:
     """Receive messages from websocket (until end signal) and write to writer."""
+    # A multi-byte character may be split across two websocket messages, so the
+    # messages cannot be decoded independently. This runs in a thread, so a
+    # decoding error would have nowhere to go, and would lose the rest of the output.
+    decoder = (
+        None if encoding is None else codecs.getincrementaldecoder(encoding)(errors='replace')
+    )
     while True:
         try:
             chunk = ws.recv()
@@ -2023,9 +2180,15 @@ def _websocket_to_writer(ws: _WebSocket, writer: _WebsocketWriter, encoding: str
             # Received "end" command (EOF signal), stop thread
             break
 
-        if encoding is not None:
-            chunk = chunk.decode(encoding)
+        if decoder is not None:
+            chunk = decoder.decode(chunk)
+            if not chunk:
+                continue
         writer.write(chunk)
+    if decoder is not None:
+        tail = decoder.decode(b'', final=True)
+        if tail:
+            writer.write(tail)
 
 
 class _WebsocketWriter(io.BufferedIOBase):
@@ -2034,7 +2197,7 @@ class _WebsocketWriter(io.BufferedIOBase):
     def __init__(self, ws: _WebSocket):
         self.ws = ws
 
-    def writable(self):
+    def writable(self) -> bool:
         """Denote this file-like object as writable."""
         return True
 
@@ -2045,7 +2208,7 @@ class _WebsocketWriter(io.BufferedIOBase):
         self.ws.send_binary(chunk)
         return len(chunk)
 
-    def close(self):
+    def close(self) -> None:
         """Send end-of-file message to websocket.
 
         Idempotent and tolerant of the underlying websocket already being
@@ -2068,22 +2231,31 @@ class _WebsocketWriter(io.BufferedIOBase):
 class _WebsocketReader(io.BufferedIOBase):
     """A readable file-like object whose reads come from a websocket."""
 
-    def __init__(self, ws: _WebSocket):
+    def __init__(self, ws: _WebSocket, encoding: str | None = None):
         self.ws = ws
         self.remaining = b''
         self.eof = False
+        # Only used to find where complete characters end; the decoding itself
+        # is done by the TextIOWrapper around this reader. It is fed every
+        # message as it arrives, so it keeps the codec's state across the
+        # whole stream (a UTF-16 or UTF-32 byte order mark is only at the
+        # start, for example).
+        self._decoder = (
+            None if encoding is None else codecs.getincrementaldecoder(encoding)(errors='replace')
+        )
+        # How many characters the decoder has produced from bytes that a
+        # read(-1) hasn't returned yet. A message can hold bytes that decode
+        # to nothing (a byte order mark sent on its own), and returning only
+        # those would look like end-of-file to the TextIOWrapper's caller.
+        self._unreturned_chars = 0
 
     def readable(self) -> bool:
         """Denote this file-like object as readable."""
         return True
 
-    def read(self, n: int = -1) -> str | bytes:
-        """Read up to n bytes from the websocket (or one message if n<0)."""
-        if self.eof:
-            # Calling read() multiple times after EOF should still return EOF
-            return b''
-
-        while not self.remaining:
+    def _recv(self) -> bytes | None:
+        """Receive the next data message from the websocket, or None at EOF."""
+        while True:
             try:
                 chunk = self.ws.recv()
             except (websocket.WebSocketException, OSError) as e:
@@ -2092,8 +2264,7 @@ class _WebsocketReader(io.BufferedIOBase):
                 # connection down): treat it as end-of-file. The error that
                 # caused the teardown is reported by wait()/wait_output().
                 logger.debug('exec output stream closed: %s', e)
-                self.eof = True
-                return b''
+                return None
 
             if isinstance(chunk, str):
                 try:
@@ -2108,19 +2279,67 @@ class _WebsocketReader(io.BufferedIOBase):
                     logger.warning('Invalid I/O command %r', command)
                     continue
                 # Received "end" command, return EOF designator
+                return None
+
+            if self._decoder is not None:
+                self._unreturned_chars += len(self._decoder.decode(chunk))
+            return chunk
+
+    def _complete_length(self) -> int:
+        """Return the length of the prefix of self.remaining that holds whole characters.
+
+        The decoder holds back the bytes of a character that hasn't arrived in
+        full yet, and those are always the last bytes received, so they are a
+        suffix of self.remaining (or overlap it, if a sized read has already
+        handed some of them out).
+        """
+        assert self._decoder is not None
+        pending, _ = self._decoder.getstate()
+        return max(0, len(self.remaining) - len(pending))
+
+    def read(self, n: int = -1) -> str | bytes:
+        """Read up to n bytes from the websocket (or one message if n<0)."""
+        if self.eof and not self.remaining:
+            # Calling read() multiple times after EOF should still return EOF
+            return b''
+
+        while not self.remaining:
+            chunk = self._recv()
+            if chunk is None:
                 self.eof = True
                 return b''
-
             self.remaining = chunk
 
         if n < 0:
             n = len(self.remaining)
+            if self._decoder is not None:
+                # A multi-byte character may be split across two messages, and
+                # TextIOWrapper.read() decodes what it gets here as complete,
+                # so hold back an incomplete character for the next read.
+                n = self._complete_length()
+                while n == 0 or not self._unreturned_chars:
+                    chunk = self._recv()
+                    if chunk is None:
+                        # Hand back what there is, for the TextIOWrapper to replace.
+                        self.eof = True
+                        n = len(self.remaining)
+                        break
+                    self.remaining += chunk
+                    n = self._complete_length()
+                self._unreturned_chars = 0
         result: str | bytes = self.remaining[:n]
         self.remaining = self.remaining[n:]
         return result
 
     def read1(self, n: int = -1) -> str | bytes:
-        """An alias for read."""
+        """An alias for read.
+
+        TextIOWrapper calls this with a size (for readline() and iteration),
+        so it never reaches read()'s hold-back of a partial character. That
+        is fine: on that path the wrapper's own decoder carries a partial
+        character over to the next chunk. The hold-back is only for read(-1),
+        which TextIOWrapper.read() decodes as if it were final.
+        """
         return self.read(n)
 
 
@@ -2250,6 +2469,18 @@ class Client:
 
     _chunk_size = 8192
 
+    socket_path: str
+    """Path to the Pebble API Unix socket."""
+
+    opener: urllib.request.OpenerDirector
+    """Opener used to send HTTP requests to Pebble."""
+
+    base_url: str
+    """Base URL for requests to the Pebble API."""
+
+    timeout: float
+    """Timeout in seconds for blocking operations, such as connecting to Pebble."""
+
     def __init__(
         self,
         socket_path: str,
@@ -2267,7 +2498,7 @@ class Client:
         self.timeout = timeout
 
     @contextlib.contextmanager
-    def _start_span(self, span_name: str) -> Generator[Any, None, None]:
+    def _start_span(self, span_name: str) -> Generator[Any]:
         """Start a tracing span, annotated with the Pebble socket path."""
         with tracer.start_as_current_span(span_name) as span:
             span.set_attribute('pebble.socket_path', self.socket_path)
@@ -2306,20 +2537,20 @@ class Client:
 
         response = self._request_raw(method, path, query, headers, data)
         self._ensure_content_type(response.headers, 'application/json')
-        raw_resp: dict[str, Any] = json.loads(response.read())
+        raw_resp: dict[str, Any] = json.loads(self._read_response(response))
         return raw_resp
 
     @staticmethod
     def _ensure_content_type(
         headers: email.message.Message,
         expected: Literal['multipart/form-data', 'application/json'],
-    ):
+    ) -> dict[str, str]:
         """Parse Content-Type header from headers and ensure it's equal to expected.
 
         Return a dict of any options in the header, e.g., {'boundary': ...}.
         """
         ctype = headers.get_content_type()
-        params = headers.get_params() or {}
+        params = headers.get_params() or []
         options = {key: value for key, value in params if value}
         if ctype != expected:
             raise ProtocolError(f'expected Content-Type {expected!r}, got {ctype!r}')
@@ -2348,12 +2579,13 @@ class Client:
             with e:  # close the underlying tempfile so it doesn't leak
                 code = e.code
                 status = e.reason
+                body: dict[str, Any]
                 try:
-                    body: dict[str, Any] = json.loads(e.read())
+                    body = json.loads(e.read())
                     message: str = body['result']['message']
                 except (OSError, ValueError, KeyError) as e2:
                     # Will only happen on read error or if Pebble sends invalid JSON.
-                    body: dict[str, Any] = {}
+                    body = {}
                     message = f'{type(e2).__name__} - {e2}'
             raise APIError(body, code, status, message) from None
         except urllib.error.URLError as e:
@@ -2363,8 +2595,25 @@ class Client:
                     '(container restarted?)'
                 ) from None
             raise ConnectionError(e.reason) from e
+        except (OSError, http.client.HTTPException) as e:
+            # urllib only wraps errors from sending the request. Errors while
+            # waiting for the response, such as Pebble closing the connection,
+            # a timeout, or something other than Pebble answering on the socket,
+            # come through unwrapped. InvalidURL is the exception: building the
+            # request raises that for a bad URL, so it isn't a connection error.
+            if isinstance(e, http.client.InvalidURL):
+                raise
+            raise _wrap_response_error(e) from e
 
         return response
+
+    @staticmethod
+    def _read_response(response: http.client.HTTPResponse, n: int | None = None) -> bytes:
+        """Read from a response, raising ConnectionError if the read fails."""
+        try:
+            return response.read(n)
+        except (OSError, http.client.HTTPException) as e:
+            raise _wrap_response_error(e) from e
 
     def get_system_info(self) -> SystemInfo:
         """Get system info."""
@@ -2585,7 +2834,7 @@ class Client:
                 # Pebble server doesn't support wait endpoint, fall back to polling
                 return self._wait_change_using_polling(change_id, timeout, delay)
 
-    def _wait_change_using_wait(self, change_id: ChangeID, timeout: float | None):
+    def _wait_change_using_wait(self, change_id: ChangeID, timeout: float | None) -> Change:
         """Wait for a change to be ready using the wait-change API."""
         deadline = time.time() + timeout if timeout is not None else 0
 
@@ -2629,7 +2878,9 @@ class Client:
 
         return Change.from_dict(resp['result'])
 
-    def _wait_change_using_polling(self, change_id: ChangeID, timeout: float | None, delay: float):
+    def _wait_change_using_polling(
+        self, change_id: ChangeID, timeout: float | None, delay: float
+    ) -> Change:
         """Wait for a change to be ready by polling the get-change API."""
         deadline = time.time() + timeout if timeout is not None else 0
 
@@ -2662,7 +2913,9 @@ class Client:
             # https://github.com/canonical/pebble/issues/788
             return resp['result']['changed'] or []
 
-    def add_layer(self, label: str, layer: str | LayerDict | Layer, *, combine: bool = False):
+    def add_layer(
+        self, label: str, layer: str | LayerDict | Layer, *, combine: bool = False
+    ) -> None:
         """Dynamically add a new layer onto the Pebble configuration layers.
 
         If combine is false (the default), append the new layer as the top
@@ -2763,7 +3016,7 @@ class Client:
             parser = _FilesParser(boundary)
             try:
                 while True:
-                    chunk = response.read(self._chunk_size)
+                    chunk = self._read_response(response, self._chunk_size)
                     if not chunk:
                         break
                     parser.feed(chunk)
@@ -2787,7 +3040,7 @@ class Client:
                 parser.remove_files()
 
     @staticmethod
-    def _raise_on_path_error(resp: _FilesResponse, path: str):
+    def _raise_on_path_error(resp: _FilesResponse, path: str) -> None:
         result = resp['result'] or []  # in case it's null instead of []
         paths = {item['path']: item for item in result}
         if path not in paths:
@@ -2808,7 +3061,7 @@ class Client:
         user: str | None = None,
         group_id: int | None = None,
         group: str | None = None,
-    ):
+    ) -> None:
         """Write content to a given file path on the remote system.
 
         Args:
@@ -2833,8 +3086,14 @@ class Client:
         Raises:
             PathError: If there was an error writing the file to the path; for example, if the
                 destination path doesn't exist and ``make_dirs`` is not used.
+            ValueError: If the path contains a carriage return, line feed, or null
+                character, which can't be sent to Pebble.
         """
         path = str(path)
+        # These would end the filename early in the multipart header, and Pebble
+        # would reject the request with an error that doesn't mention the path.
+        if any(c in path for c in '\r\n\x00'):
+            raise ValueError(f'cannot push to a path containing CR, LF, or NUL: {path!r}')
         with self._start_span('pebble push') as span:
             info = self._make_auth_dict(permissions, user_id, user, group_id, group)
             info['path'] = path
@@ -2854,7 +3113,7 @@ class Client:
             }
             response = self._request_raw('POST', '/v1/files', None, headers, data)
             self._ensure_content_type(response.headers, 'application/json')
-            resp = json.loads(response.read())
+            resp = json.loads(self._read_response(response))
             # we need to cast the Dict[Any, Any] to _FilesResponse
             self._raise_on_path_error(typing.cast('_FilesResponse', resp), path)
 
@@ -2881,20 +3140,25 @@ class Client:
 
     def _encode_multipart(
         self, metadata: dict[str, Any], path: str, source: _IOSource, encoding: str
-    ):
+    ) -> tuple[Generator[bytes], str]:
         # Python's stdlib mime/multipart handling is screwy and doesn't handle
         # binary properly, so roll our own.
+        source_io: _AnyStrFileLikeIO
         if isinstance(source, str):
-            source_io: _AnyStrFileLikeIO = io.StringIO(source)
+            source_io = io.StringIO(source)
         elif isinstance(source, bytes):
-            source_io: _AnyStrFileLikeIO = io.BytesIO(source)
+            source_io = io.BytesIO(source)
         else:
-            source_io: _AnyStrFileLikeIO = source
+            source_io = source
         boundary = binascii.hexlify(os.urandom(16))
-        path_escaped = path.replace('"', '\\"').encode('utf-8')
+        # Pebble reads this with Go's mime.ParseMediaType, where a backslash
+        # escapes the next character if it's a tspecial. Escape \ and " as Go's
+        # multipart.Writer does. It also percent-encodes CR and LF, which can't
+        # be undone, so push() refuses those instead.
+        path_escaped = path.replace('\\', '\\\\').replace('"', '\\"').encode('utf-8')
         content_type = f'multipart/form-data; boundary="{boundary.decode("utf-8")}"'
 
-        def generator() -> Generator[bytes, None, None]:
+        def generator() -> Generator[bytes]:
             yield b''.join([
                 b'--',
                 boundary,
@@ -2973,7 +3237,7 @@ class Client:
         user: str | None = None,
         group_id: int | None = None,
         group: str | None = None,
-    ):
+    ) -> None:
         """Create a directory on the remote system with the given attributes.
 
         Args:
@@ -3009,7 +3273,7 @@ class Client:
             resp = self._request('POST', '/v1/files', None, body)
             self._raise_on_path_error(typing.cast('_FilesResponse', resp), path)
 
-    def remove_path(self, path: str | pathlib.PurePath, *, recursive: bool = False):
+    def remove_path(self, path: str | pathlib.PurePath, *, recursive: bool = False) -> None:
         """Remove a file or directory on the remote system.
 
         Args:
@@ -3206,8 +3470,9 @@ class Client:
                 is ``True``.
             encoding: If encoding is set (the default is UTF-8), the types
                 read or written to stdin/stdout/stderr are str, and encoding
-                is used to encode them to bytes. If encoding is None, the
-                types read or written are raw bytes.
+                is used to encode them to bytes. Output bytes that can't be
+                decoded are replaced with the U+FFFD replacement character.
+                If encoding is None, the types read or written are raw bytes.
             combine_stderr: If true, process's stderr output is combined into
                 its stdout (the stderr argument must be None). If false,
                 separate streams are used for stdout and stderr.
@@ -3272,7 +3537,7 @@ class Client:
                 if not combine_stderr:
                     stderr_ws = self._connect_websocket(task_id, 'stderr')
                     connected.append(stderr_ws)
-            except websocket.WebSocketException as e:
+            except (websocket.WebSocketException, OSError) as e:
                 # Error connecting to websockets, probably due to the exec/change
                 # finishing early with an error. Close any websockets that did
                 # connect, then call wait_change to pick up the change error.
@@ -3294,7 +3559,7 @@ class Client:
                     # to cancel_writer it'll trigger the select and end the thread.
                     cancel_reader, cancel_writer = os.pipe()
 
-                    def _cancel_stdin():
+                    def _cancel_stdin() -> None:
                         os.write(cancel_writer, b'x')  # doesn't matter what we write
                         os.close(cancel_writer)
 
@@ -3313,11 +3578,14 @@ class Client:
                 threads.append(t)
                 process_stdout = None
             else:
-                process_stdout = _WebsocketReader(stdio_ws)
+                process_stdout = _WebsocketReader(stdio_ws, encoding)
                 if encoding is not None:
+                    # wait_output() reads this in a thread, where a decoding
+                    # error would be lost, along with all of the output.
                     process_stdout = io.TextIOWrapper(
                         process_stdout,  # type: ignore
                         encoding=encoding,
+                        errors='replace',
                         newline='',
                     )
 
@@ -3328,11 +3596,12 @@ class Client:
                     threads.append(t)
                 else:
                     ws = typing.cast('_WebSocket', stderr_ws)
-                    process_stderr = _WebsocketReader(ws)
+                    process_stderr = _WebsocketReader(ws, encoding)
                     if encoding is not None:
                         process_stderr = io.TextIOWrapper(
                             process_stderr,  # type: ignore
                             encoding=encoding,
+                            errors='replace',
                             newline='',
                         )
 
@@ -3360,10 +3629,14 @@ class Client:
         # case the Pebble side times out (5s), so this side doesn't hang. See:
         # https://github.com/canonical/operator/issues/1246
         sock.settimeout(self.timeout)
-        sock.connect(self.socket_path)
-        url = self._websocket_url(task_id, websocket_id)
-        ws: _WebSocket = websocket.WebSocket(skip_utf8_validation=True)  # type: ignore
-        ws.connect(url, socket=sock)
+        try:
+            sock.connect(self.socket_path)
+            url = self._websocket_url(task_id, websocket_id)
+            ws: _WebSocket = websocket.WebSocket(skip_utf8_validation=True)  # type: ignore
+            ws.connect(url, socket=sock)
+        except BaseException:
+            sock.close()
+            raise
         # Reset to no timeout so connection can be "long polling" when data is
         # being received.
         sock.settimeout(None)
@@ -3374,7 +3647,7 @@ class Client:
         url = f'{base_url}/v1/tasks/{task_id}/websocket/{websocket_id}'
         return url
 
-    def send_signal(self, sig: int | str, services: Iterable[str]):
+    def send_signal(self, sig: int | str, services: Iterable[str]) -> None:
         """Send the given signal to the list of services named.
 
         Args:
@@ -3624,9 +3897,11 @@ class _FilesParser:
         # these, so we'll prime the parser buffer with that missing sequence.
         self._parser.feed(b'\r\n')
 
-    def _process_header(self, data: bytearray):
-        parser = email.parser.BytesFeedParser()
-        parser.feed(data)
+    def _process_header(self, data: bytearray) -> None:
+        # The bytes parser replaces anything outside ASCII in a header value,
+        # which loses a non-ASCII path. Pebble sends the headers as UTF-8.
+        parser = email.parser.FeedParser()
+        parser.feed(data.decode('utf-8', 'replace'))
         self._headers = parser.close()
 
         content_disposition = self._headers.get_content_disposition()
@@ -3635,7 +3910,11 @@ class _FilesParser:
 
         name = self._headers.get_param('name', header='content-disposition')
         if name == 'files':
-            filename = self._headers.get_filename()
+            # Not get_filename(), because that strips leading and trailing
+            # whitespace, which can be part of the path.
+            filename = self._headers.get_param('filename', header='content-disposition')
+            if isinstance(filename, tuple):
+                filename = email.utils.collapse_rfc2231_value(filename)
             if filename is None:
                 raise ProtocolError('multipart "files" part missing filename')
             self._prepare_tempfile(filename)
@@ -3644,7 +3923,7 @@ class _FilesParser:
 
         self._part_type = typing.cast('Literal["response", "files"]', name)
 
-    def _process_body(self, data: bytearray, done: bool = False):
+    def _process_body(self, data: bytearray, done: bool = False) -> None:
         if self._part_type == 'response':
             self._response_data.extend(data)
             if done:
@@ -3665,29 +3944,29 @@ class _FilesParser:
                 outfile = self._get_open_tempfile()
                 outfile.write(data)
 
-    def remove_files(self):
+    def remove_files(self) -> None:
         """Remove all temporary files on disk."""
         for file in self._files.values():
             os.unlink(file.name)
         self._files.clear()
 
-    def feed(self, data: bytes):
+    def feed(self, data: bytes) -> None:
         """Provide more data to the running parser."""
         self._parser.feed(data)
 
-    def _prepare_tempfile(self, filename: str):
+    def _prepare_tempfile(self, filename: str) -> None:
         tf = tempfile.NamedTemporaryFile(delete=False)  # ruff: ignore[open-file-with-context-handler]
-        self._files[filename] = tf  # type: ignore # we have a custom protocol for it
+        self._files[filename] = tf
         self.current_filename = filename
 
-    def _get_open_tempfile(self):
+    def _get_open_tempfile(self) -> _Tempfile:
         return self._files[self.current_filename]
 
     def get_response(self) -> _FilesResponse | None:
         """Return the deserialized JSON object from the multipart "response" field."""
         return self._response
 
-    def filenames(self):
+    def filenames(self) -> list[str]:
         """Return a list of filenames from the "files" parts of the response."""
         return list(self._files.keys())
 
@@ -3757,7 +4036,7 @@ class _MultipartParser:
         if not max_boundary_length:
             self._max_boundary_length = len(b'\r\n--' + marker + b'--\r\n') + 99
 
-    def feed(self, data: bytes):
+    def feed(self, data: bytes) -> None:
         """Feeds data incrementally into the parser."""
         if self._done:
             return

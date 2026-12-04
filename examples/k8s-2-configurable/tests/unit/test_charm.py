@@ -30,7 +30,6 @@ ROCK_LAYER = ops.pebble.Layer(
                 "summary": "FastAPI demo server",
                 "command": "/bin/uvicorn api_demo_server.app:app --host 0.0.0.0 --port 8000",
                 "startup": "enabled",
-                "environment": {"DEMO_SERVER_LOGFILE": "/tmp/demo_server.log"},
                 "on-success": "shutdown",
                 "on-failure": "shutdown",
             }
@@ -61,7 +60,6 @@ def test_pebble_layer(mock_version):
     state_out = ctx.run(ctx.on.pebble_ready(container), state_in)
     # Expected plan after Pebble ready with default config.
     expected_plan = ops.pebble.Plan(ROCK_LAYER.to_dict())
-    expected_plan.services["fastapi"].override = "merge"
 
     # Check that we have the plan we expected:
     assert state_out.get_container(container.name).plan == expected_plan
