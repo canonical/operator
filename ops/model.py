@@ -997,6 +997,8 @@ class RelationMapping(Mapping[str, list['Relation']]):
                     self._cache,
                     active=False,
                     _remote_unit=self._remote_unit,
+                    # Juju still has the relation in its relation-broken hook.
+                    _gone=relation_id != self._broken_relation_id,
                 )
         relations = self[relation_name]
         num_related = len(relations)
@@ -1708,11 +1710,16 @@ class Relation:
     active: bool
     """Indicates whether this relation is active.
 
-    This is normally ``True``; it will be ``False`` if the current event is a
-    ``relation-broken`` event associated with this relation.
+    This is normally ``True``. It's ``False`` if the current event is a
+    ``relation-broken`` event associated with this relation. It's also ``False``
+    if Juju no longer lists the relation, for example when a deferred event is
+    handled after its relation was removed.
     """
 
     _remote_unit: Unit | None
+
+    _gone: bool
+    """Whether Juju no longer knows about this relation, so it has no data."""
 
     def __init__(
         self,
@@ -1724,11 +1731,13 @@ class Relation:
         cache: _ModelCache,
         active: bool = True,
         _remote_unit: Unit | None = None,
+        _gone: bool = False,
     ):
         self.name = relation_name
         self.id = relation_id
         self.units = set()
         self.active = active
+        self._gone = _gone
         self._backend = backend
         self._cache = cache
 
@@ -1745,6 +1754,7 @@ class Relation:
         except RelationNotFoundError:
             # If the relation is dead, just treat it as if it has no remote units.
             self.active = False
+            self._gone = True
 
         # If we didn't get the remote app via our_unit.app or the units list,
         # look it up via JUJU_REMOTE_APP or "relation-list --app".
@@ -2041,7 +2051,7 @@ class RelationDataContent(LazyMapping, MutableMapping[str, str]):
         # Validate every uncached read here, so that all read paths raise
         # RelationDataAccessError rather than a bare ModelError from Juju. Reads
         # served from the cache are validated in _validate_cached_read.
-        self._validate_read_if_active()
+        self._validate_read_unless_gone()
         try:
             return self._backend.relation_get(
                 self.relation.id,
@@ -2053,17 +2063,15 @@ class RelationDataContent(LazyMapping, MutableMapping[str, str]):
             # Dead relations tell no tales (and have no data).
             return {}
 
-    def _validate_read_if_active(self) -> None:
-        """Validate a read, except on a relation that is already gone.
+    def _validate_read_unless_gone(self) -> None:
+        """Validate a read, except on a relation that Juju no longer knows about.
 
-        Dead relations tell no tales: reading a broken relation's databag gives
-        `{}` rather than raising, and that has to hold whether or not this unit
-        could have read the databag while the relation was alive. Without this,
-        validating before the read turns the empty dict `_load` returns for a
-        `RelationNotFoundError` into an access error -- and for a follower's own
-        app databag, into one that talks about a remote application.
+        Juju answers "relation not found" for every databag of a relation that's
+        gone, whether or not this unit could read the databag while the relation
+        existed, and `_load` turns that into `{}`. The relation in relation-broken
+        isn't gone: Juju still refuses the reads it would refuse in other hooks.
         """
-        if self.relation.active:
+        if not self.relation._gone:
             self._validate_read()
 
     def _validate_read(self) -> None:
@@ -2102,9 +2110,9 @@ class RelationDataContent(LazyMapping, MutableMapping[str, str]):
                 f'application databag'
             )
 
-        # type guard; we should not be accessing relation data
-        # if the remote app does not exist.
-        if app is None:
+        # Reading a databag needs a known remote app, except on the relation in
+        # relation-broken, where `relation.app` can be None.
+        if app is None and self.relation.active:
             raise RelationDataAccessError(
                 f'Remote application instance cannot be retrieved for {self.relation}.'
             )
@@ -2191,7 +2199,7 @@ class RelationDataContent(LazyMapping, MutableMapping[str, str]):
         validating here as well would mean a redundant leadership check.
         """
         if self._lazy_data is not None:
-            self._validate_read_if_active()
+            self._validate_read_unless_gone()
 
     def __getitem__(self, key: str) -> str:
         self._validate_cached_read()
