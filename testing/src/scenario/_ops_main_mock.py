@@ -113,21 +113,23 @@ class UnitStateDB:
             db.save_snapshot(stored_state._handle_path, stored_state.content)
 
 
-def _attrs_of_type(obj: object, attr_type: type[_T], *, static: bool) -> Iterator[_T]:
-    """Yield the attributes of obj that are of attr_type.
-
-    If static is true, only look up names whose stored value is already an
-    instance of attr_type. A property is never one, so its getter doesn't
-    run. The lookup still goes through getattr so that descriptors such as
-    ObjectEvents bind to obj.
-    """
+def _stored_attrs_of_type(obj: object, attr_type: type[_T]) -> Iterator[_T]:
+    """Yield the attributes of obj whose stored value is of attr_type, without running getters."""
     for name in dir(obj):
-        if static and not isinstance(inspect.getattr_static(obj, name, None), attr_type):
+        if isinstance(inspect.getattr_static(obj, name, None), attr_type):
+            # Use getattr so that descriptors such as ObjectEvents bind to obj.
+            yield getattr(obj, name)
+
+
+def _computed_attrs_of_type(obj: object, attr_type: type[_T]) -> Iterator[_T]:
+    """Yield the attributes of obj of attr_type that are only reachable by running a getter."""
+    for name in dir(obj):
+        if isinstance(inspect.getattr_static(obj, name, None), attr_type):
             continue
         try:
             attr = getattr(obj, name)
         except Exception:  # ruff: ignore[try-except-continue]
-            # A property that raises can't be the event source, so it shouldn't
+            # A getter that raises can't be the event source, so it shouldn't
             # stop the search from reaching one that is.
             continue
         if isinstance(attr, attr_type):
@@ -231,16 +233,29 @@ class Ops(_Manager, Generic[CharmType]):
             emitter_type = type(self.event._custom_event.emitter)
             # We require the event source to be an attribute on the charm object.
             # Essentially, we are replacing the unbound event with a bound one.
-            # The static pass avoids running properties on the charm and its
-            # objects, which real ops never does at this point. A property can
-            # raise, or succeed with side effects that leak into the output
-            # state (for example, logging or Pebble calls). Only an event source
-            # that can only be reached through a property needs the broader pass.
-            for static in (True, False):
-                for attr in _attrs_of_type(self.charm, ops.Object, static=static):
-                    for sub_attr in _attrs_of_type(attr, ops.ObjectEvents, static=static):
-                        if type(sub_attr) is emitter_type:
-                            return getattr(sub_attr, self.event._custom_event.event_kind)
+            event_kind = self.event._custom_event.event_kind
+            # Real ops doesn't run properties on the charm and its objects at
+            # this point, and a getter can have side effects that leak into the
+            # output state (for example, logging or Pebble calls). Try the
+            # attributes that need no getter first. Either level can be behind
+            # a getter, so the fallback covers each combination. A computed
+            # object is searched for both kinds of events in one pass, so that
+            # its getter only runs once.
+            stored, computed = _stored_attrs_of_type, _computed_attrs_of_type
+
+            def any_(obj: object, attr_type: type[_T]) -> Iterator[_T]:
+                yield from stored(obj, attr_type)
+                yield from computed(obj, attr_type)
+
+            for find_obj, find_events in (
+                (stored, stored),
+                (stored, computed),
+                (computed, any_),
+            ):
+                for obj in find_obj(self.charm, ops.Object):
+                    for events in find_events(obj, ops.ObjectEvents):
+                        if type(events) is emitter_type:
+                            return getattr(events, event_kind)
 
         owner = (
             self._get_owner(self.charm, self.event._owner_path) if self.event else self.charm.on

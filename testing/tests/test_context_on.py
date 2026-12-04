@@ -584,12 +584,42 @@ class CustomCharmWithBrokenAndLazyConsumer(CustomCharmWithLazyConsumer):
         raise RuntimeError('this property must not stop the event source search')
 
 
+class MyConsumerWithEventsProperty(ops.Object):
+    def __init__(self, charm: ops.CharmBase):
+        super().__init__(charm, 'my-consumer')
+
+    @property
+    def on(self) -> CustomEvents:
+        # Bind the events to this object without storing them on the class, so
+        # that they're only reachable through this property.
+        return MyConsumer.on.__get__(self, type(self))
+
+
+class CustomCharmWithConsumerEventsProperty(ContextCharm):
+    def __init__(self, framework: ops.Framework):
+        super().__init__(framework)
+        self.consumer = MyConsumerWithEventsProperty(self)
+        framework.observe(self.consumer.on.foo_started, self._on_event)
+
+
+class CustomCharmWithLazyConsumerEventsProperty(ContextCharm):
+    def __init__(self, framework: ops.Framework):
+        super().__init__(framework)
+        framework.observe(self.lazy_consumer.on.foo_started, self._on_event)
+
+    @property
+    def lazy_consumer(self) -> MyConsumerWithEventsProperty:
+        return MyConsumerWithEventsProperty(self)
+
+
 @pytest.mark.parametrize(
     'charm_type',
     [
         CustomCharmWithConsumerProperty,
         CustomCharmWithLazyConsumer,
         CustomCharmWithBrokenAndLazyConsumer,
+        CustomCharmWithConsumerEventsProperty,
+        CustomCharmWithLazyConsumerEventsProperty,
     ],
 )
 def test_custom_event_source_and_properties(charm_type: type[ContextCharm]):
