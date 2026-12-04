@@ -11,6 +11,9 @@ it needs comes from the environment the workflow sets:
     VERSION_INPUT  An explicit version, or empty to infer one from the commits.
     DRY_RUN        'true' when nothing is going to be pushed.
     CHANGELOG      The uvx `--from` spec for the team's changelog tool.
+    GH_TOKEN       A token for the GitHub API, for this script's `gh api`
+                   calls and for the changelog tool's pull request author
+                   lookups.
 
 It writes the changelog entry for the commits since the last tag to
 `$RUNNER_TEMP/changes-entry.md`, for the later steps, and sets `previous`,
@@ -162,7 +165,19 @@ def main() -> None:
     if branch.endswith('-maintenance'):
         subjects = run('git', 'log', '--no-merges', '--format=%s', f'{previous}..HEAD')
         extra = ('--backports', str(backports(repository, subjects, runner_temp)))
-    entry = run(*tool, 'changes-entry', '--repo', repository, '--tag', version, *extra, input=log)
+    # A git log only has a handle for someone who commits from a no-reply
+    # address, so the contributors are credited by their pull request's login.
+    entry = run(
+        *tool,
+        'changes-entry',
+        '--repo',
+        repository,
+        '--tag',
+        version,
+        '--github-logins',
+        *extra,
+        input=log,
+    )
     (runner_temp / 'changes-entry.md').write_text(entry)
     print(entry, end='')
 
