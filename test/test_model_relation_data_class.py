@@ -1484,6 +1484,24 @@ def test_relation_load_falls_back_when_type_hint_is_not_a_type():
     assert obj.count == 0
 
 
+# At module level, so that the outer class's type hints can resolve it.
+@dataclasses.dataclass
+class _UnresolvableInner:
+    count: int | 1 = 0  # pyright: ignore[reportGeneralTypeIssues]
+    name: str = ''
+
+
+def test_relation_load_nested_fallback_ignores_unknown_keys():
+    """A nested dataclass with unresolvable type hints ignores a key that names no field."""
+
+    @dataclasses.dataclass
+    class Data:
+        inner: _UnresolvableInner
+
+    obj = _load_into(Data, {'inner': json.dumps({'name': 'x', 'unknown': 1})})
+    assert obj.inner == _UnresolvableInner(name='x')
+
+
 def test_relation_load_fallback_error_is_not_chained_to_type_hint_error():
     """An error from the data class in the fallback path is reported on its own.
 

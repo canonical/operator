@@ -442,10 +442,10 @@ def build_dataclass(
     the type parameters of a generic ``cls`` to the type arguments that
     replace them in the type hints.
 
-    Falls back to the un-coerced ``cls(*args, **{**extra_kwargs, **data})`` if
-    ``get_type_hints`` raises, which happens even if a single field's
-    annotation is unresolvable, because ``get_type_hints`` resolves every
-    field at once. This is most likely to happen with a
+    Falls back to passing the values in ``data`` that name a field without
+    coercing them if ``get_type_hints`` raises, which happens even if a single
+    field's annotation is unresolvable, because ``get_type_hints`` resolves
+    every field at once. This is most likely to happen with a
     ``TYPE_CHECKING``-only import that has no runtime name.
 
     Raises ``TypeError`` (via the dataclass ``__init__``) if a required field is
@@ -453,23 +453,22 @@ def build_dataclass(
     ``ValueError``/``TypeError`` from coercion of malformed values.
     """
     extra_kwargs = extra_kwargs or {}
-    kwargs: Mapping[str, object]
     try:
         hints = get_type_hints(cls)
     except (NameError, TypeError) as e:
         msg = 'Unable to resolve type hints for %s, not coercing relation data: %s'
         logger.debug(msg, cls.__name__, e)
-        # Without type hints, data is passed to __init__ as is, so a key that
-        # isn't a str makes it raise TypeError, as for any unexpected keyword.
-        kwargs = cast('Mapping[str, object]', data)
-    else:
-        kwargs = {}
-        for field in dataclasses.fields(cls):
-            if field.name not in data:
-                continue
+        hints = None
+    kwargs: dict[str, object] = {}
+    for field in dataclasses.fields(cls):
+        if field.name not in data:
+            continue
+        value = data[field.name]
+        if hints is not None:
             hint = hints[field.name]
             if type_args:
                 hint = _substitute_type_args(hint, type_args)
-            kwargs[field.name] = _coerce_field(hint, data[field.name])
+            value = _coerce_field(hint, value)
+        kwargs[field.name] = value
     # Relation data wins over a keyword argument of the same name.
     return cls(*args, **{**extra_kwargs, **kwargs})
