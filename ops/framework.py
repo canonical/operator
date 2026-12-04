@@ -976,6 +976,8 @@ class Framework(Object):
         last_event_path = None
         deferred = True
         notices = tuple(self._storage.notices(single_event_path))
+        # An event has a notice per observer that deferred it; warn once per event.
+        warned_unknown: set[str] = set()
         for i, (event_path, observer_path, method_name) in enumerate(notices):
             event_handle = Handle.from_path(event_path)
 
@@ -988,6 +990,14 @@ class Framework(Object):
             try:
                 event = self.load_snapshot(event_handle)
             except NoTypeError:
+                if event_path not in warned_unknown:
+                    warned_unknown.add(event_path)
+                    logger.warning(
+                        'Dropping the deferred event %s: its type is no longer registered. '
+                        'For deferred events to be re-emitted, create the object that '
+                        'defines the event on every dispatch.',
+                        event_path,
+                    )
                 self._storage.drop_notice(event_path, observer_path, method_name)
                 continue
 
