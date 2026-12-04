@@ -30,7 +30,7 @@ We have a team [Python style guide](https://github.com/canonical/charm-tech/blob
 ## Dependencies
 
 The Python dependencies of `ops` are kept as minimal as possible, to avoid
-bloat and to minimise conflict with the charm's dependencies. The dependencies
+bloat and to minimize conflict with the charm's dependencies. The dependencies
 are listed in [pyproject.toml](pyproject.toml) in the `project.dependencies` section.
 
 When adding a new dependency, also add it to the appropriate group in
@@ -113,7 +113,7 @@ Changes should include tests. Where reasonable, prefer to write 'Scenario' tests
 
 Harness is in maintenance mode. We only change it for security fixes, for significant bugs, and where it shares code with Scenario. If a difference between Harness and Juju or Pebble breaks a real charm's tests, open an issue that names the charm before opening a PR. If a PR only changes how Harness behaves, and doesn't have such an issue, we'll close the PR. A fix to code that Harness shares with Scenario can change Harness too; there's no need to split it to keep Harness unchanged.
 
-Scenario and Harness both simulate Juju and Pebble. When changing their behaviour to more accurately simulate Juju or Pebble, cite the real behaviour in the PR description. Good evidence would be a permalink to the Juju or Pebble source at a specific commit, or output from a real controller or Pebble server, or ideally both.
+Scenario and Harness both simulate Juju and Pebble. When changing their behavior to more accurately simulate Juju or Pebble, cite the real behavior in the PR description. Good evidence would be a permalink to the Juju or Pebble source at a specific commit, or output from a real controller or Pebble server, or ideally both.
 
 Tests for Ops should go in the test module corresponding to the code. For example, a feature added in `ops/main.py` would go in `test/test_main.py`. However, when adding a large number of logically related tests, consider putting these in their own file, named accordingly. For example, if adding a feature `foo` in `ops/main.py`, the tests might go in `test/test_main_foo.py`.
 
@@ -189,11 +189,11 @@ The published docs at [canonical.com/juju/docs/ops](https://canonical.com/juju/d
 
 The documentation uses Canonical's [Sphinx Stack](https://github.com/canonical/sphinx-stack).
 
-Sphinx Stack provides [`docs/conf.py`](./docs/conf.py), which we've customised with project metadata (as expected). We've also added config that goes beyond the provisions of Sphinx Stack. Search for `[BEYOND SPHINX STACK]` in `docs/conf.py`.
+Sphinx Stack provides [`docs/conf.py`](./docs/conf.py), which we've customized with project metadata (as expected). We've also added config that goes beyond the provisions of Sphinx Stack. Search for `[BEYOND SPHINX STACK]` in `docs/conf.py`.
 
 Sphinx Stack provides [`docs/Makefile`](./docs/Makefile). We've replaced the stock `$(DOCS_VENVDIR)` target by a custom version that uses uv to ensure that `ops-scenario` and `ops-tracing` are installed in the virtual environment.
 
-Keep these customisations in mind when upgrading Sphinx Stack. To upgrade Sphinx Stack, see [Update the new Sphinx Stack](https://documentation.ubuntu.com/sphinx-stack/latest/how-to/update-sphinx-stack/new-sphinx-stack/).
+Keep these customizations in mind when upgrading Sphinx Stack. To upgrade Sphinx Stack, see [Update the new Sphinx Stack](https://documentation.ubuntu.com/sphinx-stack/latest/how-to/update-sphinx-stack/new-sphinx-stack/).
 
 ## Contributing docs
 
@@ -241,7 +241,7 @@ We do note when features behave differently when using different versions of Juj
 In docstrings:
 
 - Use `.. jujuadded:: x.y` to indicate that the feature is only available when using version x.y (or higher) of Juju.
-- Use `.. jujuchanged:: x.y` when the feature's behaviour changed in version x.y of Juju.
+- Use `.. jujuchanged:: x.y` when the feature's behavior changed in version x.y of Juju.
 - Use `.. jujuremoved:: x.y` when the feature was removed in version x.y of Juju.
 
 Similar directives also work in MyST Markdown. For example:
@@ -371,7 +371,7 @@ Nothing needs to be added to a maintenance branch first. Both workflows run from
 
 "Propose a release" stops with an error, instead of opening the PR, if the commits on a maintenance branch since its last tag include a feature or a breaking change. That means somebody has put a commit on the wrong branch, and a release is not the place to absorb it: fix the branch, or pass an explicit `version` if it really is what you want. Remember to untick "Set as the latest release" on the draft.
 
-A **pre-release** needs an explicit `version`, for example `3.9.0rc1`, because the commits never imply one. The draft is marked as a pre-release, and it does go to PyPI: the Publish workflow fires on any published release rather than on a version pattern. A pre-release gets a post-release bump like any other release, and the bump drops the suffix, so after 3.4.0b3 the branch goes back to working towards `3.4.0.dev0`.
+A **pre-release** needs an explicit `version`, for example `3.9.0rc1`, because the commits never imply one. The draft is marked as a pre-release, and it does go to PyPI: the Publish workflow fires on any published release rather than on a version pattern. A pre-release gets a post-release bump like any other release, and the bump drops the suffix, so after 3.4.0b3 the branch goes back to working toward `3.4.0.dev0`.
 
 A **major release** needs an explicit `version` too. A `!` on a commit is surfaced in the changelog under "Breaking Changes" but is never read as a major bump, because we sometimes let a breaking change ride in a minor release.
 
