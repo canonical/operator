@@ -106,6 +106,10 @@ class CharmSpec(Generic[CharmType]):
     do in ``charmcraft.yaml``, rather than in separate mappings.
     """
 
+    def __post_init__(self):
+        # Copy deeply, so that changing the caller's mapping doesn't change the spec.
+        object.__setattr__(self, 'meta', copy.deepcopy(dict(self.meta)))
+
 
 @dataclasses.dataclass(frozen=True)
 class Dispatch:

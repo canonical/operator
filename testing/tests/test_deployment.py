@@ -397,11 +397,19 @@ def test_a_charm_spec_can_be_deployed_more_than_once(juju: Juju):
     assert two.leader.state.unit_status == ActiveStatus('start:info')
 
 
-def test_changing_a_charm_spec_after_deploying_does_not_change_the_app(juju: Juju):
+def test_changing_the_metadata_after_creating_a_charm_spec_does_not_change_the_spec():
     meta: dict[str, Any] = {**META, 'containers': {'workload': {}}}
-    app = juju.deploy(spec(MyCharm, meta))
-    juju.settle()
+    charm = CharmSpec(MyCharm, meta=meta)
     meta['containers']['sidecar'] = {}
+    meta['name'] = 'other'
+    assert charm.meta == {**META, 'containers': {'workload': {}}}
+
+
+def test_changing_a_charm_spec_after_deploying_does_not_change_the_app(juju: Juju):
+    charm = spec(MyCharm, {**META, 'containers': {'workload': {}}})
+    app = juju.deploy(charm)
+    juju.settle()
+    charm.meta['containers']['sidecar'] = {}
     unit = juju.add_unit(app)
     juju.settle()
     assert app.meta['containers'] == {'workload': {}}
