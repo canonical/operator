@@ -93,7 +93,12 @@ NON_TRIVIAL = testing.State(
                     'web',
                     start=testing.ServiceStart.FAILS,
                     failure_mode=testing.ServiceFailureMode.EXEC_ERROR,
-                )
+                ),
+                testing.ServiceBehaviour(
+                    'worker',
+                    start=testing.ServiceStart.EXITS,
+                    exit_code=testing.ServiceExitCode.SUCCESS,
+                ),
             },
         )
     },

@@ -20,6 +20,7 @@ from scenario.state import (
     Mount,
     Notice,
     ServiceBehaviour,
+    ServiceExitCode,
     ServiceFailureMode,
     ServiceStart,
     State,
@@ -2287,3 +2288,231 @@ def test_service_shutdown_stops_the_running_services():
         'ok': ops.pebble.ServiceStatus.INACTIVE,
         'svc': ops.pebble.ServiceStatus.ERROR,
     }
+
+
+def _exit_layer(on_success: str | None = None, on_failure: str | None = None) -> ops.pebble.Layer:
+    service: ServiceDict = {
+        'override': 'replace',
+        'command': "sh -c 'sleep 1000'",
+        'startup': 'enabled',
+    }
+    if on_success is not None:
+        service['on-success'] = on_success
+    if on_failure is not None:
+        service['on-failure'] = on_failure
+    return ops.pebble.Layer({'services': {'svc': service}})
+
+
+@pytest.mark.parametrize(
+    'exit_code, on_success, on_failure, expected',
+    [
+        (ServiceExitCode.FAILURE, None, 'ignore', ops.pebble.ServiceStatus.ERROR),
+        (ServiceExitCode.FAILURE, None, None, 'backoff'),
+        (ServiceExitCode.FAILURE, None, 'restart', 'backoff'),
+        (ServiceExitCode.SUCCESS, 'ignore', None, ops.pebble.ServiceStatus.INACTIVE),
+        (ServiceExitCode.SUCCESS, None, None, 'backoff'),
+        (ServiceExitCode.SUCCESS, 'restart', None, 'backoff'),
+    ],
+)
+def test_service_exits_status_by_exit_code_and_policy(
+    exit_code: ServiceExitCode,
+    on_success: str | None,
+    on_failure: str | None,
+    expected: ops.pebble.ServiceStatus | str,
+):
+    """The resulting status follows the exit code and the matching policy."""
+    layer = _exit_layer(on_success=on_success, on_failure=on_failure)
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': layer},
+        service_behaviours={
+            ServiceBehaviour('svc', start=ServiceStart.EXITS, exit_code=exit_code)
+        },
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        # Unlike FAILS, the call succeeds.
+        workload.start('svc')
+        assert workload.get_service('svc').current == expected
+        state_out = mgr.run()
+    assert state_out.get_container('foo').service_statuses['svc'] == expected
+
+
+@pytest.mark.parametrize('op', ['start', 'restart', 'replan', 'autostart'])
+def test_service_exits_all_entry_points_succeed(op: str):
+    """EXITS never raises ChangeError, whichever call starts the service."""
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': _exit_layer(on_failure='ignore')},
+        service_behaviours={ServiceBehaviour('svc', start=ServiceStart.EXITS)},
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        _start_via(workload, op)
+        assert workload.get_service('svc').current == ops.pebble.ServiceStatus.ERROR
+
+
+def test_service_exits_unsupported_on_success_policy_raises():
+    """An on-success value Pebble doesn't accept raises NotImplementedError, like FAILS."""
+    # Pebble doesn't accept success-shutdown for on-success.
+    layer = _exit_layer(on_success='success-shutdown')
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': layer},
+        service_behaviours={
+            ServiceBehaviour('svc', start=ServiceStart.EXITS, exit_code=ServiceExitCode.SUCCESS)
+        },
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        with pytest.raises(NotImplementedError):
+            workload.start('svc')
+
+
+def test_service_exits_mixed_with_fails_and_runs():
+    """Each service's outcome is its own.
+
+    One start() call asks for a RUNS, a FAILS, and an EXITS service. The FAILS
+    one makes the call raise ChangeError, but the EXITS one still ends up in
+    its own post-exit status rather than ACTIVE.
+    """
+    layer = ops.pebble.Layer({
+        'services': {
+            'healthy': {'override': 'replace', 'command': '/bin/sleep 1000', 'startup': 'enabled'},
+            'crashy': {
+                'override': 'replace',
+                'command': '/bin/false',
+                'startup': 'enabled',
+                'on-failure': 'ignore',
+            },
+            'exity': {
+                'override': 'replace',
+                'command': "sh -c 'sleep 1000'",
+                'startup': 'enabled',
+                'on-failure': 'ignore',
+            },
+        }
+    })
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': layer},
+        service_behaviours={
+            ServiceBehaviour('crashy', start=ServiceStart.FAILS),
+            ServiceBehaviour('exity', start=ServiceStart.EXITS),
+        },
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        with pytest.raises(ops.pebble.ChangeError):
+            workload.start('healthy', 'crashy', 'exity')
+        assert workload.get_service('healthy').current == ops.pebble.ServiceStatus.ACTIVE
+        assert workload.get_service('crashy').current == ops.pebble.ServiceStatus.ERROR
+        assert workload.get_service('exity').current == ops.pebble.ServiceStatus.ERROR
+
+
+@pytest.mark.parametrize('op', ['start', 'restart', 'replan', 'autostart'])
+@pytest.mark.parametrize(
+    'exit_code, on_success, on_failure',
+    [
+        (ServiceExitCode.FAILURE, None, 'shutdown'),
+        (ServiceExitCode.FAILURE, None, 'success-shutdown'),
+        (ServiceExitCode.SUCCESS, 'shutdown', None),
+        (ServiceExitCode.SUCCESS, 'failure-shutdown', None),
+    ],
+)
+def test_service_exits_with_shutdown_policy_makes_container_unreachable(
+    op: str,
+    exit_code: ServiceExitCode,
+    on_success: str | None,
+    on_failure: str | None,
+):
+    """The start succeeds, and then Pebble is gone for the rest of the run."""
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': _exit_layer(on_success=on_success, on_failure=on_failure)},
+        service_behaviours={
+            ServiceBehaviour('svc', start=ServiceStart.EXITS, exit_code=exit_code)
+        },
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        _start_via(workload, op)
+        assert not workload.can_connect()
+        with pytest.raises(ops.pebble.ConnectionError):
+            workload.get_service('svc')
+        state_out = mgr.run()
+    container_out = state_out.get_container('foo')
+    assert not container_out.can_connect
+    assert container_out.service_statuses['svc'] == ops.pebble.ServiceStatus.ERROR
+
+
+@pytest.mark.parametrize(
+    'exit_code, on_success, on_failure',
+    [
+        (ServiceExitCode.FAILURE, 'shutdown', 'ignore'),
+        (ServiceExitCode.SUCCESS, 'ignore', 'shutdown'),
+    ],
+)
+def test_service_exits_shutdown_policy_for_the_other_exit_code_is_not_used(
+    exit_code: ServiceExitCode,
+    on_success: str,
+    on_failure: str,
+):
+    """Only the policy for the declared exit code applies."""
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': _exit_layer(on_success=on_success, on_failure=on_failure)},
+        service_behaviours={
+            ServiceBehaviour('svc', start=ServiceStart.EXITS, exit_code=exit_code)
+        },
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        workload.start('svc')
+        assert workload.can_connect()
+        state_out = mgr.run()
+    assert state_out.get_container('foo').can_connect
+
+
+@pytest.mark.parametrize(
+    'exit_code, on_success, on_failure, policy',
+    [
+        (ServiceExitCode.FAILURE, None, 'shutdown', 'on-failure: shutdown'),
+        (ServiceExitCode.SUCCESS, 'failure-shutdown', None, 'on-success: failure-shutdown'),
+    ],
+)
+def test_connection_error_after_exit_shutdown_names_the_service(
+    exit_code: ServiceExitCode,
+    on_success: str | None,
+    on_failure: str | None,
+    policy: str,
+):
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': _exit_layer(on_success=on_success, on_failure=on_failure)},
+        service_behaviours={
+            ServiceBehaviour('svc', start=ServiceStart.EXITS, exit_code=exit_code)
+        },
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        workload.start('svc')
+        with pytest.raises(ops.pebble.ConnectionError) as exc_info:
+            workload.get_services()
+    assert str(exc_info.value) == (
+        f'Cannot connect to Pebble: it shut down after service "svc" exited ({policy})'
+    )

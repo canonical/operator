@@ -65,6 +65,7 @@ from .state import (
     Relation,
     RelationBase,
     ServiceBehaviour,
+    ServiceExitCode,
     ServiceFailureMode,
     ServiceStart,
     Storage,
@@ -163,10 +164,10 @@ def _copy_results(results: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-# The on-failure actions that make Pebble shut itself down rather than act on
-# the service. Which kind of shutdown each one is (success or failure) makes
-# no difference within a hook: either way the daemon goes away.
-_SHUTDOWN_ACTIONS = frozenset({'shutdown', 'success-shutdown'})
+# The on-success and on-failure actions that make Pebble shut itself down
+# rather than act on the service. Which kind of shutdown each one is (success
+# or failure) makes no difference within a hook: either way the daemon goes away.
+_SHUTDOWN_ACTIONS = frozenset({'shutdown', 'success-shutdown', 'failure-shutdown'})
 
 _F = TypeVar('_F', bound=Callable[..., Any])
 
@@ -1038,7 +1039,7 @@ class _MockPebbleClient(_TestingPebbleClient):
 
         self._changes: dict[str, pebble.Change] = {}
         # The service and on-failure action that shut Pebble down, if any.
-        self._shutdown_cause: tuple[str, str] | None = None
+        self._shutdown_cause: str | None = None
 
         # load any existing notices and check information from the state
         self._notices: dict[tuple[str, str], pebble.Notice] = {}
@@ -1152,6 +1153,8 @@ class _MockPebbleClient(_TestingPebbleClient):
                 super().replan_services(timeout=timeout, delay=delay)
             finally:
                 self._update_state_check_infos()
+            self._apply_exit_behaviours(enabled)
+            self._shut_down_after_exits(enabled)
             return
         # Pebble sets up the checks before it starts the services, and keeps
         # them when a declared failure makes the replan fail.
@@ -1171,7 +1174,10 @@ class _MockPebbleClient(_TestingPebbleClient):
             raise TypeError(f'start_services should take a list of names, not just "{services}"')
         if self._has_failing_behaviour(self._not_running(services)):
             return self._start_with_behaviours(services, skip_running=True)
-        return super().start_services(services, timeout=timeout, delay=delay)
+        change_id = super().start_services(services, timeout=timeout, delay=delay)
+        self._apply_exit_behaviours(services)
+        self._shut_down_after_exits(services)
+        return change_id
 
     def restart_services(
         self,
@@ -1183,14 +1189,20 @@ class _MockPebbleClient(_TestingPebbleClient):
             raise TypeError(f'restart_services should take a list of names, not just "{services}"')
         if self._has_failing_behaviour(services):
             return self._start_with_behaviours(services, kind='restart')
-        return super().restart_services(services, timeout=timeout, delay=delay)
+        change_id = super().restart_services(services, timeout=timeout, delay=delay)
+        self._apply_exit_behaviours(services)
+        self._shut_down_after_exits(services)
+        return change_id
 
     def autostart_services(self, timeout: float = 30.0, delay: float = 0.1):
         self._check_connection()
         enabled = self._enabled_service_names()
         if self._has_failing_behaviour(self._not_running(enabled)):
             return self._start_with_behaviours(enabled, kind='autostart', skip_running=True)
-        return super().autostart_services(timeout=timeout, delay=delay)
+        change_id = super().autostart_services(timeout=timeout, delay=delay)
+        self._apply_exit_behaviours(enabled)
+        self._shut_down_after_exits(enabled)
+        return change_id
 
     def _enabled_service_names(self) -> list[str]:
         # The services that ``autostart``/``replan`` will try to start.
@@ -1220,6 +1232,35 @@ class _MockPebbleClient(_TestingPebbleClient):
                 return True
         return False
 
+    def _apply_exit_behaviours(self, services: list[str]) -> None:
+        """Set the status of each requested ``EXITS`` service to its post-exit value.
+
+        Only called after a start/restart/replan/autostart call has succeeded
+        and set every requested service ``ACTIVE``. An ``EXITS`` service's
+        call succeeds (unlike ``FAILS``), but the service doesn't stay up.
+        """
+        known_services = self._render_services()
+        for name in services:
+            behaviour = self._find_service_behaviour(name)
+            if behaviour is None or behaviour.start is not ServiceStart.EXITS:
+                continue
+            self._service_status[name] = self._service_exit_detail(known_services[name], behaviour)
+
+    def _shut_down_after_exits(self, services: list[str]) -> None:
+        """Shut Pebble down if a requested ``EXITS`` service's exit action says to.
+
+        Called last, after the call has succeeded: the start itself isn't
+        affected, only what comes after.
+        """
+        known_services = self._render_services()
+        for name in services:
+            behaviour = self._find_service_behaviour(name)
+            if behaviour is None or behaviour.start is not ServiceStart.EXITS:
+                continue
+            if self._triggers_shutdown(known_services[name], behaviour):
+                self._shut_down(self._exit_cause(name, known_services[name], behaviour))
+                return
+
     def _start_with_behaviours(
         self,
         services: list[str],
@@ -1232,7 +1273,9 @@ class _MockPebbleClient(_TestingPebbleClient):
         Only called when at least one requested service is declared
         ``ServiceStart.FAILS``, so this always raises ``pebble.ChangeError``,
         matching what real Pebble raises. Services with no declared FAILS
-        behaviour reach ACTIVE before the error is raised. This doesn't follow
+        behaviour still reach a status before the error is raised (ACTIVE,
+        or an ``EXITS`` service's post-exit status), because Pebble tracks
+        each service's start attempt independently. This doesn't follow
         ``requires`` yet: Pebble holds a service that requires a failing one,
         but here it reaches ACTIVE too, and a required service's
         ``on-failure`` shutdown doesn't happen. It also doesn't follow ``after`` or
@@ -1246,9 +1289,10 @@ class _MockPebbleClient(_TestingPebbleClient):
         With ``skip_running``, services that are already running are left
         alone, as Pebble does for a start, autostart or replan.
 
-        If a failing service's ``on-failure`` action is a shutdown, Pebble
-        shuts itself down after the change: the charm still gets the
-        ``ChangeError``, and then the container is unreachable.
+        If a failing service's ``on-failure`` action, or an ``EXITS``
+        service's exit action, is a shutdown, Pebble shuts itself down after
+        the change: the charm still gets the ``ChangeError``, and then the
+        container is unreachable.
         """
         self._check_connection()
         if not services:
@@ -1270,18 +1314,29 @@ class _MockPebbleClient(_TestingPebbleClient):
         ordered = sorted(services)
 
         failing: list[tuple[str, ServiceBehaviour]] = []
+        shutdown_cause: str | None = None
         for name in ordered:
             if name in running:
                 continue
             behaviour = self._find_service_behaviour(name)
             if behaviour is not None and behaviour.start is ServiceStart.FAILS:
                 failing.append((name, behaviour))
+            elif behaviour is not None and behaviour.start is ServiceStart.EXITS:
+                # An EXITS service started alongside a FAILS one still comes
+                # up and then exits, because Pebble tracks each service's start
+                # attempt independently.
+                self._service_status[name] = self._service_exit_detail(
+                    known_services[name], behaviour
+                )
+                if shutdown_cause is None and self._triggers_shutdown(
+                    known_services[name], behaviour
+                ):
+                    shutdown_cause = self._exit_cause(name, known_services[name], behaviour)
             else:
                 self._service_status[name] = pebble.ServiceStatus.ACTIVE
 
         tasks: list[pebble.Task] = []
         bullets: list[str] = []
-        shutdown_cause: tuple[str, str] | None = None
         spawn_time = datetime.datetime.now(tz=datetime.timezone.utc)
         ready_time = spawn_time + datetime.timedelta(milliseconds=10)
 
@@ -1320,7 +1375,10 @@ class _MockPebbleClient(_TestingPebbleClient):
             reason, status, log = self._service_failure_detail(known_services[name], behaviour)
             self._service_status[name] = status
             if shutdown_cause is None and self._triggers_shutdown(known_services[name], behaviour):
-                shutdown_cause = (name, known_services[name].on_failure)
+                shutdown_cause = (
+                    f'service "{name}" failed to start '
+                    f'(on-failure: {known_services[name].on_failure})'
+                )
             bullets.append(f'- Start service "{name}" ({reason})')
             tasks.append(_task(name, 'start', 'Error', log))
 
@@ -1346,7 +1404,7 @@ class _MockPebbleClient(_TestingPebbleClient):
         if shutdown_cause is not None:
             # The charm still gets the error for the start, and then finds
             # Pebble gone on its next call.
-            self._shut_down(*shutdown_cause)
+            self._shut_down(shutdown_cause)
         raise pebble.ChangeError(err, change)
 
     def _service_failure_detail(
@@ -1384,7 +1442,7 @@ class _MockPebbleClient(_TestingPebbleClient):
     def _on_failure_verb(on_failure: str) -> str:
         if on_failure in ('', 'restart'):
             return 'restart'
-        if on_failure == 'ignore' or on_failure in _SHUTDOWN_ACTIONS:
+        if on_failure in ('ignore', 'shutdown', 'success-shutdown'):
             return on_failure
         # Pebble rejects any other on-failure action when it loads the layer.
         raise NotImplementedError(
@@ -1393,34 +1451,86 @@ class _MockPebbleClient(_TestingPebbleClient):
             "'ignore', 'shutdown' and 'success-shutdown'."
         )
 
+    def _service_exit_detail(
+        self,
+        service: pebble.Service,
+        behaviour: ServiceBehaviour,
+    ) -> pebble.ServiceStatus | str:
+        """Return the resulting status for an ``EXITS`` service.
+
+        The call that started the service has already succeeded, so there's
+        no reason, log or ``ChangeError`` to build here, only the status.
+        """
+        if behaviour.exit_code is ServiceExitCode.SUCCESS:
+            verb = self._on_success_verb(service.on_success)
+        else:
+            verb = self._on_failure_verb(service.on_failure)
+        if verb == 'restart':
+            return 'backoff'
+        if verb == 'ignore' and behaviour.exit_code is ServiceExitCode.SUCCESS:
+            return pebble.ServiceStatus.INACTIVE
+        # Pebble leaves the service exited (ERROR) after a nonzero exit with
+        # ignore, and after any exit whose action is a shutdown.
+        return pebble.ServiceStatus.ERROR
+
+    @staticmethod
+    def _on_success_verb(on_success: str) -> str:
+        if on_success in ('', 'restart'):
+            return 'restart'
+        # Pebble doesn't accept success-shutdown for on-success.
+        if on_success in ('ignore', 'shutdown', 'failure-shutdown'):
+            return on_success
+        raise NotImplementedError(
+            f'on-success: {on_success!r} is not modelled; only '
+            "'' (Pebble's default, equivalent to 'restart'), 'restart', 'ignore', "
+            "'shutdown' and 'failure-shutdown' are."
+        )
+
     @staticmethod
     def _triggers_shutdown(service: pebble.Service, behaviour: ServiceBehaviour) -> bool:
-        """Whether a ``FAILS`` service's exit makes Pebble shut itself down.
+        """Whether a service's declared exit makes Pebble shut itself down.
 
-        Pebble applies the ``on-failure`` action to a service that exits while
-        it is starting. A command that can't be exec'd at all never exits, so
-        its policy never applies.
+        Pebble applies ``on-failure`` to a nonzero exit and ``on-success`` to a
+        clean one, both for a service that exits while it is starting
+        (``FAILS``) and for one that exits later (``EXITS``). A command that
+        can't be exec'd at all never exits, so its policy never applies.
         """
-        if behaviour.failure_mode is ServiceFailureMode.EXEC_ERROR:
+        if behaviour.start is ServiceStart.FAILS:
+            if behaviour.failure_mode is ServiceFailureMode.EXEC_ERROR:
+                return False
+            action = service.on_failure
+        elif behaviour.start is ServiceStart.EXITS:
+            if behaviour.exit_code is ServiceExitCode.SUCCESS:
+                action = service.on_success
+            else:
+                action = service.on_failure
+        else:
             return False
-        return service.on_failure in _SHUTDOWN_ACTIONS
+        return action in _SHUTDOWN_ACTIONS
 
-    def _shut_down(self, service_name: str, action: str) -> None:
+    @staticmethod
+    def _exit_cause(name: str, service: pebble.Service, behaviour: ServiceBehaviour) -> str:
+        """Describe an ``EXITS`` service's exit, for the error after a shutdown."""
+        if behaviour.exit_code is ServiceExitCode.SUCCESS:
+            return f'service "{name}" exited (on-success: {service.on_success})'
+        return f'service "{name}" exited (on-failure: {service.on_failure})'
+
+    def _shut_down(self, cause: str) -> None:
         """Make the container unreachable for the rest of the run.
 
-        When a service's ``on-failure`` action is a shutdown, Pebble shuts
-        itself down. The charm may get one more call in before the daemon is
-        gone; this models the usual outcome, where it doesn't: the container
-        gets ``can_connect=False``, so later Pebble calls behave as they do
-        for any container that can't connect. Pebble stops the running services
-        on its way down, so they end up inactive. Restarting the container
-        happens between hooks, so it isn't modelled.
+        When a service's ``on-success`` or ``on-failure`` action is a
+        shutdown, Pebble shuts itself down. The charm may get one more call in
+        before the daemon is gone; this models the usual outcome, where it
+        doesn't: the container gets ``can_connect=False``, so later Pebble
+        calls behave as they do for any container that can't connect. Pebble
+        stops the running services on its way down, so they end up inactive.
+        Restarting the container happens between hooks, so it isn't modelled.
         """
         for name, status in list(self._service_status.items()):
             if status == pebble.ServiceStatus.ACTIVE:
                 self._service_status[name] = pebble.ServiceStatus.INACTIVE
         object.__setattr__(self._container, 'can_connect', False)
-        self._shutdown_cause = (service_name, action)
+        self._shutdown_cause = cause
 
     def add_layer(
         self,
@@ -1584,11 +1694,7 @@ class _MockPebbleClient(_TestingPebbleClient):
     def _check_connection(self):
         if not self._container.can_connect:
             if self._shutdown_cause is not None:
-                name, action = self._shutdown_cause
-                msg = (
-                    f'Cannot connect to Pebble: it shut down after service "{name}" '
-                    f'failed to start (on-failure: {action})'
-                )
+                msg = f'Cannot connect to Pebble: it shut down after {self._shutdown_cause}'
             else:
                 msg = (
                     f'Cannot connect to Pebble; did you forget to set '
