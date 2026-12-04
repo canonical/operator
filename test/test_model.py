@@ -2226,18 +2226,6 @@ containers:
             )
 
         container.pebble.restart_services = restart_services  # type: ignore
-        # Pebble validates every name before it acts, so 'foo' is still running.
-        # Queue a get_services() response anyway: without the fix, the fallback
-        # calls get_services(), stops 'foo' and returns normally, so the test
-        # fails on pytest.raises rather than erroring on a missing response.
-        container.pebble.responses.append([  # type: ignore
-            pebble.ServiceInfo.from_dict({
-                'name': 'foo',
-                'startup': 'enabled',
-                'current': 'active',
-            }),
-        ])
-
         with pytest.raises(pebble.APIError) as excinfo:
             container.restart('foo', 'bar')
         assert excinfo.value.code == 400

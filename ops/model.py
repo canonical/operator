@@ -2725,7 +2725,7 @@ class Container:
         services will be started.
 
         Raises:
-            ops.pebble.APIError: if any of the named services are not in the plan.
+            pebble.APIError: If any of the services are not in the plan.
         """
         if not service_names:
             raise TypeError('restart expected at least 1 argument, got 0')
@@ -2738,7 +2738,7 @@ class Container:
             # anything other than an unsupported "restart" action has to propagate.
             if e.code != 400 or e.message != _RESTART_UNSUPPORTED_MESSAGE:
                 raise e
-            # support old Pebble instances that don't support the "restart" action
+            # Juju 2.9.15 and earlier ship a Pebble without the "restart" action.
             stop: tuple[str, ...] = tuple(
                 s.name for s in self.get_services(*service_names).values() if s.is_running()
             )
