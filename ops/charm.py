@@ -179,9 +179,11 @@ class ActionEvent(EventBase):
 
             {'a': {'b': 'c'}, 'a.b': 'c'}
 
-        Note that the resulting keys must start and end with lowercase
-        alphanumeric, and can only contain lowercase alphanumeric, hyphens
-        and periods.
+        Note that each dot-separated part of the resulting keys must start and
+        end with lowercase alphanumeric, and can only contain lowercase
+        alphanumeric and hyphens. Juju reserves ``stdout``, ``stderr``,
+        ``stdout-encoding`` and ``stderr-encoding``, so none of these can be a
+        part of a key.
 
         Because results are passed to Juju using the command line, the maximum
         size is around 100KB. However, actions results are designed to be
@@ -280,13 +282,10 @@ class ActionEvent(EventBase):
             fields = None
         params: dict[str, Any] = kwargs.copy()
         for key, value in sorted(self.params.items()):
-            attr = key.replace('-', '_')
-            if fields is None:
-                params[attr] = value
-            else:
-                if attr not in fields:
-                    continue
-                params[fields[attr]] = value
+            attr = _argument_name(fields, key)
+            if attr is None:
+                continue
+            params[attr] = value
         try:
             return cls(*args, **params)
         except ValueError as e:
@@ -1557,7 +1556,8 @@ class CharmBase(Object):
           than the secret ID. Note that the secret object is not validated by
           Juju at this time, so may raise :class:`SecretNotFoundError` when it
           is used later (if the secret does not exist or the unit does not have
-          permission to access it).
+          permission to access it). An empty value is treated as if the
+          option were unset.
         * dashes in names are converted to underscores.
 
         For dataclasses and Pydantic ``BaseModel`` subclasses, only fields in
@@ -1607,12 +1607,12 @@ class CharmBase(Object):
 
         config: dict[str, bool | int | float | str | model.Secret] = kwargs.copy()
         try:
-            fields = set(_juju_fields(cls))
+            fields = _juju_fields(cls)
         except ValueError:
             fields = None
         for key, value in self.config.items():
-            attr = key.replace('-', '_')
-            if fields is not None and attr not in fields:
+            attr = _argument_name(fields, key)
+            if attr is None:
                 continue
             option_type = self.meta.config.get(key)
             # Convert secret IDs to secret objects. We create the object rather
@@ -1620,6 +1620,10 @@ class CharmBase(Object):
             # same way that SecretEvent.secret is.
             if option_type and option_type.type == 'secret':
                 assert isinstance(value, str)  # Juju will have made sure of this.
+                # Juju accepts `juju config <app> opt=""` for a secret option and passes the
+                # empty string to the charm, so treat it as unset, as `--reset` would.
+                if not value:
+                    continue
                 value = model.Secret(
                     backend=self.model._backend,
                     id=value,
@@ -1653,6 +1657,27 @@ def _evaluate_status(charm: CharmBase) -> None:  # pyright: ignore[reportUnusedF
     unit = charm.unit
     if unit._collected_statuses:
         unit.status = model.StatusBase._get_highest_priority(unit._collected_statuses)
+
+
+def _argument_name(fields: dict[str, str] | None, key: str) -> str | None:
+    """Return the argument name that the Juju option or parameter ``key`` maps to.
+
+    ``fields`` is the mapping from :func:`_juju_fields`, or ``None`` if the
+    class doesn't declare its fields, in which case every key is passed through
+    with dashes converted to underscores. An alias is matched as written in the
+    class, so an alias that contains dashes still matches, and a key that has
+    no alias matches the dash-to-underscore form of the attribute name.
+
+    Returns:
+        The name to use for the argument, or ``None`` if the key should not
+        be passed to the class.
+    """
+    attr = key.replace('-', '_')
+    if fields is None:
+        return attr
+    if key in fields:
+        return fields[key]
+    return fields.get(attr)
 
 
 def _juju_fields(cls: type[object]) -> dict[str, str]:
@@ -1803,7 +1828,9 @@ class CharmMeta:
         actions_raw: dict[str, Any] | None = None,
         config_raw: dict[str, Any] | None = None,
     ) -> None:
-        raw_: dict[str, Any] = raw or {}
+        # A section header with nothing under it is null once the YAML is
+        # loaded, and means the same as leaving the section out.
+        raw_: dict[str, Any] = {k: v for k, v in (raw or {}).items() if v is not None}
         actions_raw_: dict[str, Any] = actions_raw or {}
         # config_raw might be {'options': None} - this is accepted by
         # charmcraft, even though {'options: {}} would be more correct.
@@ -2094,8 +2121,9 @@ class StorageMeta:
         self.minimum_size = raw.get('minimum-size')
         self.location = raw.get('location')
         self.multiple_range = None
-        if 'multiple' in raw:
-            range = raw['multiple']['range']
+        if multiple := raw.get('multiple'):
+            # YAML reads an unquoted range such as ``range: 2`` as an integer.
+            range = str(multiple['range'])
             if range[-1] == '+':
                 self.multiple_range = (int(range[:-1]), None)
             elif '-' not in range:
@@ -2311,6 +2339,7 @@ class ContainerMeta:
 
         # This is not guaranteed to be populated/is not enforced yet
         if raw:
+            raw = {k: v for k, v in raw.items() if v is not None}
             self._populate_mounts(raw.get('mounts', []))
             self.resource = raw.get('resource')
             self.bases = [ContainerBase.from_dict(base) for base in raw.get('bases', ())]
