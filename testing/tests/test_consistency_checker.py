@@ -286,6 +286,23 @@ def test_checkinfo_matches_layer_with_defaults():
     )
 
 
+@pytest.mark.parametrize('threshold,consistent', [(3, True), (0, False)])
+def test_checkinfo_matches_layer_with_zero_threshold(threshold: int, consistent: bool):
+    # Pebble treats a threshold of 0 in the plan as unset, so it reports the
+    # default of 3 for this check, never 0.
+    layer = ops.pebble.Layer({
+        'checks': {'chk1': {'override': 'replace', 'threshold': 0, 'exec': {'command': 'echo'}}}
+    })
+    check = CheckInfo('chk1', startup=ops.pebble.CheckStartup.ENABLED, threshold=threshold)
+    container = Container('foo', check_infos={check}, layers={'base': layer})
+    asserter = assert_consistent if consistent else assert_inconsistent
+    asserter(
+        State(containers={container}),
+        Event('foo-pebble-ready', _container=container),
+        _CharmSpec(MyCharm, {'containers': {'foo': {}}}),
+    )
+
+
 @pytest.mark.parametrize('suffix', sorted(_RELATION_EVENTS_SUFFIX))
 def test_evt_bad_relation_name(suffix: str):
     assert_inconsistent(
@@ -406,18 +423,27 @@ def test_config_secret_old_juju(juju_version: str):
     )
 
 
-@pytest.mark.skip(
-    "The right exception is raised but pytest.raises doesn't catch it - figure this out!"
+@pytest.mark.parametrize(
+    'juju_version,consistent', [('2.9', False), ('3.0.2', False), ('3.0.3', True)]
 )
-@pytest.mark.parametrize('bad_v', ('1.0', '0', '1.2', '2.35.42', '2.99.99', '2.99'))
+def test_secret_event_juju_version(juju_version: str, consistent: bool):
+    # ops supports secrets from Juju 3.0.3 (see JujuVersion.has_secrets).
+    secret = Secret({'a': 'b'})
+    args = (
+        State(secrets={secret}),
+        Event('secret_changed', _secret=secret),
+        _CharmSpec(MyCharm, {}),
+        juju_version,
+    )
+    if consistent:
+        assert_consistent(*args)
+    else:
+        assert_inconsistent(*args)
+
+
+@pytest.mark.parametrize('bad_v', ('1.0', '1.2', '2.35.42', '2.99.99', '2.99', '3.0.2'))
 def test_secrets_jujuv_bad(bad_v: str):
     secret = Secret({'a': 'b'})
-    assert_inconsistent(
-        State(secrets={secret}),
-        Event('bar'),
-        _CharmSpec(MyCharm, {}),
-        bad_v,
-    )
     assert_inconsistent(
         State(secrets={secret}),
         Event('secret_changed', _secret=secret),
@@ -433,11 +459,12 @@ def test_secrets_jujuv_bad(bad_v: str):
     )
 
 
-@pytest.mark.parametrize('good_v', ('3.0', '3.1', '3.33', '4.0', '100.0'))
+@pytest.mark.parametrize('good_v', ('3.0.3', '3.1', '3.33', '4.0', '100.0'))
 def test_secrets_jujuv_good(good_v: str):
+    secret = Secret({'a': 'b'})
     assert_consistent(
-        State(secrets={Secret({'a': 'b'})}),
-        Event('bar'),
+        State(secrets={secret}),
+        Event('secret_changed', _secret=secret),
         _CharmSpec(MyCharm, {}),
         good_v,
     )
@@ -449,11 +476,13 @@ def test_secret_not_in_state():
         State(),
         Event('secret_changed', _secret=secret),
         _CharmSpec(MyCharm, {}),
+        juju_version='3.0.3',
     )
     assert_consistent(
         State(secrets={secret}),
         Event('secret_changed', _secret=secret),
         _CharmSpec(MyCharm, {}),
+        juju_version='3.0.3',
     )
 
 
@@ -567,10 +596,12 @@ def test_action_meta_type_inconsistent():
         _CharmSpec(MyCharm, meta={}, actions={'foo': {'params': {'bar': {}}}}),
     )
 
+    # In Juju 4, an action without additionalProperties rejects undeclared params.
     assert_inconsistent(
         State(),
         ctx.on.action('foo', params={'bar': 'baz'}),
         _CharmSpec(MyCharm, meta={}, actions={'foo': None}),
+        juju_version='4.0',
     )
 
 
@@ -658,11 +689,49 @@ def test_action_params_no_type_is_not_missing():
     assert 'missing from action specification' not in str(excinfo.value)
 
 
-def test_action_params_not_declared_is_missing():
+@pytest.mark.parametrize(
+    'juju_version,additional_properties,warns',
+    [
+        ('3.6', True, False),
+        ('3.6', None, True),
+        ('4.0', True, False),
+    ],
+)
+def test_action_params_not_declared_allowed(
+    juju_version: str,
+    additional_properties: bool | None,
+    warns: bool,
+    caplog: pytest.LogCaptureFixture,
+):
+    action_spec: dict[str, Any] = {'params': {}}
+    if additional_properties is not None:
+        action_spec['additionalProperties'] = additional_properties
     ctx = Context(MyCharm, meta={'name': 'foo'}, actions={'foo': {}})
-    spec = _CharmSpec(MyCharm, meta={}, actions={'foo': {'params': {}}})
+    spec = _CharmSpec(MyCharm, meta={}, actions={'foo': action_spec})
+    event = ctx.on.action('foo', params={'bar': 'baz'})
+    assert_consistent(State(), event, spec, juju_version=juju_version)
+    assert ('Set `additionalProperties`' in caplog.text) == warns
+
+
+@pytest.mark.parametrize(
+    'juju_version,additional_properties',
+    [
+        ('3.6', False),
+        ('4.0', False),
+        ('4.0', None),
+    ],
+)
+def test_action_params_not_declared_rejected(
+    juju_version: str, additional_properties: bool | None
+):
+    action_spec: dict[str, Any] = {'params': {}}
+    if additional_properties is not None:
+        action_spec['additionalProperties'] = additional_properties
+    ctx = Context(MyCharm, meta={'name': 'foo'}, actions={'foo': {}})
+    spec = _CharmSpec(MyCharm, meta={}, actions={'foo': action_spec})
+    event = ctx.on.action('foo', params={'bar': 'baz'})
     with pytest.raises(InconsistentScenarioError, match='missing from action specification'):
-        check_consistency(State(), ctx.on.action('foo', params={'bar': 'baz'}), spec, '3.0', 0)
+        check_consistency(State(), event, spec, juju_version, 0)
 
 
 @pytest.mark.parametrize('juju_version', ['3.6-beta1', '3.6.9.1', '4.0-rc2'])
@@ -987,7 +1056,7 @@ def test_storedstate_consistency():
     assert_consistent(
         State(
             stored_states={
-                StoredState(content={'foo': 'bar'}),
+                StoredState(content={'event_count': 1, 'foo': 'bar'}),
                 StoredState(name='my_stored_state', content={'foo': 1}),
                 StoredState(owner_path='MyCharmLib', content={'foo': None}),
                 StoredState(owner_path='OtherCharmLib', content={'foo': (1, 2, 3)}),
@@ -1014,6 +1083,22 @@ def test_storedstate_consistency():
                 'name': 'foo',
             },
         ),
+    )
+    # No owner_path means the framework's own stored state, which this isn't.
+    assert_inconsistent(
+        State(stored_states={StoredState(content={'foo': 'bar'})}),
+        Event('start'),
+        _CharmSpec(MyCharm, meta={'name': 'foo'}),
+    )
+
+
+@pytest.mark.parametrize('owner_path', [None, ''])
+@pytest.mark.parametrize('content', [{'foo': 'bar'}, {'event_count': None}, {'event_count': '1'}])
+def test_storedstate_framework_content(owner_path: str | None, content: dict[str, Any]):
+    assert_inconsistent(
+        State(stored_states={StoredState(owner_path=owner_path, content=content)}),
+        Event('start'),
+        _CharmSpec(MyCharm, meta={'name': 'foo'}),
     )
 
 
