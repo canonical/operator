@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import copy
 import datetime
+import errno
 import functools
 import inspect
 import io
@@ -169,6 +170,21 @@ def _hook_command(cmd: str, *params: str, **renamed: str) -> Callable[[_F], _F]:
     return decorator
 
 
+def _insert_defaults(params: dict[str, Any], properties: dict[str, Any]) -> None:
+    """Fill in the defaults that ``params`` is missing, including inside objects, as Juju does."""
+    for name, schema in properties.items():
+        if name in params:
+            if isinstance(params[name], dict):
+                _insert_defaults(params[name], schema.get('properties', {}))
+        elif 'default' in schema:
+            params[name] = copy.deepcopy(schema['default'])
+        elif 'properties' in schema:
+            defaults: dict[str, Any] = {}
+            _insert_defaults(defaults, schema['properties'])
+            if defaults:
+                params[name] = defaults
+
+
 # pyright: reportIncompatibleMethodOverride=false
 class _MockModelBackend(_ModelBackend):
     def __init__(
@@ -250,13 +266,26 @@ class _MockModelBackend(_ModelBackend):
             raise RelationNotFoundError()
         return relation
 
-    def _get_secret(self, id: str | None = None, label: str | None = None):
-        if JujuVersion(self._context.juju_version) < '3.0.2':
-            raise ModelError(
-                'secrets are only available in juju >= 3.0.2.'
-                'Set ``Context.juju_version`` to 3.0.2+ to use them.',
+    def _check_secrets_available(self, command: str):
+        version = JujuVersion(self._context.juju_version)
+        if version.has_secrets:
+            return
+        if version.major < 3:
+            # The secret hook commands don't exist, so match what ops raises.
+            raise FileNotFoundError(
+                errno.ENOENT,
+                f'No such file or directory (Juju {version} has no secret hook commands: '
+                'set Context.juju_version to 3.0.3 or later to use secrets)',
+                command,
             )
+        # The hook commands exist, but they changed in 3.0.2 and 3.0.3, and ops
+        # only supports secrets from 3.0.3.
+        raise ModelError(
+            f'secrets in Juju {version} work differently from later versions, so ops.testing '
+            'only simulates them from Juju 3.0.3: set Context.juju_version to 3.0.3 or later',
+        )
 
+    def _get_secret(self, id: str | None = None, label: str | None = None):
         canonicalize_id = Secret_Ops._canonicalize_id
 
         if id:
@@ -400,10 +429,8 @@ class _MockModelBackend(_ModelBackend):
     def network_get(self, binding_name: str, relation_id: int | None = None):
         # validation:
         extra_bindings = self._charm_spec.meta.get('extra-bindings', ())
-        all_endpoints = self._charm_spec.get_all_relations()
-        non_sub_relations = {
-            name for name, meta in all_endpoints if meta.get('scope') != 'container'
-        }
+        # Juju binds every relation endpoint, including container-scoped ones.
+        relation_endpoints = {name for name, _ in self._charm_spec.get_all_relations()}
 
         # - is binding_name a valid binding name?
         if binding_name in extra_bindings:
@@ -419,8 +446,8 @@ class _MockModelBackend(_ModelBackend):
         elif binding_name == 'juju-info':
             # implicit relation that always exists
             pass
-        # - verify that the binding is a relation endpoint name, but not a subordinate one
-        elif binding_name not in non_sub_relations:
+        # - verify that the binding is a relation endpoint name
+        elif binding_name not in relation_endpoints:
             logger.error(
                 f'cannot get network binding for {binding_name}: is not a valid relation '
                 f'endpoint name nor an extra-binding.',
@@ -505,6 +532,7 @@ class _MockModelBackend(_ModelBackend):
         rotate: SecretRotate | None = None,
         owner: Literal['unit', 'application'] | None = None,
     ) -> str:
+        self._check_secrets_available('secret-add')
         from .state import Secret
 
         secret = Secret(
@@ -549,6 +577,7 @@ class _MockModelBackend(_ModelBackend):
         refresh: bool = False,
         peek: bool = False,
     ) -> dict[str, str]:
+        self._check_secrets_available('secret-get')
         secret = self._get_secret(id, label)
         # If both the id and label are provided, then update the label.
         if id is not None and label is not None:
@@ -575,6 +604,7 @@ class _MockModelBackend(_ModelBackend):
         label: str | None = None,
     ) -> SecretInfo:
         try:
+            self._check_secrets_available('secret-info-get')
             secret = self._get_secret(id, label)
             # If both the id and label are provided, then update the label.
             if id is not None and label is not None:
@@ -611,6 +641,7 @@ class _MockModelBackend(_ModelBackend):
         expire: datetime.datetime | None = None,
         rotate: SecretRotate | None = None,
     ):
+        self._check_secrets_available('secret-set')
         secret = self._get_secret(id, label)
         self._check_can_manage_secret(secret)
 
@@ -636,6 +667,7 @@ class _MockModelBackend(_ModelBackend):
 
     @_hook_command('secret-grant', 'id', 'relation_id', 'unit')
     def secret_grant(self, id: str, relation_id: int, *, unit: str | None = None):
+        self._check_secrets_available('secret-grant')
         secret = self._get_secret(id)
         self._check_can_manage_secret(secret)
 
@@ -649,6 +681,7 @@ class _MockModelBackend(_ModelBackend):
 
     @_hook_command('secret-revoke', 'id', 'relation_id', 'unit')
     def secret_revoke(self, id: str, relation_id: int, *, unit: str | None = None):
+        self._check_secrets_available('secret-revoke')
         secret = self._get_secret(id)
         self._check_can_manage_secret(secret)
 
@@ -667,6 +700,7 @@ class _MockModelBackend(_ModelBackend):
 
     @_hook_command('secret-remove', 'id', 'revision')
     def secret_remove(self, id: str, *, revision: int | None = None):
+        self._check_secrets_available('secret-remove')
         secret = self._get_secret(id)
         self._check_can_manage_secret(secret)
 
@@ -752,7 +786,10 @@ class _MockModelBackend(_ModelBackend):
             raise ActionMissingFromContextError(
                 'not in the context of an action event: cannot action-get',
             )
-        return copy.deepcopy(action.params)
+        params = copy.deepcopy(dict(action.params))
+        action_spec: dict[str, Any] = (self._charm_spec.actions or {}).get(action.name) or {}
+        _insert_defaults(params, action_spec.get('params', {}))
+        return params
 
     @_hook_command('storage-add', 'name', 'count')
     def storage_add(self, name: str, count: int = 1):
@@ -834,16 +871,22 @@ class _MockModelBackend(_ModelBackend):
             '(and never will be: it was removed in Juju 3.6.11)'
         )
 
+    @_hook_command('resource-get', 'resource_name')
     def resource_get(self, resource_name: str) -> str:
         # We assume that there are few enough resources that a linear search
         # will perform well enough.
         for resource in self._state.resources:
             if resource.name == resource_name:
                 return str(resource.path)
-        # ops will not let us get there if the resource name is unknown from metadata.
-        # but if the user forgot to add it in State, then we remind you of that.
-        raise RuntimeError(
-            f'Inconsistent state: resource {resource_name} not found in State. please pass it.',
+        # Ops raises NameError before getting here if the resource isn't in the
+        # metadata. A declared resource with nothing attached is valid in Juju,
+        # for example a local deploy without --resource, and resource-get fails.
+        # The message matches Juju's, apart from the controller address.
+        unit_tag = 'unit-' + self.unit_name.replace('/', '-')
+        url = f'https://.../model/{self._state.model.uuid}/units/{unit_tag}/resources/{resource_name}'
+        raise ModelError(
+            f'ERROR could not download resource: HTTP request failed: '
+            f'Get {url}: resource#{self.app_name}/{resource_name} not found'
         )
 
     @_hook_command('credential-get')

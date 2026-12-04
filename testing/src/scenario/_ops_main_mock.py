@@ -18,7 +18,6 @@ import ops
 import ops.storage
 from ops._main import _Abort, _Dispatcher, _Manager
 from ops._main import logger as ops_logger
-from ops.framework import _event_regex
 from ops.log import JujuLogHandler, _get_juju_log_and_app_id
 
 from .context import Context
@@ -40,7 +39,6 @@ if TYPE_CHECKING:  # pragma: no cover
 
     from .state import Event, State, _CharmSpec
 
-EVENT_REGEX = re.compile(_event_regex)
 STORED_STATE_REGEX = re.compile(
     r'((?P<owner_path>.*)\/)?(?P<_data_type_name>\D+)\[(?P<name>.*)\]',
 )
@@ -62,10 +60,13 @@ class UnitStateDB:
         """Load any StoredState data structures from the db."""
         db = self._db
         stored_states: set[StoredState] = set()
+        # Every event snapshot has at least one notice, so skipping those leaves
+        # only stored state.
+        event_paths = {event_path for event_path, _, _ in db.notices()}
         for handle_path in db.list_snapshots():
-            if not EVENT_REGEX.match(handle_path) and (
-                match := STORED_STATE_REGEX.match(handle_path)
-            ):
+            if handle_path in event_paths:
+                continue
+            if match := STORED_STATE_REGEX.match(handle_path):
                 stored_state_snapshot = db.load_snapshot(handle_path)
                 kwargs = match.groupdict()
                 sst = StoredState(content=stored_state_snapshot, **kwargs)
@@ -77,22 +78,21 @@ class UnitStateDB:
         """Load any DeferredEvent data structures from the db."""
         db = self._db
         deferred: list[DeferredEvent] = []
-        for handle_path in db.list_snapshots():
-            if EVENT_REGEX.match(handle_path):
-                notices = db.notices(handle_path)
-                for handle, owner, observer in notices:
-                    try:
-                        snapshot_data = db.load_snapshot(handle)
-                    except ops.storage.NoSnapshotError:
-                        snapshot_data: dict[str, Any] = {}
+        # ops re-emits every notice, in the order they were deferred, so don't
+        # filter on the event regex or go via the snapshots.
+        for handle, owner, observer in db.notices():
+            try:
+                snapshot_data = db.load_snapshot(handle)
+            except ops.storage.NoSnapshotError:
+                snapshot_data: dict[str, Any] = {}
 
-                    event = DeferredEvent(
-                        handle_path=handle,
-                        owner=owner,
-                        observer=observer,
-                        snapshot_data=snapshot_data,
-                    )
-                    deferred.append(event)
+            event = DeferredEvent(
+                handle_path=handle,
+                owner=owner,
+                observer=observer,
+                snapshot_data=snapshot_data,
+            )
+            deferred.append(event)
 
         return deferred
 

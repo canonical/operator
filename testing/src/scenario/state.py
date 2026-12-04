@@ -38,6 +38,7 @@ from ops import CharmBase, CharmEvents, SecretRotate, StatusBase, pebble
 from ops import CloudCredential as CloudCredential_Ops
 from ops import CloudSpec as CloudSpec_Ops
 from ops import ProxyConfig as ProxyConfig_Ops
+from ops._private import pebble_layers
 
 from . import _charmcraft_extensions
 from .errors import MetadataNotFoundError, StateValidationError
@@ -1382,38 +1383,8 @@ class Container:
     def __hash__(self) -> int:
         return hash(self.name)
 
-    def _render_services(self):
-        services: dict[str, pebble.Service] = {}
-        for layer in self.layers.values():
-            for name, service in layer.services.items():
-                if name in services and service.override == 'merge':
-                    # Safe: _merge only mutates the target (already a copy), not the source.
-                    services[name]._merge(service)
-                else:
-                    services[name] = copy.deepcopy(service)
-        return services
-
-    def _render_checks(self) -> dict[str, pebble.Check]:
-        checks: dict[str, pebble.Check] = {}
-        for layer in self.layers.values():
-            for name, check in layer.checks.items():
-                if name in checks and check.override == 'merge':
-                    # Safe: _merge only mutates the target (already a copy), not the source.
-                    checks[name]._merge(check)
-                else:
-                    checks[name] = copy.deepcopy(check)
-        return checks
-
-    def _render_log_targets(self) -> dict[str, pebble.LogTarget]:
-        log_targets: dict[str, pebble.LogTarget] = {}
-        for layer in self.layers.values():
-            for name, log_target in layer.log_targets.items():
-                if name in log_targets and log_target.override == 'merge':
-                    # Safe: _merge only mutates the target (already a copy), not the source.
-                    log_targets[name]._merge(log_target)
-                else:
-                    log_targets[name] = copy.deepcopy(log_target)
-        return log_targets
+    def _render_services(self) -> dict[str, pebble.Service]:
+        return pebble_layers.combine_layers(self.layers.items()).services
 
     @property
     def plan(self) -> pebble.Plan:
@@ -1425,15 +1396,13 @@ class Container:
         """
         # copied over from ops.testing._TestingPebbleClient.get_plan().
         plan = pebble.Plan(yaml.safe_dump(self._base_plan))
-        services = self._render_services()
-        checks = self._render_checks()
-        log_targets = self._render_log_targets()
-        for name in sorted(services.keys()):
-            plan.services[name] = services[name]
-        for name in sorted(checks.keys()):
-            plan.checks[name] = checks[name]
-        for name in sorted(log_targets.keys()):
-            plan.log_targets[name] = log_targets[name]
+        combined = pebble_layers.combine_layers(self.layers.items())
+        for name in sorted(combined.services.keys()):
+            plan.services[name] = combined.services[name]
+        for name in sorted(combined.checks.keys()):
+            plan.checks[name] = combined.checks[name]
+        for name in sorted(combined.log_targets.keys()):
+            plan.log_targets[name] = combined.log_targets[name]
         return plan
 
     @property
@@ -1698,7 +1667,11 @@ class StoredState:
 
     @property
     def _handle_path(self):
-        return f'{self.owner_path or ""}/{self._data_type_name}[{self.name}]'
+        # Match ops.Handle.path: a Framework-owned object has no parent
+        # prefix at all, rather than an empty one.
+        if self.owner_path:
+            return f'{self.owner_path}/{self._data_type_name}[{self.name}]'
+        return f'{self._data_type_name}[{self.name}]'
 
     def __hash__(self) -> int:
         return hash(self._handle_path)
@@ -1864,15 +1837,7 @@ class Storage:
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
 class Resource:
-    """Represents a resource made available to the charm.
-
-    From the perspective of a 'real' deployed charm, if your charm _has_
-    resources defined in its metadata, they _must_ be made available to the
-    charm. That is a Juju-enforced constraint: you can't deploy a charm without
-    attaching all resources it needs to it. However, when testing, this
-    constraint is unnecessarily strict since a charm will only notice that a
-    resource is not available when it explicitly asks for it.
-    """
+    """Represents a resource made available to the charm."""
 
     name: str
     """The name of the resource, as found in the charm metadata."""
@@ -1927,7 +1892,12 @@ class State:
     The presence of a secret in this list entails that the charm can read it.
     Whether it can manage it or not depends on the individual secret's `owner` flag."""
     resources: frozenset[Resource]
-    """All resources that this charm can access."""
+    """Resources attached to this charm.
+
+    A resource can be declared in the metadata but not attached, which causes
+    :meth:`ops.Resources.fetch` to raise :class:`ops.ModelError`. Unlike Juju,
+    ops.testing doesn't check that ``oci-image`` resources are attached
+    before a charm runs."""
     planned_units: int
     """Number of non-dying planned units that are expected to be running this application.
 
@@ -2864,7 +2834,9 @@ class _Action:
     _: dataclasses.KW_ONLY
 
     params: Mapping[str, AnyJson] = dataclasses.field(default_factory=dict[str, AnyJson])
-    """Parameter values passed to the action."""
+    """Parameter values passed to the action.
+
+    Parameters that aren't passed get their default from the action's metadata, as in Juju."""
 
     id: str = dataclasses.field(default_factory=_next_action_id)
     """Juju action ID.

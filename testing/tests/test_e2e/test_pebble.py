@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from scenario import Context
+from scenario.errors import UncaughtCharmError
 from scenario.state import CheckInfo, Container, Exec, Mount, Notice, State
 
 import ops
@@ -283,14 +284,14 @@ class PlanCharm(ops.CharmBase):
             {
                 'summary': 'bla',
                 'description': 'deadbeef',
-                'services': {'barserv': {'startup': 'disabled'}},
+                'services': {'barserv': {'override': 'replace', 'startup': 'disabled'}},
             },
         )
 
         foo.replan()
         assert foo.get_plan().to_dict() == {
             'services': {
-                'barserv': {'startup': 'disabled'},
+                'barserv': {'override': 'replace', 'startup': 'disabled'},
                 'fooserv': {'startup': 'enabled'},
             }
         }
@@ -338,7 +339,7 @@ def test_pebble_plan(
 
     container = out.get_container(container.name)
     assert container.plan.services == {
-        'barserv': serv('barserv', {'startup': 'disabled'}),
+        'barserv': serv('barserv', {'override': 'replace', 'startup': 'disabled'}),
         'fooserv': serv('fooserv', {'startup': 'enabled'}),
     }
     assert container.services['fooserv'].current == ops.pebble.ServiceStatus.ACTIVE
@@ -346,6 +347,30 @@ def test_pebble_plan(
 
     assert container.services['barserv'].current == ops.pebble.ServiceStatus.ACTIVE
     assert container.services['barserv'].startup == ops.pebble.ServiceStartup.DISABLED
+
+
+class AddLayerWithoutOverrideCharm(ops.CharmBase):
+    def __init__(self, framework: ops.Framework):
+        super().__init__(framework)
+        framework.observe(self.on['foo'].pebble_ready, self._on_pebble_ready)
+
+    def _on_pebble_ready(self, event: ops.PebbleReadyEvent):
+        event.workload.add_layer('charm', {'services': {'srv': {'command': 'sleep 1000'}}})
+
+
+def test_add_layer_without_override(monkeypatch: pytest.MonkeyPatch):
+    # Pebble rejects a layer without an override, even with nothing to combine it with. A layer
+    # that is already in the State isn't checked, so the one here is accepted.
+    monkeypatch.setenv('SCENARIO_BARE_CHARM_ERRORS', 'false')
+    ctx = Context(AddLayerWithoutOverrideCharm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    state_layer = ops.pebble.Layer({'services': {'base': {'command': 'sleep 1000'}}})
+    container = Container('foo', can_connect=True, layers={'base': state_layer})
+    with pytest.raises(UncaughtCharmError) as excinfo:
+        ctx.run(ctx.on.pebble_ready(container), State(containers={container}))
+    assert isinstance(excinfo.value.__cause__, RuntimeError)
+    assert str(excinfo.value.__cause__) == (
+        '400 Bad Request: layer "charm" must define "override" for service "srv"'
+    )
 
 
 def test_exec_wait_error():
@@ -829,6 +854,51 @@ def test_pebble_replan_checks():
     state_out = ctx.run(ctx.on.config_changed(), state=State(containers={container}))
     info_out = state_out.get_container('foo').get_check_info('chk1')
     assert info_out.status == ops.pebble.CheckStatus.UP
+
+
+class ZeroThresholdCharm(ops.CharmBase):
+    def __init__(self, framework: ops.Framework):
+        super().__init__(framework)
+        framework.observe(self.on['foo'].pebble_ready, self._on_pebble_ready)
+
+    def _on_pebble_ready(self, event: ops.PebbleReadyEvent):
+        layer = ops.pebble.Layer({
+            'checks': {
+                'chk1': {'override': 'replace', 'threshold': 0, 'exec': {'command': 'true'}}
+            }
+        })
+        event.workload.add_layer('base', layer, combine=True)
+        event.workload.replan()
+
+
+def test_check_threshold_of_zero_defaults_to_three():
+    # Pebble treats a check threshold of 0 as unset, and reports the default of 3.
+    ctx = Context(ZeroThresholdCharm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    container = Container('foo', can_connect=True)
+    state_out = ctx.run(ctx.on.pebble_ready(container), State(containers={container}))
+    assert state_out.get_container('foo').get_check_info('chk1').threshold == 3
+    # The output state, with the threshold Pebble reports, is consistent.
+    ctx.run(ctx.on.update_status(), state_out)
+
+
+class ReplanOnlyCharm(ops.CharmBase):
+    def __init__(self, framework: ops.Framework):
+        super().__init__(framework)
+        framework.observe(self.on['foo'].pebble_ready, self._on_pebble_ready)
+
+    def _on_pebble_ready(self, event: ops.PebbleReadyEvent):
+        event.workload.replan()
+
+
+def test_replan_reports_a_zero_threshold_from_an_existing_layer_as_three():
+    # The layer is already in the state, with no CheckInfo, and the charm only replans.
+    layer = ops.pebble.Layer({
+        'checks': {'chk1': {'override': 'replace', 'threshold': 0, 'exec': {'command': 'true'}}}
+    })
+    ctx = Context(ReplanOnlyCharm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    container = Container('foo', can_connect=True, layers={'base': layer})
+    state_out = ctx.run(ctx.on.pebble_ready(container), State(containers={container}))
+    assert state_out.get_container('foo').get_check_info('chk1').threshold == 3
 
 
 class CombineLayerCharm(ops.CharmBase):
