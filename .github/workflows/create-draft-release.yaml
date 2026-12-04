@@ -238,8 +238,8 @@ jobs:
     # create the draft a second time.
     #
     # The pull request is opened with the workflow's own token, so GitHub
-    # will not start the usual checks on it: close and reopen it to get them
-    # to run. TODO: open it with a GitHub App token or a PAT instead; see the
+    # holds the usual checks on it until someone approves the workflows.
+    # TODO: open it with a GitHub App token or a PAT instead; see the
     # matching TODO in propose-release.yaml.
     needs: draft
     runs-on: ubuntu-latest

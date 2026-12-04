@@ -51,6 +51,7 @@ from ops.model import (
 )
 from ops.pebble import Client, ExecError
 
+from . import _juju_unit_settings
 from .errors import ActionMissingFromContextError
 from .logger import logger as scenario_logger
 from .state import (
@@ -58,7 +59,7 @@ from .state import (
     CheckInfo,
     JujuLogLine,
     Mount,
-    Network,
+    Notice,
     PeerRelation,
     Relation,
     RelationBase,
@@ -167,6 +168,14 @@ def _hook_command(cmd: str, *params: str, **renamed: str) -> Callable[[_F], _F]:
         return cast('_F', wrapper)
 
     return decorator
+
+
+_RESERVED_ACTION_RESULT_KEYS = frozenset({
+    'stdout',
+    'stdout-encoding',
+    'stderr',
+    'stderr-encoding',
+})
 
 
 def _insert_defaults(params: dict[str, Any], properties: dict[str, Any]) -> None:
@@ -339,7 +348,23 @@ class _MockModelBackend(_ModelBackend):
         data = self._relation_get(
             relation_id, member_name=member_name, is_app=is_app, relation_name=relation_name
         )
-        return dict(data)
+        if is_app:
+            return dict(data)
+        # Juju writes some keys to each unit databag itself. They aren't in the
+        # state unless the test or the charm put them there, so fill in any
+        # that are missing. Values in the state win.
+        relation = self._get_relation_by_id(relation_id, relation_name)
+        juju_version = JujuVersion(self._context.juju_version)
+        if member_name == self.unit_name:
+            managed = _juju_unit_settings.local_unit_keys(
+                self._state, relation.endpoint, juju_version
+            )
+        else:
+            unit_id = int(member_name.split('/')[-1])
+            managed = _juju_unit_settings.remote_unit_keys(
+                self._state, relation, unit_id, juju_version
+            )
+        return {**managed, **data}
 
     def _relation_get(
         self,
@@ -453,11 +478,8 @@ class _MockModelBackend(_ModelBackend):
             )
             raise RelationNotFoundError()
 
-        # We look in State.networks for an override. If not given, we return a default network.
-        try:
-            network = self._state.get_network(binding_name)
-        except KeyError:
-            network = Network('default')  # The name is not used in the output.
+        # Use the same network as the Juju-managed keys in the relation data, so they agree.
+        network = _juju_unit_settings.local_unit_network(self._state, binding_name)
         return network._hook_tool_output_fmt()
 
     # setter methods: these can mutate the state.
@@ -498,12 +520,6 @@ class _MockModelBackend(_ModelBackend):
         relation_name: str | None = None,
     ) -> None:
         self._check_app_data_access(is_app)
-        # NOTE: The code below currently does not have any effect, because
-        # the dictionary has already had the same set/delete operations
-        # applied to it by RelationDataContent -- unlike in production,
-        # where this method calls out to Juju's relation-set to operate on
-        # the real databag, this method currently operates on the same
-        # dictionary object that RelationDataContent does.
         relation = self._get_relation_by_id(relation_id, relation_name)
         if is_app:
             if not self._state.leader:
@@ -513,7 +529,19 @@ class _MockModelBackend(_ModelBackend):
             tgt = cast('dict[str, str]', relation.local_app_data)
         else:
             tgt = cast('dict[str, str]', relation.local_unit_data)
+        juju_version = JujuVersion(self._context.juju_version)
         for key, value in data.items():
+            if not is_app and not _juju_unit_settings.charm_can_write(key, juju_version):
+                # Juju drops the charm's change to this key when it commits the
+                # hook. The charm still sees its own value for the rest of the
+                # hook, because ops has already updated its cache.
+                logger.warning(
+                    'Juju %s ignores changes to %r in the unit databag, so this '
+                    'change is not recorded in the output state.',
+                    juju_version,
+                    key,
+                )
+                continue
             if value == '':
                 # Match the behavior of Juju, which is that setting the value to an
                 # empty string will remove the key entirely from the relation data.
@@ -644,7 +672,8 @@ class _MockModelBackend(_ModelBackend):
         secret = self._get_secret(id, label)
         self._check_can_manage_secret(secret)
 
-        if content == secret.latest_content:
+        new_revision = content is not None
+        if new_revision and content == secret.latest_content:
             # In Juju 3.6 and higher, this is a no-op, but it's good to warn
             # charmers if they are doing this, because it's not generally good
             # practice.
@@ -652,6 +681,7 @@ class _MockModelBackend(_ModelBackend):
             logger.warning(
                 f'secret {id} contents set to the existing value: new revision not needed',
             )
+            new_revision = JujuVersion(self._context.juju_version) < '3.6'
 
         secret._update_metadata(
             content=content,
@@ -659,6 +689,7 @@ class _MockModelBackend(_ModelBackend):
             description=description,
             expire=expire,
             rotate=rotate,
+            new_revision=new_revision,
         )
 
     @_hook_command('secret-grant', 'id', 'relation_id', 'unit')
@@ -687,7 +718,10 @@ class _MockModelBackend(_ModelBackend):
         )
         assert grantee is not None  # guaranteed by _raise_on_error=True
         grants = cast('dict[int, frozenset[str]]', secret.remote_grants)
-        grants[relation_id] = grants[relation_id].difference({grantee})
+        # Juju accepts revoking a grant that was never made.
+        if relation_id not in grants:
+            return
+        grants[relation_id] -= {grantee}
         if not grants[relation_id]:
             del grants[relation_id]
 
@@ -751,7 +785,13 @@ class _MockModelBackend(_ModelBackend):
                 'not in the context of an action event: cannot action-set',
             )
         # let ops validate the results dict
-        _format_action_result_dict(results)
+        flat_results = _format_action_result_dict(results)
+        # Juju's action-set also rejects these names as any part of a key. ops
+        # leaves that to Juju, so the charm gets Juju's error.
+        for key in flat_results:
+            for part in key.split('.'):
+                if part in _RESERVED_ACTION_RESULT_KEYS:
+                    raise ModelError(f'ERROR cannot set reserved action key "{part}"')
         # but then we will store it in its unformatted,
         # original form for testing ease
         if self._context.action_results:
@@ -935,16 +975,15 @@ class _MockPebbleClient(_TestingPebbleClient):
             path = Path(mount.location).parts
             mounting_dir = container_root.joinpath(*path[1:])
             mounting_dir.parent.mkdir(parents=True, exist_ok=True)
-            mounting_dir.symlink_to(mount.source)
+            mounting_dir.symlink_to(Path(mount.source).absolute())
 
         self._root = container_root
 
-        self._notices: dict[tuple[str, str], pebble.Notice] = {}
-        self._last_notice_id = 0
         self._changes: dict[str, pebble.Change] = {}
 
         # load any existing notices and check information from the state
         self._notices: dict[tuple[str, str], pebble.Notice] = {}
+        self._last_notice_id = 0
         self._check_infos: dict[str, pebble.CheckInfo] = {}
         try:
             container = state.get_container(self._container_name)
@@ -960,6 +999,11 @@ class _MockPebbleClient(_TestingPebbleClient):
                 else:
                     notice_type = str(notice.type)
                 self._notices[notice_type, notice.key] = notice._to_ops()
+                # New notices get the next numeric ID, as in Pebble. A test can
+                # give a notice any string ID, but a non-numeric one can't clash
+                # with a generated ID.
+                if notice.id.isdigit():
+                    self._last_notice_id = max(self._last_notice_id, int(notice.id))
             now = datetime.datetime.now()
             for check in container.check_infos:
                 self._check_infos[check.name] = check._to_ops()
@@ -984,6 +1028,38 @@ class _MockPebbleClient(_TestingPebbleClient):
 
     def get_plan(self) -> pebble.Plan:
         return self._container.plan
+
+    def _notify(
+        self,
+        type: pebble.NoticeType,
+        key: str,
+        *,
+        data: dict[str, str] | None = None,
+        repeat_after: datetime.timedelta | None = None,
+    ) -> tuple[str, bool]:
+        result = super()._notify(type, key, data=data, repeat_after=repeat_after)
+        self._update_state_notices()
+        return result
+
+    def _update_state_notices(self):
+        """Copy any new or changed notices into the state."""
+        notices = [
+            Notice(
+                key=notice.key,
+                id=notice.id,
+                user_id=notice.user_id,
+                type=notice.type,
+                first_occurred=notice.first_occurred,
+                last_occurred=notice.last_occurred,
+                last_repeated=notice.last_repeated,
+                occurrences=notice.occurrences,
+                last_data=notice.last_data,
+                repeat_after=notice.repeat_after,
+                expire_after=notice.expire_after,
+            )
+            for notice in self._notices.values()
+        ]
+        object.__setattr__(self._container, 'notices', notices)
 
     def _update_state_check_infos(self):
         """Copy any new or changed check infos into the state."""
