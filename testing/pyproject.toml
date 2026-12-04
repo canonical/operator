@@ -7,7 +7,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ops-scenario"
 
-version = "7.23.7.dev0"
+dynamic = ["version"]
 
 authors = [
     { name = "Pietro Pasotti", email = "pietro.pasotti@canonical.com" }
@@ -46,6 +46,9 @@ unit = [
     "ops-tracing",
     "pytest~=8.0",
 ]
+
+[tool.setuptools.dynamic]
+version = {attr = "scenario._version.version"}
 
 [bdist_wheel]
 universal = 1
