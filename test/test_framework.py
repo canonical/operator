@@ -1558,6 +1558,7 @@ class TestStoredState:
         items.append(obj._stored.inner)
         items.insert(0, obj._stored.inner)
         items.extend([obj._stored.inner])
+        items[1:2] = [obj._stored.inner]
         assert items == [{'a': 1}, {'a': 1}, {'a': 1}]
         assert all(type(item) is dict for item in items._under)
         framework.commit()
@@ -1571,8 +1572,7 @@ class TestStoredState:
         obj = SomeObject(framework, '1')
         obj._stored.inner = {'a': 1}
         obj._stored.set_default(other=obj._stored.inner)
-        other: typing.Any = obj._stored.other
-        assert type(other._under) is dict
+        assert type(obj._stored._data['other']) is dict
         framework.commit()
 
     def test_mutable_types(self, tmp_path: pathlib.Path):

@@ -1397,8 +1397,11 @@ class StoredList(typing.MutableSequence[Any]):
     def __getitem__(self, index: int) -> Any:
         return _wrap_stored(self._stored_data, self._under[index])
 
-    def __setitem__(self, index: int, value: Any):
-        self._under[index] = _unwrap_stored(self._stored_data, value)
+    def __setitem__(self, index: int | slice, value: Any):
+        if isinstance(index, slice):
+            self._under[index] = [_unwrap_stored(self._stored_data, v) for v in value]
+        else:
+            self._under[index] = _unwrap_stored(self._stored_data, value)
         self._stored_data.dirty = True
 
     def __delitem__(self, index: int):
