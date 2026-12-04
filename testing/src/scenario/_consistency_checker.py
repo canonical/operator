@@ -558,21 +558,15 @@ def check_network_consistency(
     # having to declare a relation for it in metadata
     implicit_bindings = {'juju-info'}
     all_relations = charm_spec.get_all_relations()
-    non_sub_relations = {
-        endpoint
-        for endpoint, metadata in all_relations
-        if metadata.get('scope') != 'container'  # mark of a sub
-    }
+    # Juju binds every relation endpoint, including container-scoped ones.
+    endpoints = {endpoint for endpoint, _ in all_relations}
 
     state_bindings = {network.binding_name for network in state.networks}
-    if diff := state_bindings.difference(
-        meta_bindings.union(non_sub_relations).union(implicit_bindings),
-    ):
+    if diff := state_bindings.difference(meta_bindings.union(endpoints).union(implicit_bindings)):
         errors.append(
             f'Some network bindings defined in State are not in the metadata: {diff}.',
         )
 
-    endpoints = {endpoint for endpoint, _ in all_relations}
     if collisions := endpoints.intersection(meta_bindings):
         errors.append(
             f'Extra bindings and relation endpoints cannot share the same name: {collisions}.',
@@ -854,6 +848,22 @@ def check_storedstate_consistency(
         if len(owner_names) != len(set(owner_names)):
             errors.append(
                 f'{owner} has multiple StoredState objects with the same name.',
+            )
+
+    # A StoredState with no owner (None or '') is the framework's own, which
+    # must have the framework's content. It's much more likely that the
+    # owner_path was left out by mistake.
+    for ss in state.stored_states:
+        if (
+            not ss.owner_path
+            and ss.name == '_stored'
+            and not isinstance(ss.content.get('event_count'), int)
+        ):
+            errors.append(
+                f"{ss} has no owner_path, so it is the framework's own stored state, "
+                "but it doesn't have the framework's content. To provide stored state "
+                'for the charm, set owner_path to the name of the charm class, '
+                "such as owner_path='MyCharm'.",
             )
 
     # The content must be marshallable.

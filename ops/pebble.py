@@ -1230,26 +1230,6 @@ class Service:
         }
         return typing.cast('ServiceDict', dct)
 
-    def _merge(self, other: Service) -> None:
-        """Merges this service object with another service definition.
-
-        For attributes present in both objects, the passed in service
-        attributes take precedence.
-        """
-        for name, value in other.__dict__.items():
-            if name in ('user_id', 'group_id') and value is not None:
-                setattr(self, name, value)
-                continue
-            # Pebble keeps the existing override when it merges a layer in.
-            if not value or name in ('name', 'override'):
-                continue
-            if name in ['after', 'before', 'requires']:
-                getattr(self, name).extend(value)
-            elif name in ['environment', 'on_check_failure']:
-                getattr(self, name).update(value)
-            else:
-                setattr(self, name, value)
-
     def __repr__(self) -> str:
         return f'Service({self.to_dict()!r})'
 
@@ -1419,92 +1399,6 @@ class Check:
         else:
             return NotImplemented
 
-    def _merge_exec(self, other: ExecDict) -> None:
-        """Merges this exec object with another exec definition.
-
-        For attributes present in both objects, the passed in exec
-        attributes take precedence.
-        """
-        if self.exec is None:
-            self.exec = {}
-        for name, value in other.items():
-            # A user or group ID of 0 (root) is an explicit value, so only None is unset.
-            if name in ('user-id', 'group-id') and value is not None:
-                # Pyright knows self.exec[name] should be an int because of name,
-                # but not that value must be an int here because it came from items().
-                self.exec[name] = value  # pyright: ignore[reportGeneralTypeIssues]
-                continue
-            if not value:
-                continue
-            if name == 'environment':
-                current = self.exec.get(name, {})
-                current.update(value)  # type: ignore
-                self.exec[name] = current
-            else:
-                self.exec[name] = value
-
-    def _merge_http(self, other: HttpDict) -> None:
-        """Merges this http object with another http definition.
-
-        For attributes present in both objects, the passed in http
-        attributes take precedence.
-        """
-        if self.http is None:
-            self.http = {}
-        for name, value in other.items():
-            if not value:
-                continue
-            if name == 'headers':
-                current = self.http.get(name, {})
-                current.update(value)  # type: ignore
-                self.http[name] = current
-            else:
-                self.http[name] = value
-
-    def _merge_tcp(self, other: TcpDict) -> None:
-        """Merges this tcp object with another tcp definition.
-
-        For attributes present in both objects, the passed in tcp
-        attributes take precedence.
-        """
-        if self.tcp is None:
-            self.tcp = {}
-        for name, value in other.items():
-            if not value:
-                continue
-            self.tcp[name] = value
-
-    def _merge(self, other: Check) -> None:
-        """Merges this check object with another check definition.
-
-        For attributes present in both objects, the passed in check
-        attributes take precedence.
-        """
-        for name, value in other.__dict__.items():
-            # 'not value' is safe here because a threshold of 0 is valid but
-            # inconsistently applied and not of any actual use, and the other
-            # fields are strings where the empty string means 'not in the layer'.
-            # Pebble keeps the existing override when it merges a layer in.
-            if not value or name in ('name', 'override'):
-                continue
-            if name == 'http':
-                self._merge_http(value)
-            elif name == 'tcp':
-                self._merge_tcp(value)
-            elif name == 'exec':
-                self._merge_exec(value)
-            elif name == 'startup' and value == CheckStartup.UNSET:
-                continue
-            elif name == 'level' and value == CheckLevel.UNSET:
-                # Like every other field, a level the other layer does not
-                # set leaves this layer's level alone (which is what Pebble
-                # does when it combines the layers). This is a separate case
-                # from startup because CheckLevel.UNSET means 'there is no
-                # level', while CheckStartup.UNSET means 'use the default'.
-                continue
-            else:
-                setattr(self, name, value)
-
 
 class CheckLevel(enum.Enum):
     """Enum of check levels."""
@@ -1591,23 +1485,6 @@ class LogTarget:
             return self.to_dict() == other.to_dict()
         else:
             return NotImplemented
-
-    def _merge(self, other: LogTarget) -> None:
-        """Merges this log target object with another log target definition.
-
-        For attributes present in both objects, the passed in log target
-        attributes take precedence.
-        """
-        for name, value in other.__dict__.items():
-            # Pebble keeps the existing override when it merges a layer in.
-            if not value or name in ('name', 'override'):
-                continue
-            if name == 'labels':
-                getattr(self, name).update(value)
-            elif name == 'services':
-                getattr(self, name).extend(value)
-            else:
-                setattr(self, name, value)
 
 
 class FileType(enum.Enum):
@@ -3081,8 +2958,8 @@ class Client:
     def get_services(self, names: Iterable[str] | None = None) -> list[ServiceInfo]:
         """Get the service status for the configured services.
 
-        If names is specified, only fetch the service status for the services
-        named.
+        If names is specified and non-empty, only fetch the service status for
+        the services named.
         """
         with self._start_span('pebble get_services') as span:
             query = None
@@ -3810,8 +3687,8 @@ class Client:
         Args:
             level: Optional check level to query for (default is to fetch
                 checks with any level).
-            names: Optional list of check names to query for (default is to
-                fetch all checks).
+            names: Optional list of check names to query for. If not specified
+                or empty, fetch all checks.
 
         Returns:
             List of :class:`CheckInfo` objects.
@@ -3928,8 +3805,10 @@ class Client:
                 notices for the current user).
             user_id: Filter for notices for the specified user, including
                 public notices (only works for Pebble admins).
-            types: Filter for notices with any of the specified types.
-            keys: Filter for notices with any of the specified keys.
+            types: Filter for notices with any of the specified types. If
+                empty, do not filter by type.
+            keys: Filter for notices with any of the specified keys. If empty,
+                do not filter by key.
         """
         with self._start_span('pebble get_notices') as span:
             query: dict[str, str | list[str]] = {}
