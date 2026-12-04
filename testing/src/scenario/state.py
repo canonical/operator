@@ -1663,7 +1663,11 @@ class StoredState:
 
     @property
     def _handle_path(self):
-        return f'{self.owner_path or ""}/{self._data_type_name}[{self.name}]'
+        # Match ops.Handle.path: a Framework-owned object has no parent
+        # prefix at all, rather than an empty one.
+        if self.owner_path:
+            return f'{self.owner_path}/{self._data_type_name}[{self.name}]'
+        return f'{self._data_type_name}[{self.name}]'
 
     def __hash__(self) -> int:
         return hash(self._handle_path)
@@ -2819,7 +2823,9 @@ class _Action:
     _: dataclasses.KW_ONLY
 
     params: Mapping[str, AnyJson] = dataclasses.field(default_factory=dict[str, AnyJson])
-    """Parameter values passed to the action."""
+    """Parameter values passed to the action.
+
+    Parameters that aren't passed get their default from the action's metadata, as in Juju."""
 
     id: str = dataclasses.field(default_factory=_next_action_id)
     """Juju action ID.

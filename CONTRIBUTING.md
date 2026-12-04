@@ -325,7 +325,7 @@ Run the ["Propose a release"](https://github.com/canonical/operator/actions/work
 
 The workflow writes the `CHANGES.md` entry, updates the version strings across `ops`, `ops-scenario`, `ops-tracing` and the tool-versions table, runs `uv lock`, drafts the release title and notes, and opens a draft PR from a `release-prep-X.Y.Z` branch, titled "chore: update changelog and versions for X.Y.Z release". The PR's description lists the next steps, with the PR's number ready for the next workflow.
 
-The PR is a draft so that you can tidy it up before asking anyone else to look: resolve the **Unsure:** notes the model left, cut anything a reader doesn't need, and fix the changelog entry if it needs it. Then mark it ready for review and ask for one.
+The PR is a draft so that you can tidy it up before asking anyone else to look: resolve the **Unsure:** notes the model left, cut anything a reader doesn't need, and fix the changelog entry if it needs it. Below the notes there should be a second draft from the same prompt, collapsed: something in both drafts probably comes from the prompt (so it's worth fixing there if it's wrong), and something in only one is more likely to be that draft's own doing. Then mark it ready for review and ask for one.
 
 Review both halves of it, because they are different jobs:
 

@@ -177,6 +177,21 @@ _RESERVED_ACTION_RESULT_KEYS = frozenset({
 })
 
 
+def _insert_defaults(params: dict[str, Any], properties: dict[str, Any]) -> None:
+    """Fill in the defaults that ``params`` is missing, including inside objects, as Juju does."""
+    for name, schema in properties.items():
+        if name in params:
+            if isinstance(params[name], dict):
+                _insert_defaults(params[name], schema.get('properties', {}))
+        elif 'default' in schema:
+            params[name] = copy.deepcopy(schema['default'])
+        elif 'properties' in schema:
+            defaults: dict[str, Any] = {}
+            _insert_defaults(defaults, schema['properties'])
+            if defaults:
+                params[name] = defaults
+
+
 # pyright: reportIncompatibleMethodOverride=false
 class _MockModelBackend(_ModelBackend):
     def __init__(
@@ -421,10 +436,8 @@ class _MockModelBackend(_ModelBackend):
     def network_get(self, binding_name: str, relation_id: int | None = None):
         # validation:
         extra_bindings = self._charm_spec.meta.get('extra-bindings', ())
-        all_endpoints = self._charm_spec.get_all_relations()
-        non_sub_relations = {
-            name for name, meta in all_endpoints if meta.get('scope') != 'container'
-        }
+        # Juju binds every relation endpoint, including container-scoped ones.
+        relation_endpoints = {name for name, _ in self._charm_spec.get_all_relations()}
 
         # - is binding_name a valid binding name?
         if binding_name in extra_bindings:
@@ -440,8 +453,8 @@ class _MockModelBackend(_ModelBackend):
         elif binding_name == 'juju-info':
             # implicit relation that always exists
             pass
-        # - verify that the binding is a relation endpoint name, but not a subordinate one
-        elif binding_name not in non_sub_relations:
+        # - verify that the binding is a relation endpoint name
+        elif binding_name not in relation_endpoints:
             logger.error(
                 f'cannot get network binding for {binding_name}: is not a valid relation '
                 f'endpoint name nor an extra-binding.',
@@ -780,7 +793,10 @@ class _MockModelBackend(_ModelBackend):
             raise ActionMissingFromContextError(
                 'not in the context of an action event: cannot action-get',
             )
-        return copy.deepcopy(action.params)
+        params = copy.deepcopy(dict(action.params))
+        action_spec: dict[str, Any] = (self._charm_spec.actions or {}).get(action.name) or {}
+        _insert_defaults(params, action_spec.get('params', {}))
+        return params
 
     @_hook_command('storage-add', 'name', 'count')
     def storage_add(self, name: str, count: int = 1):
