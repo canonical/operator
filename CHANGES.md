@@ -1,9 +1,5 @@
 # 3.10.1 - 04 December 2026
 
-## Features
-
-* Find a charm's Python dependencies from its build plugin for `ops.testing` ([#2880](https://github.com/canonical/operator/pull/2880))
-
 ## Fixes
 
 * Escape backslashes in the filename when pushing a file ([#2901](https://github.com/canonical/operator/pull/2901))
@@ -14,23 +10,23 @@
 * Use one Juju version rule for secrets in `ops.testing`, and match ops below Juju 3 ([#2942](https://github.com/canonical/operator/pull/2942))
 * Raise `ModelError` for a declared resource missing from State ([#2912](https://github.com/canonical/operator/pull/2912))
 * Combine Pebble layers in `ops.testing` the way Pebble does by @aabolfadl ([#2996](https://github.com/canonical/operator/pull/2996))
-* Reject trailing input in parse_rfc3339 ([#2991](https://github.com/canonical/operator/pull/2991))
+* Reject trailing input in `parse_rfc3339` ([#2991](https://github.com/canonical/operator/pull/2991))
 * Don't drop deferred custom events in `ops.testing` ([#2811](https://github.com/canonical/operator/pull/2811))
 * Fill in action parameter defaults in `ops.testing` by @Indian-boult ([#2919](https://github.com/canonical/operator/pull/2919))
-* Allow network-get for container-scoped endpoints in `ops.testing` ([#2940](https://github.com/canonical/operator/pull/2940))
+* Allow `network-get` for container-scoped endpoints in `ops.testing` ([#2940](https://github.com/canonical/operator/pull/2940))
 
 ## Documentation
 
 * Fix unit tests of Kubernetes tutorial charms, so that `override: merge` isn't expected ([#2951](https://github.com/canonical/operator/pull/2951))
 * Point the interface docs at charmlibs ([#2710](https://github.com/canonical/operator/pull/2710))
-* Remove the unavailable rst2html dependency ([#2994](https://github.com/canonical/operator/pull/2994))
+* Remove the unavailable `rst2html` dependency ([#2994](https://github.com/canonical/operator/pull/2994))
 * Recommend the holistic approach for most charms ([#2903](https://github.com/canonical/operator/pull/2903))
 * Document the Harness freeze and ask PRs to cite Juju or Pebble behaviour ([#2928](https://github.com/canonical/operator/pull/2928))
 * Add how-to guide for managing proxy configuration ([#2970](https://github.com/canonical/operator/pull/2970))
 
 ## Refactoring
 
-* Move Pebble layer combining into ops/_private/pebble_layers.py by @aabolfadl ([#3020](https://github.com/canonical/operator/pull/3020))
+* Move Pebble layer combining into `ops/_private/pebble_layers.py` by @aabolfadl ([#3020](https://github.com/canonical/operator/pull/3020))
 
 ## CI
 
