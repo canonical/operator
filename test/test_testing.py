@@ -4929,9 +4929,11 @@ class TestTestingPebbleClient:
             summary: foo
             services:
               foo:
+                override: replace
                 summary: Foo
                 command: '/bin/echo foo'
               bar:
+                override: replace
                 summary: Bar
                 command: '/bin/echo bar'
             """,
