@@ -1399,6 +1399,41 @@ class ServiceBehaviour:
     and for a ``FAILS`` service whose :attr:`failure_mode` is
     :attr:`ServiceFailureMode.EXEC_ERROR`, since that one never runs."""
 
+    emits: Sequence[Notice] = ()
+    """Notices the workload sends when this service starts.
+
+    The notices are recorded whenever the service starts, through
+    :meth:`ops.Container.start`, :meth:`ops.Container.restart`,
+    :meth:`ops.Container.replan` or :meth:`ops.Container.autostart`, and are
+    visible both to the charm during that run and in the output state. So the
+    output state can be used as the input to the run that handles the notice.
+    A :attr:`ServiceStart.FAILS` service never starts, so it emits nothing; a
+    :attr:`ServiceStart.EXITS` service does start, so it does.
+
+    Only the type, key and data are taken from each declared notice. The ID,
+    timestamps and occurrence count are assigned as Pebble assigns them, so
+    starting the service twice gives one notice with two occurrences.
+
+    For example::
+
+        Container(
+            "workload",
+            can_connect=True,
+            layers={"base": layer},
+            service_behaviours={
+                ServiceBehaviour("myapp", emits=[Notice("example.com/started")]),
+            },
+        )
+    """
+
+    def __post_init__(self):
+        object.__setattr__(self, 'emits', tuple(self.emits))
+
+    def __hash__(self) -> int:
+        # A Notice carries a mapping, so the generated field-wise hash won't
+        # do. Hash on the service name instead, as CheckInfo does on its name.
+        return hash(self.service_name)
+
 
 @dataclasses.dataclass(frozen=True, init=False)
 class Container:

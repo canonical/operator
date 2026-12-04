@@ -18,7 +18,7 @@ import io
 import shlex
 import shutil
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -1142,6 +1142,25 @@ class _MockPebbleClient(_TestingPebbleClient):
             infos.add(check_info)
         object.__setattr__(self._container, 'check_infos', frozenset(infos))
 
+    def _emit_service_notices(self, services: Iterable[str]) -> None:
+        """Record the notices declared for each service that just started."""
+        emitted = False
+        for name in services:
+            behaviour = self._find_service_behaviour(name)
+            if behaviour is None or behaviour.start is ServiceStart.FAILS:
+                # A service that never started can't have notified anything.
+                continue
+            for notice in behaviour.emits:
+                notice_type = (
+                    notice.type
+                    if isinstance(notice.type, pebble.NoticeType)
+                    else pebble.NoticeType(notice.type)
+                )
+                self._notify(notice_type, notice.key, data=dict(notice.last_data))
+                emitted = True
+        if emitted:
+            self._update_state_notices()
+
     def replan_services(self, timeout: float = 30.0, delay: float = 0.1):
         # Harness sets up the checks before it checks the connection, so check it
         # first to leave the state alone when Pebble can't be reached.
@@ -1153,7 +1172,7 @@ class _MockPebbleClient(_TestingPebbleClient):
             finally:
                 self._update_state_check_infos()
             # Harness's replan ends in autostart_services, which has already
-            # applied the exits of the services it started.
+            # applied the exits and emitted the notices of the services it started.
             return
         # Pebble sets up the checks before it starts the services, and keeps
         # them when a declared failure makes the replan fail.
@@ -1175,8 +1194,10 @@ class _MockPebbleClient(_TestingPebbleClient):
         if self._has_failing_behaviour(not_running):
             return self._start_with_behaviours(services, skip_running=True)
         change_id = super().start_services(services, timeout=timeout, delay=delay)
-        # Pebble leaves a running service alone, so only the others can exit.
+        # Pebble leaves a running service alone, so only the others can exit
+        # or notify.
         self._apply_exit_behaviours(not_running)
+        self._emit_service_notices(not_running)
         self._shut_down_after_exits(not_running)
         return change_id
 
@@ -1192,6 +1213,7 @@ class _MockPebbleClient(_TestingPebbleClient):
             return self._start_with_behaviours(services, kind='restart')
         change_id = super().restart_services(services, timeout=timeout, delay=delay)
         self._apply_exit_behaviours(services)
+        self._emit_service_notices(services)
         self._shut_down_after_exits(services)
         return change_id
 
@@ -1202,8 +1224,10 @@ class _MockPebbleClient(_TestingPebbleClient):
         if self._has_failing_behaviour(not_running):
             return self._start_with_behaviours(enabled, kind='autostart', skip_running=True)
         change_id = super().autostart_services(timeout=timeout, delay=delay)
-        # Pebble leaves a running service alone, so only the others can exit.
+        # Pebble leaves a running service alone, so only the others can exit
+        # or notify.
         self._apply_exit_behaviours(not_running)
+        self._emit_service_notices(not_running)
         self._shut_down_after_exits(not_running)
         return change_id
 
@@ -1337,6 +1361,11 @@ class _MockPebbleClient(_TestingPebbleClient):
                     shutdown_cause = self._describe_shutdown(name, known_services[name], behaviour)
             else:
                 self._service_status[name] = pebble.ServiceStatus.ACTIVE
+
+        # The services that did start have notified, even though the call as a
+        # whole is about to fail: Pebble tracks each service independently.
+        failed = {name for name, _ in failing}
+        self._emit_service_notices(name for name in ordered if name not in failed)
 
         tasks: list[pebble.Task] = []
         bullets: list[str] = []
