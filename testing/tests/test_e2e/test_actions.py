@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from scenario import Context
 from scenario.errors import StateValidationError
-from scenario.state import State, _Action, _next_action_id
+from scenario.state import Relation, State, _Action, _next_action_id
 
 from ops._private.harness import ActionFailed
 from ops.charm import ActionEvent, CharmBase
@@ -182,10 +182,46 @@ def test_action_set_stores_a_copy(mycharm: type[CharmBase]):
     ctx = Context(mycharm, meta={'name': 'foo'}, actions={'foo': {}})
     ctx.run(ctx.on.action('foo'), State())
 
-    # The second set_results call did not mutate the charm's dict.
     assert seen[0] == {'a': '1'}
-    # The recorded results contain the values from both calls, and only those.
     assert ctx.action_results == {'a': '1', 'b': '2'}
+
+
+def test_action_set_copies_nested_values(mycharm: type[CharmBase]):
+    def handle_evt(charm: CharmBase, evt: ActionEvent):
+        if not isinstance(evt, ActionEvent):
+            return
+        first = {'a': {'x': '1'}}
+        evt.set_results(first)
+        second = {'b': {'y': '2'}}
+        evt.set_results(second)
+        first['a']['x'] = 'changed'
+        second['b']['y'] = 'changed'
+
+    mycharm._evt_handler = handle_evt  # type: ignore
+
+    ctx = Context(mycharm, meta={'name': 'foo'}, actions={'foo': {}})
+    ctx.run(ctx.on.action('foo'), State())
+    assert ctx.action_results == {'a': {'x': '1'}, 'b': {'y': '2'}}
+
+
+def test_action_set_relation_data_value(mycharm: type[CharmBase]):
+    def handle_evt(charm: CharmBase, evt: ActionEvent):
+        if not isinstance(evt, ActionEvent):
+            return
+        relation = charm.model.get_relation('db')
+        assert relation is not None
+        evt.set_results({'remote': relation.data[relation.app]})
+
+    mycharm._evt_handler = handle_evt  # type: ignore
+
+    ctx = Context(
+        mycharm,
+        meta={'name': 'foo', 'requires': {'db': {'interface': 'db'}}},
+        actions={'foo': {}},
+    )
+    relation = Relation('db', remote_app_data={'k': 'v'})
+    ctx.run(ctx.on.action('foo'), State(relations={relation}))
+    assert ctx.action_results == {'remote': {'k': 'v'}}
 
 
 def test_action_set_results_shared_dict_survives_context_reuse():
