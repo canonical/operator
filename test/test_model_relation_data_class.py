@@ -511,7 +511,7 @@ def test_relation_load_optional_nested_dataclass():
 
 
 def test_relation_load_optional_explicit_null():
-    """An Optional[X] field whose databag value is null stays None.
+    """An Optional[X] field whose relation data value is null stays None.
 
     The value is not coerced against X, which would reject None: building a
     nested dataclass, iterating a list, or calling an enum all fail on it.
@@ -760,6 +760,7 @@ def test_relation_load_type_statement_alias_of_union_in_union():
     'source',
     [
         pytest.param('type Bad = list[Missing]', id='undefined-name'),
+        pytest.param("type Bad = int | 'Missing'", id='forward-ref-in-union'),
         pytest.param('type Bad = Other\ntype Other = Bad', id='loop'),
         pytest.param(
             'type Pairs[T] = list[tuple[T, T]]\nBad = Pairs[int, str]', id='wrong-argument-count'
@@ -788,6 +789,29 @@ def test_relation_load_union_with_none_member():
         inner: Nested | list[Nested] | None = None
 
     obj = _load_into(Data, {'inner': json.dumps(None)})
+    assert obj.inner is None
+
+
+def test_relation_load_union_without_none_member_rejects_null():
+    """A null value for a Union with no None member is matched like any other scalar."""
+
+    @dataclasses.dataclass
+    class Data:
+        inner: Nested | list[Nested]
+
+    # The charm doesn't catch it, so ops.testing reports it as an uncaught error.
+    with pytest.raises(
+        testing.errors.UncaughtCharmError, match='expected a value matching one of'
+    ):
+        _load_into(Data, {'inner': json.dumps(None)})
+
+
+def test_relation_load_union_with_none_member_through_alias():
+    """A null value stays None when the None member comes from a type alias."""
+    ns = _type_statements('type MaybeNested = Nested | None')
+    data_class = dataclasses.make_dataclass('Data', [('inner', ns['MaybeNested'] | list[Nested])])
+
+    obj = _load_into(data_class, {'inner': json.dumps(None)})
     assert obj.inner is None
 
 
@@ -860,7 +884,7 @@ def test_relation_load_fixed_length_tuple_rejects_a_length_mismatch(
     class Data:
         pair: tuple[int, _Colour]
 
-    with pytest.raises(ValueError, match='zip'):
+    with pytest.raises(ValueError, match='expected 2 items'):
         _load_into(Data, {'pair': json.dumps(written)})
 
 
@@ -1061,6 +1085,13 @@ def test_relation_load_sequence_field_rejects_string_or_mapping(monkeypatch: pyt
     with pytest.raises(TypeError, match='expected a sequence'):
         _load_into(sequence_data, {'tags': json.dumps({'a': 1})})
 
+    # An Iterable accepts a mapping as well, so the error names both shapes.
+    iterable_data = dataclasses.make_dataclass(
+        'IterableData', [('tags', collections.abc.Iterable[int])]
+    )
+    with pytest.raises(TypeError, match='expected a mapping or sequence'):
+        _load_into(iterable_data, {'tags': json.dumps('hello')})
+
     # A tuple shape that is otherwise passed through as-is still rejects a string.
     unsupported_tuple_data = dataclasses.make_dataclass(
         'UnsupportedTupleData',
@@ -1192,6 +1223,90 @@ def test_relation_load_nested_dataclass_already_built_by_decoder():
     assert obj.inner == Nested(sub=1)
 
 
+_BoxT = typing.TypeVar('_BoxT')
+
+
+@dataclasses.dataclass
+class _Box(typing.Generic[_BoxT]):
+    content: _BoxT
+
+
+@dataclasses.dataclass
+class _Bag(typing.Generic[_BoxT]):
+    items: list[_BoxT]
+    maybe: _BoxT | None = None
+
+
+@pytest.mark.parametrize(
+    'annotation,written,expected',
+    [
+        pytest.param(_Box[int], {'content': 1}, _Box(content=1), id='scalar-argument'),
+        pytest.param(
+            _Box[Nested], {'content': {'sub': 1}}, _Box(content=Nested(sub=1)), id='dataclass'
+        ),
+        pytest.param(_Box[_Colour], {'content': 'red'}, _Box(content=_Colour.RED), id='enum'),
+        pytest.param(_Box[int] | None, {'content': 1}, _Box(content=1), id='optional'),
+        pytest.param(
+            list[_Box[Nested]],
+            [{'content': {'sub': 1}}],
+            [_Box(content=Nested(sub=1))],
+            id='in-list',
+        ),
+        pytest.param(_Box[int] | list[int], {'content': 1}, _Box(content=1), id='in-union'),
+        pytest.param(
+            _Bag[_Colour],
+            {'items': ['red', 'blue'], 'maybe': 'red'},
+            _Bag(items=[_Colour.RED, _Colour.BLUE], maybe=_Colour.RED),
+            id='parameter-in-container',
+        ),
+        pytest.param(_Box, {'content': {'sub': 1}}, _Box(content={'sub': 1}), id='bare'),
+    ],
+)
+def test_relation_load_generic_dataclass_field(annotation: Any, written: Any, expected: Any):
+    """A parametrised generic dataclass field is built with its type arguments substituted."""
+    data_class = dataclasses.make_dataclass('Data', [('value', annotation)])
+
+    obj = _load_into(data_class, {'value': json.dumps(written)})
+    assert obj.value == expected
+
+
+@dataclasses.dataclass
+class _Other:
+    x: int = 0
+
+
+@dataclasses.dataclass
+class _NestedChild(Nested):
+    pass
+
+
+@pytest.mark.parametrize(
+    'annotation,built',
+    [
+        pytest.param(Nested | _Colour, Nested(sub=1), id='dataclass-or-enum'),
+        pytest.param(Nested | _Other, Nested(sub=1), id='two-dataclasses'),
+        pytest.param(Nested | _NestedChild, _NestedChild(sub=1), id='subclass-matches-both'),
+        pytest.param(_Box[int] | list[int], _Box(content=1), id='generic-dataclass'),
+    ],
+)
+def test_relation_load_union_member_already_built_by_decoder(annotation: Any, built: Any):
+    """A value that a custom decoder has already built as a Union member is used as-is."""
+    data_class = dataclasses.make_dataclass('Data', [('value', annotation)])
+
+    obj = _load_into(data_class, {'value': json.dumps(None)}, decoder=lambda _: built)
+    assert obj.value is built
+
+
+def test_relation_load_union_abstract_collection_member_still_built():
+    """A mapping is a Collection, but is still built as a list of its keys in a Union."""
+    data_class = dataclasses.make_dataclass(
+        'Data', [('value', collections.abc.Collection[str] | int)]
+    )
+
+    obj = _load_into(data_class, {'value': json.dumps({'k': 1})})
+    assert obj.value == ['k']
+
+
 @pytest.mark.skipif(
     pydantic is None,
     reason='pydantic is not available, so we cannot test pydantic-based classes.',
@@ -1228,7 +1343,7 @@ def test_relation_load_rejects_a_non_mapping_for_a_nested_dataclass(written: str
     `build_dataclass` decides which fields to fill with `field.name not in
     data`, which is False for every field of a string or a list, so without
     this guard the charm is handed a confidently default-constructed object
-    corresponding to nothing in the databag - or a TypeError from inside ops,
+    corresponding to nothing in the relation data - or a TypeError from inside ops,
     depending on the value.
     """
 

@@ -1803,7 +1803,9 @@ class Relation:
 
         - A nested dataclass, Pydantic ``BaseModel``, or :class:`enum.Enum`
           field is constructed from its decoded value. A nested Pydantic model
-          or Pydantic dataclass then does its own coercion and validation.
+          or Pydantic dataclass then does its own coercion and validation. A
+          parametrised generic dataclass field, such as ``Box[int]``, is
+          constructed with its type arguments in place of its type parameters.
         - A ``list``, ``set``, ``frozenset``, or variable-length
           ``tuple[X, ...]`` field is built as that collection type, with each
           element coerced against the type argument. A ``dict`` or
@@ -1829,6 +1831,8 @@ class Relation:
           list, a mapping type, dataclass, or Pydantic model for an object, or
           any other type for a scalar. If more than one member matches (for example,
           ``SomeEnum | str`` for a string), the value is passed through as-is.
+          A value that is already an instance of one of the members, for
+          example built by a custom decoder, is used as-is.
         - The value for any other type annotation is passed through
           unchanged. This includes ``Literal``, scalar types such as ``int``
           and ``str``, and classes that are not dataclasses, enums, or

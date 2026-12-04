@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypeGuard, TypeVar, cast, get_ty
 
 if TYPE_CHECKING:
     from _typeshed import DataclassInstance
-    from typing_extensions import TypeAliasType
+    from typing_extensions import TypeAliasType, TypeIs
 
 _D = TypeVar('_D', bound='DataclassInstance')
 
@@ -109,12 +109,15 @@ def _resolve_alias(tp: object) -> object:
         seen.add(id(alias))
         try:
             value = alias.__value__
-            # A generic alias only needs its arguments substituted if its
-            # value uses the alias's type parameters.
-            if alias is origin and getattr(value, '__parameters__', ()):
-                value = value[typing.get_args(tp)]
         except (NameError, TypeError):
             return tp
+        # A generic alias only needs its arguments substituted if its
+        # value uses the alias's type parameters.
+        if alias is origin and getattr(value, '__parameters__', ()):
+            try:
+                value = value[typing.get_args(tp)]
+            except TypeError:
+                return tp
         tp = value
 
 
@@ -122,23 +125,28 @@ _Shape = Literal['mapping', 'sequence', 'scalar']
 _ANY_SHAPE: frozenset[_Shape] = frozenset(typing.get_args(_Shape))
 
 
-def _is_mapping(value: object) -> TypeGuard[Mapping[object, object]]:
+def _is_mapping(value: object) -> TypeIs[Mapping[object, object]]:
     """Report whether a decoded ``value`` is a mapping."""
     return isinstance(value, Mapping)
 
 
-def _is_collection(value: object) -> TypeGuard[Iterable[object]]:
-    """Report whether a decoded ``value`` is a sequence or a mapping."""
+def _is_iterable(value: object) -> TypeGuard[Iterable[object]]:
+    """Report whether a decoded ``value`` is iterable, other than a str or bytes."""
     # A str or bytes is iterable, but isn't a collection of anything the
     # charm meant.
     return isinstance(value, Iterable) and not isinstance(value, (str, bytes))
+
+
+def _is_dataclass_class(tp: object) -> bool:
+    """Report whether ``tp`` is a dataclass, rather than an instance of one."""
+    return isinstance(tp, type) and dataclasses.is_dataclass(tp)
 
 
 def _value_shape(value: object) -> _Shape:
     """Report whether a decoded ``value`` is a mapping, a sequence, or a scalar."""
     if _is_mapping(value):
         return 'mapping'
-    if _is_collection(value):
+    if _is_iterable(value):
         return 'sequence'
     return 'scalar'
 
@@ -168,7 +176,8 @@ def _accepted_shapes(tp: object) -> frozenset[_Shape]:
         return frozenset({'sequence'})
     if (
         (isinstance(kind, type) and issubclass(kind, Mapping))
-        or dataclasses.is_dataclass(tp)
+        or _is_dataclass_class(tp)
+        or _is_dataclass_class(typing.get_origin(tp))
         or _is_pydantic_model(tp)
     ):
         return frozenset({'mapping'})
@@ -188,7 +197,7 @@ def _shape_error(tp: object, value: object) -> TypeError:
     dataclass would give an object built entirely from defaults: refuse
     rather than hand back the wrong answer.
     """
-    expected = 'sequence' if 'sequence' in _accepted_shapes(tp) else 'mapping'
+    expected = ' or '.join(sorted(_accepted_shapes(tp)))
     name = tp.__name__ if isinstance(tp, type) else tp
     return TypeError(f'expected a {expected} for {name}, got {type(value).__name__}')
 
@@ -218,6 +227,16 @@ def _coerce_field(tp: object, value: object) -> object:
             return value
     if origin is typing.Union or origin is types.UnionType:
         return _coerce_union(tp, args, value)
+    if _is_dataclass_class(origin) and not is_pydantic_class(origin):
+        # A parametrised generic dataclass, such as Box[int], is built as Box,
+        # with its fields' type parameters replaced by the type arguments.
+        # A TypeVarTuple parameter can take any number of arguments, so there's
+        # no one-to-one mapping to substitute, and the fields are left as is.
+        params: tuple[object, ...] = getattr(origin, '__parameters__', ())
+        type_args: dict[object, object] = {}
+        if len(params) == len(args):
+            type_args = dict(zip(params, args, strict=True))
+        return _coerce_class(cast('type[object]', origin), value, type_args)
     concrete = _ABSTRACT_COLLECTION_TYPES.get(origin, origin)
     if not args:
         if concrete is tuple:
@@ -234,11 +253,14 @@ def _coerce_field(tp: object, value: object) -> object:
     return value
 
 
-def _coerce_class(tp: type[object], value: object) -> object:
-    """Coerce ``value`` against a class ``tp`` with no type arguments.
+def _coerce_class(
+    tp: type[object], value: object, type_args: Mapping[object, object] | None = None
+) -> object:
+    """Coerce ``value`` against a class ``tp``.
 
     Builds a dataclass, enum, or Pydantic model; any other class is passed
-    through as-is.
+    through as-is. ``type_args`` maps a generic dataclass's type parameters to
+    the type arguments it was given, if any.
     """
     if issubclass(tp, enum.Enum):
         try:
@@ -258,24 +280,22 @@ def _coerce_class(tp: type[object], value: object) -> object:
             return value
         # Without this, a remote app writing a string or a list where a nested
         # dataclass belongs gets a default-constructed object that corresponds
-        # to nothing in the databag: `field.name not in 'oops'` is False for
+        # to nothing in the relation data: `field.name not in 'oops'` is False for
         # every field, so every one is skipped.
         if not _is_mapping(value):
             raise _shape_error(tp, value)
-        # Only a str key can name a field, and the dataclass rejects any other.
-        return build_dataclass(tp, cast('Mapping[str, object]', value))
+        # Only a str key can name a field; any other is ignored, like a key
+        # that names no field.
+        return build_dataclass(tp, cast('Mapping[str, object]', value), type_args=type_args)
     return value
 
 
 def _coerce_union(tp: object, args: tuple[object, ...], value: object) -> object:
     """Coerce ``value`` against the member of union ``tp`` that its shape matches."""
-    # A null can only be for the None member, so there is nothing to coerce.
-    # Without a None member, it is passed through as-is.
-    if value is None:
-        return None
     # Nested unions are flattened when defined, but not through a type alias,
     # so expand those here.
     members: list[object] = []
+    accepts_none = False
     pending = list(args)
     seen: set[int] = set()
     while pending:
@@ -285,8 +305,18 @@ def _coerce_union(tp: object, args: tuple[object, ...], value: object) -> object
         seen.add(id(member))
         if typing.get_origin(member) in (typing.Union, types.UnionType):
             pending[:0] = typing.get_args(member)
-        elif member is not type(None):
+        elif member is type(None):
+            accepts_none = True
+        else:
             members.append(member)
+    # A null is for the None member, so there is nothing to coerce. Without
+    # one, a null is matched like any other scalar.
+    if value is None and accepts_none:
+        return None
+    # A value that a custom decoder has already built as one of the members has
+    # nothing left to coerce, as for a dataclass field in _coerce_class.
+    if any(_is_already_built(member, value) for member in members):
+        return value
     # Pick the member by the shape of the decoded value alone, checking
     # every member so that the result doesn't depend on the order they are
     # declared in. Where more than one member fits (an enum and a str both
@@ -300,6 +330,30 @@ def _coerce_union(tp: object, args: tuple[object, ...], value: object) -> object
     if len(members) == 1:
         return _coerce_field(members[0], value)
     return value
+
+
+def _is_already_built(member: object, value: object) -> bool:
+    """Report whether ``value`` is already an instance of union ``member``."""
+    if isinstance(member, type):
+        # A mapping is a Collection, but a Collection field is built as a list
+        # of its keys, so an abstract collection still needs building.
+        if member in _ABSTRACT_COLLECTION_TYPES:
+            return False
+        cls: type = member
+    else:
+        # A parametrised collection, such as list[int], may still need its
+        # items coerced, but a parametrised generic dataclass is built as its
+        # class.
+        origin = typing.get_origin(member)
+        if not (isinstance(origin, type) and dataclasses.is_dataclass(origin)):
+            return False
+        cls = origin
+    try:
+        return isinstance(value, cls)
+    except TypeError:
+        # Any, and a Protocol that isn't runtime_checkable, can't be used with
+        # isinstance.
+        return False
 
 
 def _is_unpacked(arg: object) -> bool:
@@ -321,7 +375,7 @@ def _coerce_sequence(tp: object, origin: type, args: tuple[object, ...], value: 
     """Coerce the elements of ``value`` against sequence type ``tp``."""
     # A mapping passes the check only for an Iterable or Collection field, and
     # iterating it gives its keys.
-    if not (_is_collection(value) and _shape_fits(tp, value)):
+    if not (_is_iterable(value) and _shape_fits(tp, value)):
         raise _shape_error(tp, value)
     if origin is tuple:
         if len(args) == 2 and args[1] is Ellipsis:
@@ -332,7 +386,10 @@ def _coerce_sequence(tp: object, origin: type, args: tuple[object, ...], value: 
         # without coercing its elements.
         if Ellipsis in args or any(_is_unpacked(a) for a in args):
             return tuple(value)
-        return tuple(_coerce_field(t, v) for t, v in zip(args, value, strict=True))
+        items = tuple(value)
+        if len(items) != len(args):
+            raise ValueError(f'expected {len(args)} items for {tp}, got {len(items)}')
+        return tuple(_coerce_field(t, v) for t, v in zip(args, items, strict=True))
     if origin is set:
         return {_coerce_field(args[0], v) for v in value}
     if origin is frozenset:
@@ -350,18 +407,39 @@ def _coerce_mapping(
     return coerced if origin is dict else origin(coerced)
 
 
+def _substitute_type_args(tp: object, type_args: Mapping[object, object]) -> object:
+    """Replace the type parameters in annotation ``tp`` with their arguments in ``type_args``.
+
+    An annotation that can't be substituted is returned unchanged, so its
+    value is passed through.
+    """
+    if isinstance(tp, TypeVar):
+        return type_args.get(tp, tp)
+    params = getattr(tp, '__parameters__', ())
+    if not params:
+        return tp
+    try:
+        return cast('Any', tp)[tuple(type_args.get(p, p) for p in params)]
+    except TypeError:
+        return tp
+
+
 def build_dataclass(
     cls: type[_D],
     data: Mapping[str, object],
     args: Sequence[object] = (),
     extra_kwargs: Mapping[str, object] | None = None,
+    *,
+    type_args: Mapping[object, object] | None = None,
 ) -> _D:
     """Construct dataclass ``cls`` from ``data``, ``args``, and ``extra_kwargs``.
 
     Recursively coerces the values in ``data`` to match each field's type
     hint. The caller's ``args`` and ``extra_kwargs``
     are passed through as given rather than coerced; a name in both
-    ``extra_kwargs`` and ``data`` is taken from ``data``.
+    ``extra_kwargs`` and ``data`` is taken from ``data``. ``type_args`` maps
+    the type parameters of a generic ``cls`` to the type arguments that
+    replace them in the type hints.
 
     Falls back to the un-coerced ``cls(*args, **{**extra_kwargs, **data})`` if
     ``get_type_hints`` raises, which happens even if a single field's
@@ -386,6 +464,9 @@ def build_dataclass(
         for field in dataclasses.fields(cls):
             if field.name not in data:
                 continue
-            kwargs[field.name] = _coerce_field(hints[field.name], data[field.name])
+            hint = hints[field.name]
+            if type_args:
+                hint = _substitute_type_args(hint, type_args)
+            kwargs[field.name] = _coerce_field(hint, data[field.name])
     # Relation data wins over a keyword argument of the same name.
     return cls(*args, **{**extra_kwargs, **kwargs})
