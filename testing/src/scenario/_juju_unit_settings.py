@@ -55,6 +55,23 @@ def juju_managed_keys(
     return keys
 
 
+def same_value(key: str, value: str, expected: str | None) -> bool:
+    """Whether ``value`` is what Juju would have written for ``key``.
+
+    The order of the subnets in ``egress-subnets``, and any spaces around them,
+    don't matter.
+    """
+    if expected is None:
+        return False
+    if key == EGRESS_SUBNETS:
+        return _subnets(value) == _subnets(expected)
+    return value == expected
+
+
+def _subnets(value: str) -> set[str]:
+    return {subnet.strip() for subnet in value.split(',') if subnet.strip()}
+
+
 def charm_can_write(key: str, juju_version: JujuVersion) -> bool:
     """Whether Juju keeps a charm's write (or delete) of a key in its own unit databag.
 

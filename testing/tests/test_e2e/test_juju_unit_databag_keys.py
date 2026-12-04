@@ -429,3 +429,20 @@ def test_checker_uses_network_on_juju_4(caplog: pytest.LogCaptureFixture):
     with caplog.at_level(logging.WARNING, logger='ops-scenario'):
         _run_with_relation(relation, JUJU_4, network)
     assert 'only Juju sets that key' not in caplog.text
+
+
+@pytest.mark.parametrize(
+    'egress_subnets,warns',
+    [
+        ('10.1.0.0/24, 10.0.0.0/24', False),
+        ('10.0.0.0/24,10.2.0.0/24', True),
+    ],
+)
+def test_checker_compares_egress_subnets_as_a_set(
+    egress_subnets: str, warns: bool, caplog: pytest.LogCaptureFixture
+):
+    relation = Relation('db', local_unit_data={'egress-subnets': egress_subnets})
+    network = Network('db', egress_subnets=['10.0.0.0/24', '10.1.0.0/24'])
+    with caplog.at_level(logging.WARNING, logger='ops-scenario'):
+        _run_with_relation(relation, JUJU_4, network)
+    assert ('only Juju sets that key' in caplog.text) == warns

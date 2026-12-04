@@ -664,7 +664,7 @@ def check_relation_consistency(
             )
 
     # The charm can't change some of the keys that Juju writes to its own unit
-    # databag, so if they're in the input state, they must have the values that
+    # data, so if they're in the input state, they must have the values that
     # Juju would have written.
     for relation in state.relations:
         expected = _juju_unit_settings.local_unit_keys(state, relation.endpoint, juju_version)
@@ -673,11 +673,11 @@ def check_relation_consistency(
                 continue
             if _juju_unit_settings.charm_can_write(key, juju_version):
                 continue
-            if value == expected.get(key):
+            if _juju_unit_settings.same_value(key, value, expected.get(key)):
                 continue
             from_network = f'would be {expected[key]!r}' if key in expected else "wouldn't be set"
             warnings.append(
-                f'the local unit databag for relation {relation.id} has {key}={value!r}, '
+                f'the local unit data for relation {relation.id} has {key}={value!r}, '
                 f'but on Juju {juju_version} only Juju sets that key, from the network '
                 f'for {relation.endpoint!r}, so it {from_network}. To change the '
                 f'address, put a Network for {relation.endpoint!r} in State.networks.',

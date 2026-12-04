@@ -372,10 +372,11 @@ When a unit joins a relation, Juju writes the unit's addresses to its unit data 
 - This unit's addresses come from the `Network` for the relation's endpoint in `State.networks`, or from the default `Network`. The relation data and `network-get` give the same address.
 - A remote unit's address is `203.0.113.<unit ID + 1>`.
 - A peer unit's address is `198.51.100.<unit ID + 1>`.
+- A remote or peer unit's `egress-subnets` is its address as a single-address subnet, such as `203.0.113.1/32`.
 - The addresses wrap after 254 units, and a unit has the same address in every relation.
 - The remote unit in a `SubordinateRelation` has the same addresses as this unit, because the principal unit is on the same machine.
 
-To give a unit a specific address, set the key in that unit's data. A value in the state always wins. For example:
+To give a remote or peer unit a specific address, set the key in that unit's data. A value in the state always wins. For example:
 
 ```python
 relation = testing.Relation(
@@ -384,9 +385,9 @@ relation = testing.Relation(
 )
 ```
 
-To change this unit's address, add a `Network` for the endpoint to `State.networks` instead.
+To change this unit's address, add a `Network` for the endpoint to `State.networks`. Put the keys in `local_unit_data` only to model a charm that changed them in an earlier event, which is possible with Juju 3 but not Juju 4.
 
-On Juju 4, Juju ignores the charm's changes to `ingress-address` and `egress-subnets` in its own unit data. When the `Context` has a `juju_version` of 4 or later, the testing framework does the same. The charm sees its own value for the rest of the event, but the change isn't in the output state.
+On Juju 4, Juju ignores the charm's changes to `ingress-address` and `egress-subnets` in its own unit data. When the `Context` has a `juju_version` of 4 or later, the testing framework does the same. The charm sees its own value for the rest of the event, but the change isn't in the output state. If the input state has a value for either key in this unit's data that doesn't match the `Network`, the consistency checker gives a warning, because that can't happen with Juju 4. Use a `Network` instead.
 
 The testing framework differs from Juju 3 in a few ways:
 

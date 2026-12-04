@@ -59,7 +59,6 @@ from .state import (
     CheckInfo,
     JujuLogLine,
     Mount,
-    Network,
     PeerRelation,
     Relation,
     RelationBase,
@@ -457,11 +456,8 @@ class _MockModelBackend(_ModelBackend):
             )
             raise RelationNotFoundError()
 
-        # We look in State.networks for an override. If not given, we return a default network.
-        try:
-            network = self._state.get_network(binding_name)
-        except KeyError:
-            network = Network('default')  # The name is not used in the output.
+        # Use the same network as the Juju-managed keys in the relation data, so they agree.
+        network = _juju_unit_settings.local_unit_network(self._state, binding_name)
         return network._hook_tool_output_fmt()
 
     # setter methods: these can mutate the state.
