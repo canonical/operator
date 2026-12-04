@@ -1222,7 +1222,7 @@ class BoundStoredState:
         """Set the value of any given key if it has not already been set."""
         for k, v in kwargs.items():
             if k not in self._data:
-                self._data[k] = v
+                self._data[k] = _unwrap_stored(self._data, v)
 
 
 class StoredState:
@@ -1397,8 +1397,11 @@ class StoredList(typing.MutableSequence[Any]):
     def __getitem__(self, index: int) -> Any:
         return _wrap_stored(self._stored_data, self._under[index])
 
-    def __setitem__(self, index: int, value: Any):
-        self._under[index] = _unwrap_stored(self._stored_data, value)
+    def __setitem__(self, index: int | slice, value: Any):
+        if isinstance(index, slice):
+            self._under[index] = [_unwrap_stored(self._stored_data, v) for v in value]
+        else:
+            self._under[index] = _unwrap_stored(self._stored_data, value)
         self._stored_data.dirty = True
 
     def __delitem__(self, index: int):
@@ -1410,12 +1413,12 @@ class StoredList(typing.MutableSequence[Any]):
 
     def insert(self, index: int, value: Any) -> None:
         """Insert value before index."""
-        self._under.insert(index, value)
+        self._under.insert(index, _unwrap_stored(self._stored_data, value))
         self._stored_data.dirty = True
 
     def append(self, value: Any) -> None:
         """Append value to the end of the list."""
-        self._under.append(value)
+        self._under.append(_unwrap_stored(self._stored_data, value))
         self._stored_data.dirty = True
 
     def __eq__(self, other: object) -> bool:
