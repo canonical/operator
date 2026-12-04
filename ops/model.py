@@ -1817,7 +1817,9 @@ class Relation:
         passed as arguments. Pydantic fields that have an ``alias``, or
         dataclasses that have a ``metadata{'alias'=}``, will expect the Juju
         relation data field to have the alias name, but will set the attribute
-        on the class to the field name.
+        on the class to the field name. An alias only applies to the relation
+        data's own keys: a nested dataclass is built from its field names, as
+        :func:`dataclasses.asdict` writes them.
 
         For example::
 
@@ -1965,9 +1967,12 @@ class Relation:
         fields will be saved through to the relation data. Pydantic fields that
         have an ``alias``, or dataclasses that have a ``metadata{'alias'=}``,
         will have the object's value saved to the Juju relation data with the
-        alias as the key. For other classes, all of the object's attributes that
-        have a class type annotation and value set on the object will be saved
-        through to the relation data.
+        alias as the key. An alias only applies to the relation data's own
+        keys: the ``encoder`` decides the keys inside a nested value, and
+        :meth:`load` builds a nested dataclass from its field names, as
+        :func:`dataclasses.asdict` writes them. For other classes, all of the
+        object's attributes that have a class type annotation and value set on
+        the object will be saved through to the relation data.
 
         For example::
 
