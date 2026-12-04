@@ -1166,14 +1166,14 @@ class _MockPebbleClient(_TestingPebbleClient):
         if isinstance(services, str):
             raise TypeError(f'restart_services should take a list of names, not just "{services}"')
         if self._has_failing_behaviour(services):
-            return self._start_with_behaviours(services)
+            return self._start_with_behaviours(services, kind='restart')
         return super().restart_services(services, timeout=timeout, delay=delay)
 
     def autostart_services(self, timeout: float = 30.0, delay: float = 0.1):
         self._check_connection()
         enabled = self._enabled_service_names()
         if self._has_failing_behaviour(self._not_running(enabled)):
-            return self._start_with_behaviours(enabled, skip_running=True)
+            return self._start_with_behaviours(enabled, kind='autostart', skip_running=True)
         return super().autostart_services(timeout=timeout, delay=delay)
 
     def _enabled_service_names(self) -> list[str]:
@@ -1205,7 +1205,7 @@ class _MockPebbleClient(_TestingPebbleClient):
         return False
 
     def _start_with_behaviours(
-        self, services: list[str], *, skip_running: bool = False
+        self, services: list[str], kind: str = 'start', *, skip_running: bool = False
     ) -> NoReturn:
         """Apply declared ``ServiceBehaviour``s for a start/restart/autostart request.
 
@@ -1215,6 +1215,10 @@ class _MockPebbleClient(_TestingPebbleClient):
         behaviour reach ACTIVE before the error is raised. This doesn't follow
         ``requires`` yet: Pebble holds a service that requires a failing one,
         but here it reaches ACTIVE too.
+
+        ``kind`` is the change kind Pebble uses for whichever entry point got
+        us here (``start``/``restart``/``autostart``/``replan``), and the
+        change summary's verb follows it.
 
         With ``skip_running``, services that are already running are left
         alone, as Pebble does for a start, autostart or replan.
@@ -1229,8 +1233,13 @@ class _MockPebbleClient(_TestingPebbleClient):
 
         if skip_running:
             services = self._not_running(services)
+        # Pebble's task list is always alphabetical, regardless of entry
+        # point -- plan.go's tarjanSort stabilises Go's randomised map
+        # iteration with sort.Strings.
+        ordered = sorted(services)
+
         failing: list[tuple[str, ServiceBehaviour]] = []
-        for name in services:
+        for name in ordered:
             behaviour = self._find_service_behaviour(name)
             if behaviour is not None and behaviour.start is ServiceStart.FAILS:
                 failing.append((name, behaviour))
@@ -1241,30 +1250,58 @@ class _MockPebbleClient(_TestingPebbleClient):
         bullets: list[str] = []
         spawn_time = datetime.datetime.now(tz=datetime.timezone.utc)
         ready_time = spawn_time + datetime.timedelta(milliseconds=10)
-        for name, behaviour in failing:
-            service = known_services[name]
-            reason, status, log = self._service_failure_detail(service, behaviour)
+
+        def _task(name: str, task_kind: str, status: str, log: list[str] | None = None):
+            verb = task_kind.capitalize()
+            return pebble.Task(
+                id=pebble.TaskID(str(uuid.uuid4())),
+                kind=task_kind,
+                summary=f'{verb} service "{name}"',
+                status=status,
+                log=log or [],
+                progress=pebble.TaskProgress(label='', done=1, total=1),
+                spawn_time=spawn_time,
+                ready_time=ready_time,
+            )
+
+        failing_by_name = dict(failing)
+
+        # A restart change carries every "stop" task before any "start" task
+        # -- real Pebble builds the two task sets independently (a StopOrder
+        # pass, then a StartOrder pass) and concatenates them, rather than
+        # interleaving stop/start per service.
+        if kind == 'restart':
+            for name in ordered:
+                tasks.append(_task(name, 'stop', 'Done'))
+
+        for name in ordered:
+            behaviour = failing_by_name.get(name)
+            if behaviour is None:
+                # Pebble emits a Done task for services that did start, not
+                # only for the failures.
+                tasks.append(_task(name, 'start', 'Done'))
+                continue
+            reason, status, log = self._service_failure_detail(known_services[name], behaviour)
             self._service_status[name] = status
             bullets.append(f'- Start service "{name}" ({reason})')
-            tasks.append(
-                pebble.Task(
-                    id=pebble.TaskID(str(uuid.uuid4())),
-                    kind='start',
-                    summary=f'Start service "{name}"',
-                    status='Error',
-                    log=log,
-                    progress=pebble.TaskProgress(label='', done=1, total=1),
-                    spawn_time=spawn_time,
-                    ready_time=ready_time,
-                )
-            )
+            tasks.append(_task(name, 'start', 'Error', log))
+
         err = 'cannot perform the following tasks:\n' + '\n'.join(bullets)
-        summary = f'Start service {failing[0][0]}'
-        if len(failing) > 1:
-            summary += f' and {len(failing) - 1} more'
+        # The summary counts every *requested* service, not only the failing
+        # ones, and quotes the name. Its leading name, though,
+        # depends on the entry point: real Pebble's start/restart handler
+        # uses the client's request order verbatim (payload.Services[0] in
+        # api_services.go), while autostart/replan reassign payload.Services
+        # to an alphabetically-sorted list before building the summary. So
+        # start/restart lead with the caller's first-requested name and
+        # autostart/replan lead with the alphabetically first affected name.
+        leading = services[0] if kind in ('start', 'restart') else ordered[0]
+        summary = f'{kind.capitalize()} service "{leading}"'
+        if len(ordered) > 1:
+            summary += f' and {len(ordered) - 1} more'
         change = pebble.Change(
             id=pebble.ChangeID(str(uuid.uuid4())),
-            kind='start',
+            kind=kind,
             summary=summary,
             status='Error',
             tasks=tasks,
