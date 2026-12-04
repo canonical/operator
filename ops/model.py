@@ -1940,8 +1940,7 @@ class Relation:
         elif hasattr(obj.__class__, 'model_fields'):
             # Pydantic models:
             for name, field in obj.__class__.model_fields.items():  # type: ignore
-                # Use the key that model_dump(by_alias=True) uses, which is the
-                # serialization alias if the field has one, so that the value is found.
+                # Pydantic takes care of aliasing. Use the key that model_dump(by_alias=True) uses.
                 key = field.serialization_alias or field.alias or name  # type: ignore
                 fields[key] = key
             values = obj.model_dump(mode='json', by_alias=True, exclude_defaults=False)  # type: ignore
