@@ -104,11 +104,14 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/logs"
           # --no-fail: a failing charm is a result, not a failed job. Whether
-          # it matters is the compare job's to say.
+          # it matters is the compare job's to say. --timeout: the slowest
+          # charm in a trial took about eight minutes, and a charm that hangs
+          # would otherwise hold a worker for hyrum's default of half an hour.
           hyrum check unit \
             --charms-dir "$RUNNER_TEMP/charms" \
             --patch "ops @ git+https://github.com/canonical/operator@$REF" \
             --workers 4 \
+            --timeout 900 \
             --save "$RUNNER_TEMP/results/$SIDE.json" \
             --log-dir "$RUNNER_TEMP/logs" \
             --no-fail
@@ -152,9 +155,29 @@ jobs:
           {
             echo "## Hyrum: charm unit tests with ops \`$REF\` compared with \`$BASELINE\`"
             echo
-            if [[ -f "$baseline" && -f "$candidate" ]]; then
-              uvx --from "$HYRUM" hyrum compare "$baseline" "$candidate" --format markdown \
-                || echo "_hyrum compare failed: see [the run]($RUN_URL)._"
+            if [[ -f "$baseline" && -f "$candidate" ]] \
+                && uvx --from "$HYRUM" hyrum compare "$baseline" "$candidate" --format markdown > raw.md; then
+              # Most of hyrum's table is charms that fail the same way with
+              # both, which say nothing about this release. Show the rows
+              # that changed, and fold the rest away. Its heading is replaced
+              # by the one above.
+              awk '
+                /^# / { next }
+                /^\| Charm \|/ { header = $0; getline; header = header "\n" $0; next }
+                /\| same \|$/ { same = same $0 "\n"; next }
+                /^\| / { if (header) { print header; header = "" } print; next }
+                { print }
+                END {
+                  if (same) {
+                    print "\n<details><summary>Charms that fail the same way with both</summary>\n"
+                    print "| Charm | Baseline | Current |\n| --- | --- | --- |"
+                    printf "%s", same
+                    print "\n</details>"
+                  }
+                }
+              ' raw.md
+            elif [[ -f "$baseline" && -f "$candidate" ]]; then
+              echo "_hyrum compare failed: see [the run]($RUN_URL)._"
             else
               echo "_One of the two runs left no results, so there is nothing to compare: see [the run]($RUN_URL)._"
             fi
