@@ -424,7 +424,7 @@ class TestFramework:
         caplog.clear()
         with caplog.at_level(logging.WARNING):
             pub.foo.emit()
-        assert 'has no method wrapper' in caplog.text
+        assert "has no method 'wrapper'" in caplog.text
 
     def test_name_mangled_observer(
         self, request: pytest.FixtureRequest, caplog: pytest.LogCaptureFixture
@@ -457,7 +457,7 @@ class TestFramework:
         caplog.clear()
         with caplog.at_level(logging.WARNING):
             pub.foo.emit()
-        assert 'has no method __on_foo' in caplog.text
+        assert "has no method '__on_foo'" in caplog.text
         assert obs.calls == 0
 
     def test_defer_and_reemit(self, request: pytest.FixtureRequest):

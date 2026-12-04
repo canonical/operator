@@ -1027,7 +1027,7 @@ class Framework(Object):
                 custom_handler = getattr(observer, method_name, None)
                 if custom_handler is None:
                     logger.warning(
-                        'Observer %s has no method %s to handle the event %s.',
+                        'Observer %s has no method %r to handle the event %s.',
                         observer_path,
                         method_name,
                         event,
