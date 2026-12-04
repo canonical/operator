@@ -663,6 +663,18 @@ def _next_relation_id(*, update: bool = True):
     return cur
 
 
+# Unit databags no longer default to these keys: they're overlaid when the
+# charm reads a databag (see ``RelationBase``). The constant stays because
+# pytest-interface-tester imports it to strip the Juju-managed keys before
+# checking a databag, and only uses the key names.
+_DEFAULT_IP = '192.0.2.0'
+_DEFAULT_JUJU_DATABAG: dict[str, str] = {
+    'egress-subnets': _DEFAULT_IP,
+    'ingress-address': _DEFAULT_IP,
+    'private-address': _DEFAULT_IP,
+}
+
+
 # Unlike the other state classes in this module, ``RelationBase`` (and its
 # subclasses) still uses the dataclass-generated ``__init__``. This means the
 # init signature and the attribute type are the same annotation, so we can't
@@ -678,9 +690,21 @@ class RelationBase:
     `endpoint`. The `interface` will be derived from the charm's metadata. When
     fully defaulted, there are no remote units, the remote application is
     called ``remote``, only has a single unit ``remote/0``, and nobody has
-    written any data to the databags yet (other than the keys that Juju adds to
-    all databags). That is typically the state of a relation when the first unit
-    joins it.
+    written any relation data yet. That is typically the state of a
+    relation when the first unit joins it.
+
+    Juju writes ``ingress-address`` and ``egress-subnets`` (and on Juju 3,
+    ``private-address``) to each unit's relation data when the unit joins the
+    relation. These keys aren't in the state unless the test or the charm puts
+    them there, but when the charm reads a unit's data, Scenario adds any that
+    are missing. This unit's values come from the :class:`Network` for the
+    endpoint, and other units get distinct made-up addresses. To give a unit a
+    specific address, set the key in that unit's data. On Juju 4, Scenario
+    ignores the charm's changes to ``ingress-address`` and ``egress-subnets`` in
+    its own unit data, as Juju does.
+
+    For the details, including where Scenario differs from Juju, see
+    :ref:`manage-relations-unit-addresses`.
     """
 
     endpoint: str
@@ -699,10 +723,12 @@ class RelationBase:
     local_app_data: RawDataBagContents = dataclasses.field(default_factory=dict[str, str])
     """This application's databag for this relation."""
 
-    local_unit_data: RawDataBagContents = dataclasses.field(
-        default_factory=lambda: _DEFAULT_JUJU_DATABAG.copy(),
-    )
-    """This unit's databag for this relation."""
+    local_unit_data: RawDataBagContents = dataclasses.field(default_factory=dict[str, str])
+    """This unit's data for this relation.
+
+    The keys that Juju writes to this unit's data aren't included unless you add
+    them. See :class:`RelationBase` for how the charm sees them.
+    """
 
     @property
     def relation_id(self) -> NoReturn:
@@ -762,14 +788,6 @@ class RelationBase:
                 )
 
 
-_DEFAULT_IP = '192.0.2.0'
-_DEFAULT_JUJU_DATABAG: dict[str, str] = {
-    'egress-subnets': _DEFAULT_IP,
-    'ingress-address': _DEFAULT_IP,
-    'private-address': _DEFAULT_IP,
-}
-
-
 @dataclasses.dataclass(frozen=True, kw_only=True)
 class Relation(RelationBase):
     """A relation between the charm and another application."""
@@ -784,9 +802,13 @@ class Relation(RelationBase):
     remote_app_data: RawDataBagContents = dataclasses.field(default_factory=dict[str, str])
     """The current content of the application databag."""
     remote_units_data: Mapping[UnitID, RawDataBagContents] = dataclasses.field(
-        default_factory=lambda: {0: _DEFAULT_JUJU_DATABAG.copy()},  # dedup
+        default_factory=lambda: {0: {}},
     )
-    """The current content of the databag for each unit in the relation."""
+    """The current content of the databag for each unit in the relation.
+
+    The keys that Juju writes to the databag aren't included unless you add
+    them. See :class:`RelationBase` for how the charm sees them.
+    """
 
     remote_model_uuid: str | None = None
     """The remote model's UUID; uses the main model's UUID if not specified."""
@@ -823,10 +845,12 @@ class SubordinateRelation(RelationBase):
 
     remote_app_data: RawDataBagContents = dataclasses.field(default_factory=dict[str, str])
     """The current content of the remote application databag."""
-    remote_unit_data: RawDataBagContents = dataclasses.field(
-        default_factory=lambda: _DEFAULT_JUJU_DATABAG.copy(),
-    )
-    """The current content of the remote unit databag."""
+    remote_unit_data: RawDataBagContents = dataclasses.field(default_factory=dict[str, str])
+    """The current content of the remote unit databag.
+
+    The keys that Juju writes to the databag aren't included unless you add
+    them. See :class:`RelationBase` for how the charm sees them.
+    """
 
     remote_app_name: str = 'remote'
     """The name of the remote application that *this unit* is attached to."""
@@ -876,6 +900,9 @@ class PeerRelation(RelationBase):
     Note that this does not include data for the unit being tested. Data for
     that unit must be added to :attr:`RelationBase.local_unit_data`. To control
     which unit is being tested, pass ``unit_id`` to the :class:`Context`.
+
+    The keys that Juju writes to the databag aren't included unless you add
+    them. See :class:`RelationBase` for how the charm sees them.
     """
     # Consistency checks will validate that *this unit*'s ID is not in here.
 
