@@ -1871,6 +1871,8 @@ class Relation:
           ``SomeEnum | str`` for a string), the value is passed through as-is.
           A value that is already an instance of one of the members, for
           example built by a custom decoder, is used as-is.
+        - ``Annotated`` metadata is ignored: ``Annotated[X, ...]`` is coerced
+          as ``X``, including inside a container, union, or type alias.
         - The value for any other type annotation is passed through
           unchanged. This includes ``Literal``, scalar types such as ``int``
           and ``str``, and classes that are not dataclasses, enums, or

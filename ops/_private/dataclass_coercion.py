@@ -98,10 +98,17 @@ def _resolve_alias(tp: object) -> object:
 
     An alias that can't be evaluated, for example because it refers to a name
     that isn't defined, is returned unchanged, so its value is passed through.
+    ``Annotated[X, ...]`` is also resolved to ``X``, at any depth of aliases.
     """
     alias_types = _type_alias_types()
     seen: set[int] = set()
     while True:
+        if typing.get_origin(tp) is typing.Annotated:
+            # Annotated metadata doesn't change the type. get_type_hints
+            # strips it from a field's hint, but not from a type alias's
+            # value, which is only evaluated here.
+            tp = typing.get_args(tp)[0]
+            continue
         origin = typing.get_origin(tp)
         alias = tp if isinstance(tp, alias_types) else origin
         if not isinstance(alias, alias_types) or id(alias) in seen:

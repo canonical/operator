@@ -694,6 +694,15 @@ def _type_statements(source: str) -> dict[str, Any]:
     return namespace
 
 
+def test_relation_load_type_statement_alias_of_annotated():
+    """A type alias of an Annotated type is coerced as its underlying type."""
+    ns = _type_statements('import typing\ntype ANested = typing.Annotated[Nested, "x"]')
+    data_class = dataclasses.make_dataclass('Data', [('value', ns['ANested'])])
+
+    obj = _load_into(data_class, {'value': json.dumps({'sub': 1})})
+    assert obj.value == Nested(sub=1)
+
+
 def test_relation_load_generic_type_statement_alias():
     """A generic type alias is coerced with its type arguments substituted."""
     ns = _type_statements('type Pairs[T] = list[tuple[T, T]]')
