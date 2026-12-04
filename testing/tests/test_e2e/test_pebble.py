@@ -1689,3 +1689,15 @@ def test_service_fails_autostart_multiple_failures():
         assert workload.get_service('bravo').current == ops.pebble.ServiceStatus.ERROR
         assert workload.get_service('charlie').current == ops.pebble.ServiceStatus.ACTIVE
         assert workload.get_service('delta').current == ops.pebble.ServiceStatus.ERROR
+
+
+def test_get_plan_raises_connection_error_when_container_cannot_connect():
+    layer = ops.pebble.Layer({
+        'services': {'svc': {'override': 'replace', 'command': '/bin/true'}},
+    })
+    container = Container('foo', can_connect=False, layers={'base': layer})
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        with pytest.raises(ops.pebble.ConnectionError):
+            workload.get_plan()
