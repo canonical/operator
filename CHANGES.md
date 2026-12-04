@@ -17,6 +17,7 @@
 * Reject trailing input in `parse_rfc3339` ([#2991](https://github.com/canonical/operator/pull/2991))
 * Don't drop deferred custom events in `ops.testing` ([#2811](https://github.com/canonical/operator/pull/2811))
 * Fill in action parameter defaults in `ops.testing` by @Indian-boult ([#2919](https://github.com/canonical/operator/pull/2919))
+* Allow `network-get` for container-scoped endpoints in `ops.testing` ([#2940](https://github.com/canonical/operator/pull/2940))
 
 ## Documentation
 
