@@ -162,7 +162,7 @@ class TestFramework:
         else:
             pytest.fail('exception NoSnapshotError not raised')
 
-    @pytest.mark.parametrize('key', ['a/b', 'a[b', 'on/foo[1]'])
+    @pytest.mark.parametrize('key', ['a/b', 'a[b', 'on/foo[1]', ']/'])
     @pytest.mark.parametrize('on_parent', [False, True], ids=['own-key', 'parent-key'])
     def test_observe_emitter_with_separators_in_its_path(
         self, request: pytest.FixtureRequest, key: str, on_parent: bool
