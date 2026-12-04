@@ -2630,6 +2630,11 @@ class MultiPushPullError(Exception):
         return f'MultiPushPullError({self.message!r}, {len(self.errors)} errors)'
 
 
+# The error that Pebble without the "restart" action rejects it with. The
+# response carries no error kind, so the message is the only way to recognise it.
+_RESTART_UNSUPPORTED_MESSAGE = 'action "restart" is unsupported'
+
+
 class Container:
     """Represents a named container in a unit.
 
@@ -2718,6 +2723,9 @@ class Container:
 
         Listed running services will be stopped and restarted, and listed stopped
         services will be started.
+
+        Raises:
+            pebble.APIError: If any of the services are not in the plan.
         """
         if not service_names:
             raise TypeError('restart expected at least 1 argument, got 0')
@@ -2725,9 +2733,12 @@ class Container:
         try:
             self._pebble.restart_services(service_names)
         except pebble.APIError as e:
-            if e.code != 400:
+            # Pebble also returns 400 when a service name isn't in the plan, and it
+            # rejects the whole request without stopping or starting any service, so
+            # anything other than an unsupported "restart" action has to propagate.
+            if e.code != 400 or e.message != _RESTART_UNSUPPORTED_MESSAGE:
                 raise e
-            # support old Pebble instances that don't support the "restart" action
+            # Juju 2.9.15 and earlier ship a Pebble without the "restart" action.
             stop: tuple[str, ...] = tuple(
                 s.name for s in self.get_services(*service_names).values() if s.is_running()
             )
