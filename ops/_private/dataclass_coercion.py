@@ -284,9 +284,7 @@ def _coerce_class(
         # every field, so every one is skipped.
         if not _is_mapping(value):
             raise _shape_error(tp, value)
-        # Only a str key can name a field; any other is ignored, like a key
-        # that names no field.
-        return build_dataclass(tp, cast('Mapping[str, object]', value), type_args=type_args)
+        return build_dataclass(tp, value, type_args=type_args)
     return value
 
 
@@ -426,7 +424,10 @@ def _substitute_type_args(tp: object, type_args: Mapping[object, object]) -> obj
 
 def build_dataclass(
     cls: type[_D],
-    data: Mapping[str, object],
+    # The keys are Any so that both Relation.load's str-keyed data and a
+    # decoded mapping with keys of any type are accepted. Only a str key can
+    # name a field; any other is ignored, like a key that names no field.
+    data: Mapping[Any, object],
     args: Sequence[object] = (),
     extra_kwargs: Mapping[str, object] | None = None,
     *,
@@ -435,7 +436,8 @@ def build_dataclass(
     """Construct dataclass ``cls`` from ``data``, ``args``, and ``extra_kwargs``.
 
     Recursively coerces the values in ``data`` to match each field's type
-    hint. The caller's ``args`` and ``extra_kwargs``
+    hint. A key in ``data`` that doesn't name a field, including one that
+    isn't a ``str``, is ignored. The caller's ``args`` and ``extra_kwargs``
     are passed through as given rather than coerced; a name in both
     ``extra_kwargs`` and ``data`` is taken from ``data``. ``type_args`` maps
     the type parameters of a generic ``cls`` to the type arguments that
