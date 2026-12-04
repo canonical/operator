@@ -1883,7 +1883,10 @@ class Relation:
         - A type alias defined with the ``type`` statement, such as
           ``type Pets = list[Pet]``, is coerced as the type it aliases. If the
           alias can't be evaluated (for example, it refers to a name that
-          isn't defined), the value is passed through unchanged.
+          isn't defined), the value is passed through unchanged. Each level of
+          nesting uses several Python stack frames, so data nested a few
+          hundred levels deep under a recursive annotation, such as
+          ``type Tree = list[Tree]``, raises :class:`RecursionError`.
 
         Type hints are resolved with :func:`typing.get_type_hints`, which
         evaluates string annotations (including those from
