@@ -3349,6 +3349,19 @@ class TestModelBackend:
         description = json.loads(calls[1][-1])['description']
         assert description.startswith(f"Hook command 'config-get'{leadership} failed")
 
+    def test_juju_log_authz_failure_does_not_recurse(
+        self, fake_script: FakeScript, backend: _ModelBackend, root_logging: None
+    ):
+        # Security events are reported with juju-log, so a juju-log failure
+        # isn't reported as one.
+        fake_script.write('juju-log', 'echo "ERROR permission denied" >&2; exit 1')
+        fake_script.write('is-leader', 'echo false')
+        with pytest.raises(ops.ModelError) as excinfo:
+            backend.juju_log('INFO', 'hello')
+        assert str(excinfo.value) == 'ERROR permission denied\n'
+        calls = fake_script.calls(clear=True)
+        assert [call[0] for call in calls] == ['juju-log']
+
     def test_is_leader_authz_failure_is_reported_once(
         self, fake_script: FakeScript, backend: _ModelBackend, root_logging: None
     ):

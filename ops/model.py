@@ -3891,12 +3891,17 @@ class _ModelBackend:
             f'Hook command {base_cmd!r}{leadership} failed with code {returncode}: '
             f'{stderr.strip()!r}. '
         )
-        _log_security_event(
-            _SecurityEventLevel.CRITICAL,
-            _SecurityEvent.AUTHZ_FAIL,
-            base_cmd,
-            description=description,
-        )
+        try:
+            _log_security_event(
+                _SecurityEventLevel.CRITICAL,
+                _SecurityEvent.AUTHZ_FAIL,
+                base_cmd,
+                description=description,
+            )
+        except ModelError:
+            # If the event can't be sent, there's nowhere left to report that. The caller
+            # raises the original error, which this mustn't replace.
+            pass
 
     def relation_ids(self, relation_name: str) -> list[int]:
         with self._wrap_hookcmd('relation-ids', relation_name=relation_name):
@@ -4163,7 +4168,9 @@ class _ModelBackend:
                 )
             except hookcmds.Error as e:  # ruff: ignore[try-except-in-loop]
                 _raise_if_command_missing(e)
-                self._check_for_security_event('juju-log', e.returncode, e.stderr)
+                # A juju-log failure isn't reported as a security event: the
+                # report is sent with juju-log, so it would fail the same way,
+                # and reporting that failure would recurse.
                 error = ModelError(e.stderr)
                 # Leave the message out of the note for the same reasons it
                 # isn't traced: it's arbitrary charm content that may be long
