@@ -564,6 +564,15 @@ class NoTypeError(Exception):
         return f'cannot restore {self.handle_path} since no class was registered for it'
 
 
+class _EventNoLongerValidError(Exception):
+    """A deferred event refers to something that has since gone away.
+
+    Raised from an event's ``restore`` so that the framework drops the deferred
+    event instead of re-emitting it. Juju would not deliver the event in this
+    state either.
+    """
+
+
 # the message to show to the user when a pdb breakpoint goes active
 _BREAKPOINT_WELCOME_MESSAGE = """
 Starting pdb to debug charm operator.
@@ -988,6 +997,10 @@ class Framework(Object):
             try:
                 event = self.load_snapshot(event_handle)
             except NoTypeError:
+                self._storage.drop_notice(event_path, observer_path, method_name)
+                continue
+            except _EventNoLongerValidError as e:
+                logger.warning('Dropping deferred event %s: %s.', event_path, e)
                 self._storage.drop_notice(event_path, observer_path, method_name)
                 continue
 

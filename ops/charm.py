@@ -45,6 +45,7 @@ from .framework import (
     LifecycleEvent,
     Object,
     ObjectEvents,
+    _EventNoLongerValidError,
 )
 from .jujuversion import JujuVersion
 
@@ -799,21 +800,14 @@ class StorageEvent(HookEvent):
     charms can define several different types of storage that are
     allocated from Juju. Changes in state of storage trigger sub-types
     of :class:`StorageEvent`.
+
+    If a storage event is deferred and the storage is removed before the event
+    is re-emitted, the framework drops the event and logs a warning. Juju does
+    not run storage hooks for storage that no longer exists.
     """
 
     storage: model.Storage
-    """Storage instance this event refers to.
-
-    If the event was deferred, the storage may have been removed by the time the
-    event is re-emitted. In that case, the storage isn't in :attr:`ops.Model.storages`,
-    and its location may no longer exist. To check whether the storage is still
-    there::
-
-        any(
-            storage.index == event.storage.index
-            for storage in self.model.storages[event.storage.name]
-        )
-    """
+    """Storage instance this event refers to."""
 
     def __init__(self, handle: Handle, storage: model.Storage) -> None:
         super().__init__(handle)
@@ -844,9 +838,11 @@ class StorageEvent(HookEvent):
             storages = self.framework.model.storages[storage_name]
             storage = next((s for s in storages if s.index == storage_index), None)
             if storage is None:
-                # The storage has been removed since the event was deferred, so
-                # rebuild it from the snapshot rather than failing every dispatch.
-                storage = model.Storage(storage_name, storage_index, self.framework.model._backend)
+                # Juju never runs a storage hook for storage that has been
+                # removed, so the framework drops the deferred event.
+                raise _EventNoLongerValidError(
+                    f'storage {storage_name}/{storage_index} no longer exists'
+                )
             self.storage = storage
             if storage_location is None:
                 raise RuntimeError(
