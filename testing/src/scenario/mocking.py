@@ -134,6 +134,20 @@ class _MockExecProcess:
 
 _NOT_GIVEN = object()  # non-None default value sentinel
 
+
+def _copy_results(results: Mapping[str, Any]) -> dict[str, Any]:
+    # Juju only receives the structure of the results: nested mappings are
+    # flattened and every other value is formatted into a string. Copying the
+    # nested mappings is enough, and avoids copying ops objects such as
+    # relation data, which cannot be deep-copied.
+    return {
+        key: _copy_results(cast('Mapping[str, Any]', value))
+        if isinstance(value, Mapping)
+        else value
+        for key, value in results.items()
+    }
+
+
 _F = TypeVar('_F', bound=Callable[..., Any])
 
 
@@ -795,9 +809,11 @@ class _MockModelBackend(_ModelBackend):
         # but then we will store it in its unformatted,
         # original form for testing ease
         if self._context.action_results:
-            self._context.action_results.update(results)
+            self._context.action_results.update(_copy_results(results))
         else:
-            self._context.action_results = results
+            # Store a copy so that later changes to the charm's dict do not
+            # leak into the recorded results.
+            self._context.action_results = _copy_results(results)
 
     def action_fail(self, message: str = ''):
         if not self._event._action:
