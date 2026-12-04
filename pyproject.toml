@@ -26,10 +26,10 @@ dynamic = ["version"]
 
 [project.optional-dependencies]
 testing = [
-    "ops-scenario==8.10.0.dev0",
+    "ops-scenario==8.11.0.dev0",
 ]
 tracing = [
-    "ops-tracing==3.10.0.dev0",
+    "ops-tracing==3.11.0.dev0",
 ]
 # Empty for now, because Harness is bundled with the base install, but allow
 # specifying the extra to ease transition later.
@@ -37,7 +37,7 @@ harness = []
 
 [dependency-groups]
 lint = [
-    "ruff==0.17.2",
+    "ruff==0.17.6",
     "codespell==2.4.2",
     "zizmor==1.30.1",
     "ops[testing,tracing]",
@@ -53,12 +53,12 @@ pyrefly = [
     "pyrefly>=1.3",
 ]
 ty = [
-    "ty==0.0.91",
+    "ty==0.0.112",
 ]
 unit = [
     "ops[testing,tracing]",
     "pytest~=9.0",
-    "pydantic~=2.10",
+    "pydantic~=2.14",
 ]
 xdist = [
     "pytest-xdist~=3.6",
@@ -79,7 +79,7 @@ integration = [
 ]
 tiobe = [
     "flake8==7.4.1",
-    "pylint==4.1.3",
+    "pylint==4.1.4",
 ]
 
 [project.urls]

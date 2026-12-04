@@ -10,10 +10,10 @@ name: Propose a release
 #
 # - The previous version is taken from the last tag on the branch, never from
 #   ops/version.py, which only holds the post-release placeholder.
-# - The pull request is opened with the workflow's own token, so its checks
-#   don't start. Close and reopen it to run them.
+# - The pull request is opened with the workflow's own token, so GitHub
+#   holds its checks until someone approves the workflows on it.
 #   TODO: open it with a GitHub App token or a PAT so the checks start on
-#   their own, and drop the close-and-reopen step here, in
+#   their own, and drop the approval step here, in
 #   create-draft-release.yaml, and in CONTRIBUTING.md.
 # - The scripts and data files in .github/ come from this workflow's own
 #   commit, not from the branch being released.
@@ -47,9 +47,9 @@ env:
   # release should be reproducible, and these decide what the changelog and
   # the drafted notes say.
   CHANGELOG: >-
-    git+https://github.com/canonical/charm-tech-code@3448471e74d1c99aa9e0425c198c1afba3a17350#subdirectory=changelog
+    git+https://github.com/canonical/charm-tech-code@a989a5fa7a580265da641e4a0b20e320a73bf7de#subdirectory=changelog
   DRAFT_RELEASE_NOTES: >-
-    git+https://github.com/canonical/charm-tech-code@3448471e74d1c99aa9e0425c198c1afba3a17350#subdirectory=draft-release-notes
+    git+https://github.com/canonical/charm-tech-code@a989a5fa7a580265da641e4a0b20e320a73bf7de#subdirectory=draft-release-notes
 
 jobs:
   propose:
@@ -77,7 +77,7 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
           enable-cache: false
 
@@ -104,6 +104,20 @@ jobs:
           python3 release-tools/.github/release/update-release-versions.py --version "$VERSION"
           uv lock
           git --no-pager diff --stat
+
+      # What ops, ops.pebble, ops.testing and ops.hookcmds export at this
+      # release, which the model treats as fact: a commit message often names
+      # a class by the module it was written in rather than where a charm
+      # imports it from. Like the notes, this never blocks the release: if it
+      # fails, the file is empty and the model goes without.
+      - name: List the public API
+        run: |
+          set -uo pipefail
+          if ! uv run --frozen --no-dev --extra testing \
+            python release-tools/.github/release/public-api.py > "$RUNNER_TEMP/public-api.txt"; then
+            echo "::warning::Couldn't list the public API, so the notes are drafted without it."
+            : > "$RUNNER_TEMP/public-api.txt"
+          fi
 
       # The exemplars in .github/release/release-note-exemplars.md are chosen
       # for how they read rather than for being the most recent: 2.23.4 for a
@@ -139,10 +153,12 @@ jobs:
             --exemplars release-tools/.github/release/release-note-exemplars.md \
             --compare-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$PREVIOUS...$VERSION" \
             --commits "$RUNNER_TEMP/commits.txt" \
+            --public-api "$RUNNER_TEMP/public-api.txt" \
             --docs-url https://canonical.com/juju/docs/ops/latest \
             --newest-release "$NEWEST" \
             --output "$RUNNER_TEMP/release-notes.md" \
-            --title-output "$RUNNER_TEMP/release-title.md"
+            --title-output "$RUNNER_TEMP/release-title.md" \
+            --second-output "$RUNNER_TEMP/second-draft.md"
 
       - name: Write the pull request description and the run summary
         env:
@@ -153,6 +169,7 @@ jobs:
         run: |
           import os
           import pathlib
+          import re
           import string
 
           version = os.environ['VERSION']
@@ -162,7 +179,28 @@ jobs:
           repo_url = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}"
           title = (temp / 'release-title.md').read_text()
           notes = (temp / 'release-notes.md').read_text()
+          # A second draft from the same prompt, for the reviewer to compare
+          # the notes with, or nothing if there isn't one.
+          second_draft = (temp / 'second-draft.md').read_text()
           changes_entry = (temp / 'changes-entry.md').read_text()
+          # Who the release's closing line will thank: the people the entry
+          # credits by handle, matched as `changelog release-body` matches
+          # them when it reads CHANGES.md back (CHANGES_CREDIT_REGEX). They
+          # are named here without the @, so that nobody is notified about
+          # this pull request rather than the release.
+          credit = re.compile(
+              r'^\* .* by @(?P<handle>[A-Za-z\d][A-Za-z\d-]*(?:\[bot\])?)'
+              r'(?: \(\[#\d+\]\([^)]*\)\))?[ \t]*$',
+              re.MULTILINE,
+          )
+          handles = list(dict.fromkeys(m['handle'] for m in credit.finditer(changes_entry)))
+          if not handles:
+              thanks = 'no thanks line, since the entry credits nobody by handle'
+          else:
+              names = [f'`{handle}`' for handle in handles]
+              if len(names) > 1:
+                  names = [', '.join(names[:-1]) + ' and ' + names[-1]]
+              thanks = f'a line thanking {names[0]} for their contributions'
           template = pathlib.Path('release-tools/.github/release/release-pr-body.md').read_text()
           # GitHub ticks "Set as the latest release" on every draft, whatever
           # it was created with, so the person publishing has to untick it.
@@ -180,7 +218,9 @@ jobs:
               repo_url=repo_url,
               title=title,
               notes=notes,
+              second_draft=second_draft,
               latest_advice=latest_advice,
+              thanks=thanks,
           )
           (temp / 'pr-body.md').write_text(body)
 
@@ -199,7 +239,8 @@ jobs:
           {version}: {title}
           ### Draft release notes
 
-          {notes}"""
+          {notes}
+          {second_draft}"""
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
               f.write(summary)
 
