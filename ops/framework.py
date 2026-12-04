@@ -787,6 +787,8 @@ class Framework(Object):
 
         Raises:
             RuntimeError: if bound_event or observer are the wrong type.
+            ValueError: if a handle key in the path of the object that emits
+                bound_event contains ``/`` or ``[``.
         """
         if not isinstance(bound_event, BoundEvent):
             raise TypeError(
@@ -808,6 +810,17 @@ class Framework(Object):
         else:
             raise TypeError(
                 f'event emitter {type(emitter).__name__} must have a "handle" attribute'
+            )
+        # When the event is emitted, its path is parsed back into handles, which
+        # fails if a key on the emitter's path contains a separator.
+        try:
+            restored_path = Handle.from_path(emitter_path).path
+        except RuntimeError:
+            restored_path = None
+        if restored_path != emitter_path:
+            raise ValueError(
+                f'cannot observe events emitted by {emitter_path!r}: a handle key in '
+                'that path contains "/" or "["'
             )
 
         method_name = observer.__name__
