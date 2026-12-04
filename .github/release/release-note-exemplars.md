@@ -1,15 +1,15 @@
 ## 2.23.4: backport fixes from 3.x
 
-2.23 is the LTS series for Ops, and this release brings it up to date with the bug fixes made in the 3.x series from **3.1.0 through to 3.8.0** (everything that was applicable to 2.23 and did not require behaviour changes or features that only exist in 3.x). There are no new features and no breaking changes.
+2.23 is the LTS series for Ops, and this release brings it up to date with the bug fixes made in the 3.x series from **3.1.0 through to 3.8.0** (everything that was applicable to 2.23 and did not require behavior changes or features that only exist in 3.x). There are no new features and no breaking changes.
 
 Most of the fixes are in `ops.testing` (Scenario and Harness), where several long-standing sources of confusing test results are resolved. The runtime fixes are smaller in number but include two that can hang or crash a real charm.
 
 ### Runtime fixes worth knowing about
 
 * **Exec no longer leaks I/O threads when the wait fails** (#2558). If a `Container.exec()` change outlived the client-side wait (for example, an orphaned process holding the exec's stdio open), the non-daemon I/O pump threads stayed blocked in `recv()` and prevented interpreter shutdown, wedging the hook. The exec is now torn down when the wait fails.
-* **No more errors during finalisation on an already-closed Pebble websocket** (#2548). Closing a socket that is already closed is now a no-op, and the race where it closes underneath us is ignored. This was showing up as noisy tracebacks at interpreter shutdown on Python 3.13+.
+* **No more errors during finalization on an already-closed Pebble websocket** (#2548). Closing a socket that is already closed is now a no-op, and the race where it closes underneath us is ignored. This was showing up as noisy tracebacks at interpreter shutdown on Python 3.13+.
 * **Datetimes from Juju 4 parse correctly on Python 3.10** (#2264).
-* **`credential-get` is recognised on Kubernetes** (#2307) and **action metadata reports `additional_properties` correctly** (#2250) on newer Juju, both of which otherwise caused spurious failures against Juju 4.
+* **`credential-get` is recognized on Kubernetes** (#2307) and **action metadata reports `additional_properties` correctly** (#2250) on newer Juju, both of which otherwise caused spurious failures against Juju 4.
 * **`ops.pebble.Client.pull` cleans up its temporary file if it errors** (#2087), rather than leaving it behind.
 * **`ExecError.__str__` shows only the executable**, not the whole command line (#2336), so arguments that contain secrets do not end up in logs and status messages. *Please avoid putting secrets in `exec` calls.*
 * **`breakpoint()` still works after `_Manager` teardown** (#2542): `sys.breakpointhook` is restored instead of being left patched.
@@ -23,7 +23,7 @@ Most of the fixes are in `ops.testing` (Scenario and Harness), where several lon
 * **Mutable state you pass in is copied, not captured** (#2349, #2379, #2380): `Context` holds copies of user-provided meta, config and actions; `secret_get` and `action_get` return copies; and layers are deep-copied when rendering the plan. Previously a test could mutate the objects another test was about to use.
 * **Resources and files are cleaned up** (#2506, #2507): `Context` releases its resources, and `Harness.cleanup()` closes the SQLite storage instead of leaking a file handle.
 * **Consistency checking is less trigger-happy**: Pebble's defaults for check level, startup and threshold are taken into account (#2567), `_checks_action` returns an empty list rather than erroring when nothing changed (#2270), and `testing.CheckInfo`'s `level` argument accepts the same type as `pebble.CheckInfo.level` (#2274).
-* **`Secret.owner` is normalised to `'app'`** in output state (#2127), and an event that ends with `_Abort(0)` is treated as a success (#1887).
+* **`Secret.owner` is normalized to `'app'`** in output state (#2127), and an event that ends with `_Abort(0)` is treated as a success (#1887).
 * **Clearing a non-empty container now warns first** (#2365), and the `testing.Container` compatibility import moved so mypy-style checkers understand it (#2343).
 
 ### What's Changed
@@ -37,7 +37,7 @@ Most of the fixes are in `ops.testing` (Scenario and Harness), where several lon
 * Ensure `ops.pebble.Client.pull` cleans up temporary files if it errors (#2087)
 * Ensure that the testing context manager is exited when an exception occurs (#2117)
 * Raise `ActionFailed` when using `Context` as a context manager (#2121)
-* Normalise `Secret.owner` to `'app'` for `ops[testing]` output state (#2127)
+* Normalize `Secret.owner` to `'app'` for `ops[testing]` output state (#2127)
 * Correct the value of `additional_properties` in the action meta in Juju 4 (#2250)
 * Use `parse_rfc3339` for datetime parsing to support Python 3.10 (#2264)
 * `_checks_action` returns an empty list when there are no changes (#2270)
@@ -57,7 +57,7 @@ Most of the fixes are in `ops.testing` (Scenario and Harness), where several lon
 * Ensure resources are cleaned up in `testing.Context` (#2506)
 * Close SQLite storage in `Harness.cleanup()` (#2507)
 * Restore `sys.breakpointhook` on `_Manager` teardown (#2542)
-* Avoid errors in finalisation due to an already-closed websocket (#2548)
+* Avoid errors in finalization due to an already-closed websocket (#2548)
 * Don't leak exec I/O threads when waiting on the change fails (#2558)
 * Drop the unused `importlib-metadata` dependency declaration (#2521)
 * Take Pebble defaults into consideration when consistency checking `Check`s (#2567)

@@ -134,7 +134,7 @@ The following events cover the SSDLC stage-1 categories that Ops can detect. Acc
 | `sys_crash` | `WARN` | An uncaught exception escapes the charm code. | System Crash |
 | `sys_restart` | `WARN` | The charm calls [](ops.Unit.reboot) to reboot the underlying machine. | System Restart |
 | `sys_monitor_disabled` | `WARN` | A Pebble check is stopped through [](ops.Container.stop_checks). | System Monitoring Disabled |
-| `authz_fail` | `CRITICAL` | A non-leader unit tries to get or set the application status, or a Juju hook command fails with an authorisation-related error. | Unauthorized Access Attempt |
+| `authz_fail` | `CRITICAL` | A non-leader unit tries to get or set the application status, or a Juju hook command fails with an authorization-related error. | Unauthorized Access Attempt |
 
 #### Configuring and opting out
 
@@ -210,7 +210,7 @@ Information about known vulnerabilities affecting Ops is published in:
 
 ## Risks
 
-The risks below follow from the trust boundaries described in [](#ops-product-architecture) and the design choices in [](#ops-secure-by-design); the mitigations are summarised in [](#ops-good-practices).
+The risks below follow from the trust boundaries described in [](#ops-product-architecture) and the design choices in [](#ops-secure-by-design); the mitigations are summarized in [](#ops-good-practices).
 
 Ops inherits the risks of Juju executing charms (for example, injecting data into the charm context or through the use of hook commands). Any compromise of Juju propagates into the charm process where Ops runs. Charm authors should be familiar with [](#ops-product-architecture), {external+juju:ref}`Juju security <juju-security>`, and {external+pebble:ref}`Pebble security <security>`.
 
