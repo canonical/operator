@@ -5026,6 +5026,7 @@ class TestSecretClass:
         assert secret.id is None
         secret.set_info(label='lbl')
         assert secret.id == f'secret://{model._backend.model_uuid}/z'
+        assert secret.label == 'lbl'
 
         assert fake_script.calls(clear=True) == [
             [
@@ -5051,6 +5052,34 @@ class TestSecretClass:
 
         with pytest.raises(TypeError):
             secret.set_info()  # no args provided
+
+    def test_set_info_label_used_by_later_reads(self, model: ops.Model, fake_script: FakeScript):
+        fake_script.write('secret-set', """exit 0""")
+        fake_script.write('secret-get', """echo '{"foo": "bar"}'""")
+
+        secret = self.make_secret(model, id='x', label='old-label')
+        secret.set_info(label='new-label')
+        assert secret.label == 'new-label'
+        secret.peek_content()
+        secret.get_content(refresh=True)
+
+        secret_uri = f'secret://{model._backend.model_uuid}/x'
+        assert fake_script.calls(clear=True) == [
+            ['secret-set', '--label', 'new-label', secret_uri],
+            ['secret-get', '--format=json', secret_uri, '--label', 'new-label', '--peek'],
+            ['secret-get', '--format=json', secret_uri, '--label', 'new-label', '--refresh'],
+        ]
+
+    @pytest.mark.parametrize('label', (None, ''))
+    def test_set_info_without_label_keeps_label(
+        self, model: ops.Model, fake_script: FakeScript, label: str | None
+    ):
+        fake_script.write('secret-set', """exit 0""")
+
+        secret = self.make_secret(model, id='x', label='lbl')
+        # Juju ignores an empty label.
+        secret.set_info(label=label, description='desc')
+        assert secret.label == 'lbl'
 
     def test_content_is_copied(self, model: ops.Model):
         content = {'foo': 'bar'}

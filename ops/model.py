@@ -1601,6 +1601,8 @@ class Secret:
             expire=_calculate_expiry(expire),
             rotate=rotate,
         )
+        if label:
+            self._label = label
 
     def grant(self, relation: Relation, *, unit: Unit | None = None) -> None:
         """Grant read access to this secret.
