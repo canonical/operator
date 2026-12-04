@@ -184,6 +184,42 @@ class TestModel:
             ],
         )
 
+    def test_relation_ids_error_does_not_cache_empty_relations(
+        self, fake_juju_version: None
+    ) -> None:
+        meta = ops.CharmMeta.from_yaml('name: myapp\nrequires:\n  db:\n    interface: pgsql\n')
+        backend = _ModelBackend('myapp/0')
+        model = ops.Model(meta, backend)
+
+        with mock.patch.object(backend, 'relation_ids', side_effect=ops.ModelError('boom')):
+            with pytest.raises(ops.ModelError, match='boom'):
+                model.relations['db']
+
+        with mock.patch.object(backend, 'relation_ids', return_value=[3]) as relation_ids:
+            with mock.patch.object(backend, 'relation_list', return_value=['remote/0']):
+                assert [rel.id for rel in model.relations['db']] == [3]
+                assert [rel.id for rel in model.relations['db']] == [3]
+        assert relation_ids.call_count == 1
+
+    def test_relation_list_error_does_not_cache_partial_relations(
+        self, fake_juju_version: None
+    ) -> None:
+        meta = ops.CharmMeta.from_yaml('name: myapp\nrequires:\n  db:\n    interface: pgsql\n')
+        backend = _ModelBackend('myapp/0')
+        model = ops.Model(meta, backend)
+
+        with mock.patch.object(backend, 'relation_ids', return_value=[3, 4]):
+            with mock.patch.object(
+                backend,
+                'relation_list',
+                side_effect=[['remote/0'], ops.ModelError('boom')],
+            ):
+                with pytest.raises(ops.ModelError, match='boom'):
+                    model.relations['db']
+
+            with mock.patch.object(backend, 'relation_list', return_value=['remote/0']):
+                assert [rel.id for rel in model.relations['db']] == [3, 4]
+
     def test_relations_immutable(self, harness: ops.testing.Harness[ops.CharmBase]):
         with pytest.raises(AttributeError):
             harness.model.relations = {}  # type: ignore
@@ -1347,6 +1383,24 @@ class TestModel:
         for count_v in [None, False, 2.0, 'a', b'beef', object]:
             with pytest.raises(TypeError):
                 model.storages.request('data', count_v)  # type: ignore
+
+    def test_storage_list_error_does_not_cache_empty_storages(
+        self, fake_juju_version: None
+    ) -> None:
+        meta = ops.CharmMeta()
+        raw: ops.charm._StorageMetaDict = {'type': 'filesystem'}
+        meta.storages = {'data': ops.StorageMeta('data', raw)}
+        backend = _ModelBackend('myapp/0')
+        model = ops.Model(meta, backend)
+
+        with mock.patch.object(backend, 'storage_list', side_effect=ops.ModelError('boom')):
+            with pytest.raises(ops.ModelError, match='boom'):
+                model.storages['data']
+
+        with mock.patch.object(backend, 'storage_list', return_value=[0]) as storage_list:
+            assert [storage.index for storage in model.storages['data']] == [0]
+            assert [storage.index for storage in model.storages['data']] == [0]
+        assert storage_list.call_count == 1
 
     def test_storages_immutable(self, harness: ops.testing.Harness[ops.CharmBase]):
         with pytest.raises(AttributeError):
