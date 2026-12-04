@@ -424,10 +424,9 @@ def _substitute_type_args(tp: object, type_args: Mapping[object, object]) -> obj
 
 def build_dataclass(
     cls: type[_D],
-    # The keys are Any so that both Relation.load's str-keyed data and a
-    # decoded mapping with keys of any type are accepted. Only a str key can
-    # name a field; any other is ignored, like a key that names no field.
-    data: Mapping[Any, object],
+    # A Mapping's key type is invariant, so Relation.load's str-keyed data and
+    # a decoded mapping, whose keys can be of any type, need separate arms.
+    data: Mapping[object, object] | Mapping[str, object],
     args: Sequence[object] = (),
     extra_kwargs: Mapping[str, object] | None = None,
     *,
@@ -460,7 +459,9 @@ def build_dataclass(
     except (NameError, TypeError) as e:
         msg = 'Unable to resolve type hints for %s, not coercing relation data: %s'
         logger.debug(msg, cls.__name__, e)
-        kwargs = data
+        # Without type hints, data is passed to __init__ as is, so a key that
+        # isn't a str makes it raise TypeError, as for any unexpected keyword.
+        kwargs = cast('Mapping[str, object]', data)
     else:
         kwargs = {}
         for field in dataclasses.fields(cls):
