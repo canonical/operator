@@ -453,19 +453,22 @@ def build_dataclass(
     ``ValueError``/``TypeError`` from coercion of malformed values.
     """
     extra_kwargs = extra_kwargs or {}
+    hints: dict[str, Any]
     try:
         hints = get_type_hints(cls)
     except (NameError, TypeError) as e:
         msg = 'Unable to resolve type hints for %s, not coercing relation data: %s'
         logger.debug(msg, cls.__name__, e)
-        hints = None
+        hints = {}
     kwargs: dict[str, object] = {}
     for field in dataclasses.fields(cls):
         if field.name not in data:
             continue
         value = data[field.name]
-        if hints is not None:
-            hint = hints[field.name]
+        # A field always has a hint unless __annotations__ was changed after
+        # the class was made; treat a missing one as unresolvable.
+        hint = hints.get(field.name)
+        if hint is not None:
             if type_args:
                 hint = _substitute_type_args(hint, type_args)
             value = _coerce_field(hint, value)
