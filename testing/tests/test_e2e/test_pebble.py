@@ -1436,3 +1436,256 @@ def test_service_fails_unsupported_on_failure_policy_raises():
         workload = mgr.charm.unit.get_container('foo')
         with pytest.raises(NotImplementedError):
             workload.start('svc')
+
+
+def _mixed_layer() -> ops.pebble.Layer:
+    return ops.pebble.Layer({
+        'services': {
+            'ok1': {'override': 'replace', 'command': '/bin/sleep 1000', 'startup': 'enabled'},
+            'ok2': {'override': 'replace', 'command': '/bin/sleep 1000', 'startup': 'enabled'},
+            'fail': {
+                'override': 'replace',
+                'command': '/bin/false',
+                'startup': 'enabled',
+                'on-failure': 'ignore',
+            },
+        }
+    })
+
+
+def _mixed_container() -> Container:
+    return Container(
+        'foo',
+        can_connect=True,
+        layers={'base': _mixed_layer()},
+        service_behaviours={ServiceBehaviour('fail', start=ServiceStart.FAILS)},
+    )
+
+
+@pytest.mark.parametrize(
+    'op, expected_kind, expected_summary',
+    [
+        ('start', 'start', 'Start service "fail"'),
+        ('restart', 'restart', 'Restart service "fail"'),
+    ],
+)
+def test_service_fails_change_kind_follows_the_entry_point(
+    op: str, expected_kind: str, expected_summary: str
+):
+    """The change kind is the entry point's, not always 'start'."""
+    layer = ops.pebble.Layer({
+        'services': {
+            'fail': {
+                'override': 'replace',
+                'command': '/bin/false',
+                'startup': 'enabled',
+                'on-failure': 'ignore',
+            },
+        }
+    })
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': layer},
+        service_behaviours={ServiceBehaviour('fail', start=ServiceStart.FAILS)},
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        trigger = workload.start if op == 'start' else workload.restart
+        with pytest.raises(ops.pebble.ChangeError) as exc_info:
+            trigger('fail')
+        change = exc_info.value.change
+        assert change.kind == expected_kind
+        assert change.summary == expected_summary
+
+
+def test_service_fails_restart_emits_a_done_stop_task_first():
+    """A restart change carries a Done 'stop' task before 'start'."""
+    layer = _crash_layer(on_failure='ignore')
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': layer},
+        service_behaviours={ServiceBehaviour('svc', start=ServiceStart.FAILS)},
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        with pytest.raises(ops.pebble.ChangeError) as exc_info:
+            workload.restart('svc')
+        tasks = exc_info.value.change.tasks
+        assert [(t.kind, t.status) for t in tasks] == [('stop', 'Done'), ('start', 'Error')]
+        assert tasks[0].summary == 'Stop service "svc"'
+
+
+def test_service_fails_replan_uses_replan_kind():
+    """A failing replan raises with kind='replan'."""
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={_mixed_container()})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        with pytest.raises(ops.pebble.ChangeError) as exc_info:
+            workload.replan()
+        change = exc_info.value.change
+        assert change.kind == 'replan'
+        assert change.summary == 'Replan service "fail" and 2 more'
+
+
+def test_service_fails_multi_service_summary_counts_all_requested():
+    """The summary counts every requested service and quotes the name.
+
+    The task list is alphabetical regardless of request order. The summary's
+    leading name, for start/restart, is the *first-requested* service, not
+    the alphabetically-first one -- see
+    test_service_fails_summary_leading_name_by_entry_point for the case that
+    tells these two apart. Here "ok1" was requested first and is also
+    alphabetically first, so this case alone doesn't disambiguate them.
+    """
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={_mixed_container()})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        with pytest.raises(ops.pebble.ChangeError) as exc_info:
+            workload.start('ok1', 'fail', 'ok2')
+        change = exc_info.value.change
+        assert change.summary == 'Start service "ok1" and 2 more'
+        # A Done task per service that did start, interleaved alphabetically
+        # with the failure rather than grouped after it.
+        assert [(t.summary, t.status) for t in change.tasks] == [
+            ('Start service "fail"', 'Error'),
+            ('Start service "ok1"', 'Done'),
+            ('Start service "ok2"', 'Done'),
+        ]
+
+
+def test_service_fails_summary_leading_name_by_entry_point():
+    """start/restart lead with request order; autostart/replan lead alphabetically.
+
+    Real Pebble's start/restart handler uses the client's request order
+    verbatim for the summary's leading name (``payload.Services[0]`` in
+    ``api_services.go``); autostart/replan resolve to an
+    alphabetically-sorted service list server-side before building the
+    summary. Three services, declared and requested in different orders, so
+    each ordering gives a different answer if it were the one in force.
+    """
+    layer = ops.pebble.Layer({
+        'services': {
+            'foxtrot': {'override': 'replace', 'command': '/bin/sleep 1000', 'startup': 'enabled'},
+            'delta': {
+                'override': 'replace',
+                'command': '/bin/false',
+                'startup': 'enabled',
+                'on-failure': 'ignore',
+            },
+            'mike': {'override': 'replace', 'command': '/bin/sleep 1000', 'startup': 'enabled'},
+        }
+    })
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': layer},
+        service_behaviours={ServiceBehaviour('delta', start=ServiceStart.FAILS)},
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        with pytest.raises(ops.pebble.ChangeError) as exc_info:
+            workload.start('mike', 'foxtrot', 'delta')
+        assert exc_info.value.change.summary == 'Start service "mike" and 2 more'
+
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        with pytest.raises(ops.pebble.ChangeError) as exc_info:
+            workload.autostart()
+        assert exc_info.value.change.summary == 'Autostart service "delta" and 2 more'
+
+
+def test_service_fails_restart_groups_all_stops_before_all_starts():
+    """A multi-service restart's tasks are grouped, not interleaved per service."""
+    layer = ops.pebble.Layer({
+        'services': {
+            'foxtrot': {'override': 'replace', 'command': '/bin/sleep 1000', 'startup': 'enabled'},
+            'delta': {
+                'override': 'replace',
+                'command': '/bin/false',
+                'startup': 'enabled',
+                'on-failure': 'ignore',
+            },
+            'mike': {'override': 'replace', 'command': '/bin/sleep 1000', 'startup': 'enabled'},
+        }
+    })
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': layer},
+        service_behaviours={ServiceBehaviour('delta', start=ServiceStart.FAILS)},
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        with pytest.raises(ops.pebble.ChangeError) as exc_info:
+            workload.restart('mike', 'foxtrot', 'delta')
+        tasks = exc_info.value.change.tasks
+        assert [(t.kind, t.summary, t.status) for t in tasks] == [
+            ('stop', 'Stop service "delta"', 'Done'),
+            ('stop', 'Stop service "foxtrot"', 'Done'),
+            ('stop', 'Stop service "mike"', 'Done'),
+            ('start', 'Start service "delta"', 'Error'),
+            ('start', 'Start service "foxtrot"', 'Done'),
+            ('start', 'Start service "mike"', 'Done'),
+        ]
+
+
+def test_service_fails_autostart_multiple_failures():
+    """autostart with two failing services -- both get a bullet, both get a status."""
+    layer = ops.pebble.Layer({
+        'services': {
+            'alpha': {'override': 'replace', 'command': '/bin/sleep 1000', 'startup': 'enabled'},
+            'bravo': {
+                'override': 'replace',
+                'command': '/bin/false',
+                'startup': 'enabled',
+                'on-failure': 'ignore',
+            },
+            'charlie': {'override': 'replace', 'command': '/bin/sleep 1000', 'startup': 'enabled'},
+            'delta': {
+                'override': 'replace',
+                'command': '/bin/false',
+                'startup': 'enabled',
+                'on-failure': 'ignore',
+            },
+        }
+    })
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': layer},
+        service_behaviours={
+            ServiceBehaviour('bravo', start=ServiceStart.FAILS),
+            ServiceBehaviour('delta', start=ServiceStart.FAILS),
+        },
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        with pytest.raises(ops.pebble.ChangeError) as exc_info:
+            workload.autostart()
+        change = exc_info.value.change
+        assert change.summary == 'Autostart service "alpha" and 3 more'
+        assert [(t.summary, t.status) for t in change.tasks] == [
+            ('Start service "alpha"', 'Done'),
+            ('Start service "bravo"', 'Error'),
+            ('Start service "charlie"', 'Done'),
+            ('Start service "delta"', 'Error'),
+        ]
+        assert exc_info.value.err == (
+            'cannot perform the following tasks:\n'
+            '- Start service "bravo" '
+            '(service start attempt: exited quickly with code 1, will ignore)\n'
+            '- Start service "delta" '
+            '(service start attempt: exited quickly with code 1, will ignore)'
+        )
+        assert workload.get_service('alpha').current == ops.pebble.ServiceStatus.ACTIVE
+        assert workload.get_service('bravo').current == ops.pebble.ServiceStatus.ERROR
+        assert workload.get_service('charlie').current == ops.pebble.ServiceStatus.ACTIVE
+        assert workload.get_service('delta').current == ops.pebble.ServiceStatus.ERROR
