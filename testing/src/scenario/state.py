@@ -1695,7 +1695,7 @@ class StoredState:
         object.__setattr__(self, '_data_type_name', _data_type_name)
 
     @property
-    def _handle_path(self):
+    def _handle_path(self) -> str:
         # Match ops.Handle.path: a Framework-owned object has no parent
         # prefix at all, rather than an empty one.
         if self.owner_path:
