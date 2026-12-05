@@ -187,7 +187,7 @@ select = [
     # flake8-pytest-style
     "pytest-assert-in-except",  # PT017
     # flake8-annotations
-    "missing-return-type-undocumented-public-function",  # ANN201
+    "missing-return-type-public-function",  # ANN201
     "missing-return-type-private-function",  # ANN202
     # flake8-blind-except
     "blind-except",  # BLE001
@@ -241,7 +241,7 @@ exclude = ["tracing/ops_tracing/vendor/*"]
 
     "print",  # T201
 
-    "missing-return-type-undocumented-public-function",  # ANN201
+    "missing-return-type-public-function",  # ANN201
     "missing-return-type-private-function",  # ANN202
 ]
 "testing/tests/*" = [
@@ -250,11 +250,11 @@ exclude = ["tracing/ops_tracing/vendor/*"]
 
     "print",  # T201
 
-    "missing-return-type-undocumented-public-function",  # ANN201
+    "missing-return-type-public-function",  # ANN201
     "missing-return-type-private-function",  # ANN202
 ]
 ".github/**/test_*.py" = [
-    "missing-return-type-undocumented-public-function",  # ANN201
+    "missing-return-type-public-function",  # ANN201
     "missing-return-type-private-function",  # ANN202
 ]
 # Release and CI scripts are command-line tools: printing is their output.
