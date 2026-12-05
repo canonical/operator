@@ -1925,6 +1925,8 @@ class ExecProcess(Generic[AnyStr]):
         cancel_stdin: Callable[[], None] | None,
         cancel_reader: int | None,
         threads: list[threading.Thread],
+        stdin_thread: threading.Thread | None = None,
+        output_errors: list[Exception] | None = None,
     ):
         self.stdin = stdin
         self.stdout = stdout
@@ -1940,6 +1942,8 @@ class ExecProcess(Generic[AnyStr]):
         self._cancel_stdin = cancel_stdin
         self._cancel_reader = cancel_reader
         self._threads = threads
+        self._stdin_thread = stdin_thread
+        self._output_errors = output_errors if output_errors is not None else []
         self._waited = False
 
     def __del__(self):
@@ -1956,6 +1960,10 @@ class ExecProcess(Generic[AnyStr]):
         Raises:
             ChangeError: if there was an error starting or running the process.
             ExecError: if the process exits with a non-zero exit code.
+            Exception: whatever writing to the ``stdout`` or ``stderr`` passed to
+                :meth:`Client.exec` raised. The rest of that output is discarded,
+                and the exception is raised once the process has finished,
+                instead of :class:`ExecError`.
         """
         with self._client._start_span('pebble wait'):
             exit_code = self._wait()
@@ -1986,9 +1994,13 @@ class ExecProcess(Generic[AnyStr]):
             self._cancel_stdin()
             self._cancel_stdin = None
 
-        # Wait for all threads to finish (e.g., message barrier sent)
+        # Wait for the output threads to finish (e.g., message barrier sent).
         for thread in self._threads:
-            thread.join()
+            if thread is not self._stdin_thread:
+                thread.join()
+
+        if self._stdin_thread is not None:
+            self._join_stdin_thread()
 
         # If we opened a cancel_reader pipe, close the read side now (write
         # side was already closed by _cancel_stdin()). Clear it afterwards so
@@ -2007,10 +2019,27 @@ class ExecProcess(Generic[AnyStr]):
         if change.err:
             raise ChangeError(change.err, change)
 
+        if self._output_errors:
+            raise self._output_errors[0]
+
         exit_code = -1
         if change.tasks:
             exit_code = change.tasks[0].data.get('exit-code', -1)
         return exit_code
+
+    def _join_stdin_thread(self) -> None:
+        assert self._stdin_thread is not None
+        # The process has exited, so any stdin not sent yet isn't wanted. If
+        # the process exited without reading all of it, Pebble stops reading
+        # the websocket, and once the socket buffers are full the thread is
+        # blocked sending, so close the websocket to unblock it. The output
+        # threads have finished by now, so no output is lost.
+        self._stdin_thread.join(timeout=1.0)
+        if self._stdin_thread.is_alive():
+            _force_close_websocket(self._stdio_ws)
+            self._stdin_thread.join(timeout=1.0)
+            if self._stdin_thread.is_alive():
+                logger.warning('exec stdin thread did not finish after the process exited')
 
     def _teardown_after_error(self) -> None:
         # If stdin reader thread is running, stop it.
@@ -2052,6 +2081,10 @@ class ExecProcess(Generic[AnyStr]):
             ChangeError: if there was an error starting or running the process.
             ExecError: if the process exits with a non-zero exit code.
             TypeError: if :meth:`Client.exec` was called with the ``stdout`` argument.
+            Exception: whatever writing to the ``stderr`` passed to
+                :meth:`Client.exec` raised. The rest of that output is discarded,
+                and the exception is raised once the process has finished,
+                instead of :class:`ExecError`.
         """
         with self._client._start_span('pebble wait_output'):
             if self.stdout is None:
@@ -2146,8 +2179,32 @@ def _reader_to_websocket(
         logger.debug('exec stdin forwarder stopped: %s', e)
 
 
-def _websocket_to_writer(ws: _WebSocket, writer: _WebsocketWriter, encoding: str | None) -> None:
-    """Receive messages from websocket (until end signal) and write to writer."""
+def _websocket_to_writer(
+    ws: _WebSocket,
+    writer: _WebsocketWriter,
+    encoding: str | None,
+    errors: list[Exception] | None = None,
+) -> None:
+    """Receive messages from websocket (until end signal) and write to writer.
+
+    If writing raises, the exception is appended to *errors* and the rest of
+    the output is read and discarded: Pebble doesn't finish the exec until
+    all of the output has been sent.
+    """
+    failed = False
+
+    def write(chunk: str | bytes) -> None:
+        nonlocal failed
+        if failed:
+            return
+        try:
+            writer.write(chunk)
+        except Exception as e:
+            failed = True
+            if errors is None:
+                raise
+            errors.append(e)
+
     # A multi-byte character may be split across two websocket messages, so the
     # messages cannot be decoded independently. This runs in a thread, so a
     # decoding error would have nowhere to go, and would lose the rest of the output.
@@ -2184,11 +2241,11 @@ def _websocket_to_writer(ws: _WebSocket, writer: _WebsocketWriter, encoding: str
             chunk = decoder.decode(chunk)
             if not chunk:
                 continue
-        writer.write(chunk)
+        write(chunk)
     if decoder is not None:
         tail = decoder.decode(b'', final=True)
         if tail:
-            writer.write(tail)
+            write(tail)
 
 
 class _WebsocketWriter(io.BufferedIOBase):
@@ -3551,6 +3608,8 @@ class Client:
             cancel_stdin: Callable[[], None] | None = None
             cancel_reader: int | None = None
             threads: list[threading.Thread] = []
+            stdin_thread: threading.Thread | None = None
+            output_errors: list[Exception] = []
 
             if stdin is not None:
                 if _has_fileno(stdin):
@@ -3565,8 +3624,10 @@ class Client:
 
                     cancel_stdin = _cancel_stdin
 
-                t = _start_thread(_reader_to_websocket, stdin, stdio_ws, encoding, cancel_reader)
-                threads.append(t)
+                stdin_thread = _start_thread(
+                    _reader_to_websocket, stdin, stdio_ws, encoding, cancel_reader
+                )
+                threads.append(stdin_thread)
                 process_stdin = None
             else:
                 process_stdin = _WebsocketWriter(stdio_ws)
@@ -3574,7 +3635,7 @@ class Client:
                     process_stdin = io.TextIOWrapper(process_stdin, encoding=encoding, newline='')  # type: ignore
 
             if stdout is not None:
-                t = _start_thread(_websocket_to_writer, stdio_ws, stdout, encoding)
+                t = _start_thread(_websocket_to_writer, stdio_ws, stdout, encoding, output_errors)
                 threads.append(t)
                 process_stdout = None
             else:
@@ -3592,7 +3653,9 @@ class Client:
             process_stderr = None
             if not combine_stderr:
                 if stderr is not None:
-                    t = _start_thread(_websocket_to_writer, stderr_ws, stderr, encoding)
+                    t = _start_thread(
+                        _websocket_to_writer, stderr_ws, stderr, encoding, output_errors
+                    )
                     threads.append(t)
                 else:
                     ws = typing.cast('_WebSocket', stderr_ws)
@@ -3620,6 +3683,8 @@ class Client:
                 cancel_stdin=cancel_stdin,
                 cancel_reader=cancel_reader,
                 threads=threads,
+                stdin_thread=stdin_thread,
+                output_errors=output_errors,
             )
             return process
 
