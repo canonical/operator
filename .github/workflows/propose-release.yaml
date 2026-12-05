@@ -278,10 +278,12 @@ jobs:
         run: |
           set -uo pipefail
           head_branch="release-prep-$VERSION"
-          # The integration tests run from the release branch itself, so only
-          # the ones that branch has: 2.23-maintenance has no example charm
-          # integration tests.
-          for workflow in integration.yaml example-charm-integration-tests.yaml; do
+          # The integration and charmcraft profile tests run from the release
+          # branch itself, so only the ones that branch has: 2.23-maintenance
+          # has no example charm integration tests, and runs its profile tests
+          # as part of its broad compatibility tests.
+          for workflow in integration.yaml example-charm-integration-tests.yaml \
+              charmcraft-profile-tests.yaml; do
             if [[ ! -f ".github/workflows/$workflow" ]]; then
               echo "$head_branch has no $workflow, so it isn't started."
             elif ! gh workflow run "$workflow" --repo "$GITHUB_REPOSITORY" --ref "$head_branch"; then
@@ -292,7 +294,7 @@ jobs:
           # scripts in .github/release, so that a maintenance branch doesn't
           # need a copy. It compares the release branch with the release it
           # was counted from, and comments on the pull request when it's done.
-          if ! gh workflow run hyrum-release-check.yaml --repo "$GITHUB_REPOSITORY" \
+          if ! gh workflow run hyrum.yaml --repo "$GITHUB_REPOSITORY" \
               --ref "$GITHUB_REF_NAME" \
               -f ref="$head_branch" -f baseline="$PREVIOUS" -f pr="$NUMBER"; then
             echo "::warning::Couldn't start the Hyrum release check; start it by hand."

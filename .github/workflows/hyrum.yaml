@@ -1,5 +1,5 @@
 ---
-name: Hyrum release check
+name: Hyrum
 
 # Runs the unit tests of the charms in hyrum's charm list twice, with ops from
 # the last release and with ops from the branch about to be released, and
