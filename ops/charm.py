@@ -179,9 +179,11 @@ class ActionEvent(EventBase):
 
             {'a': {'b': 'c'}, 'a.b': 'c'}
 
-        Note that the resulting keys must start and end with lowercase
-        alphanumeric, and can only contain lowercase alphanumeric, hyphens
-        and periods.
+        Note that each dot-separated part of the resulting keys must start and
+        end with lowercase alphanumeric, and can only contain lowercase
+        alphanumeric and hyphens. Juju reserves ``stdout``, ``stderr``,
+        ``stdout-encoding`` and ``stderr-encoding``, so none of these can be a
+        part of a key.
 
         Because results are passed to Juju using the command line, the maximum
         size is around 100KB. However, actions results are designed to be
@@ -1554,7 +1556,8 @@ class CharmBase(Object):
           than the secret ID. Note that the secret object is not validated by
           Juju at this time, so may raise :class:`SecretNotFoundError` when it
           is used later (if the secret does not exist or the unit does not have
-          permission to access it).
+          permission to access it). An empty value is treated as if the
+          option were unset.
         * dashes in names are converted to underscores.
 
         For dataclasses and Pydantic ``BaseModel`` subclasses, only fields in
@@ -1617,6 +1620,10 @@ class CharmBase(Object):
             # same way that SecretEvent.secret is.
             if option_type and option_type.type == 'secret':
                 assert isinstance(value, str)  # Juju will have made sure of this.
+                # Juju accepts `juju config <app> opt=""` for a secret option and passes the
+                # empty string to the charm, so treat it as unset, as `--reset` would.
+                if not value:
+                    continue
                 value = model.Secret(
                     backend=self.model._backend,
                     id=value,

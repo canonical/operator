@@ -13,6 +13,7 @@ from scenario.state import State, _Action, _next_action_id
 from ops._private.harness import ActionFailed
 from ops.charm import ActionEvent, CharmBase
 from ops.framework import Framework
+from ops.model import ModelError
 
 
 @pytest.fixture(scope='function')
@@ -46,6 +47,95 @@ def test_action_event(mycharm: type[CharmBase], baz_value: bool):
     assert isinstance(evt, ActionEvent)
     assert evt.params['bar'] == 10
     assert evt.params['baz'] is baz_value
+
+
+def test_action_params_defaults(mycharm: type[CharmBase]):
+    ctx: Context[CharmBase] = Context(
+        mycharm,
+        meta={'name': 'foo'},
+        actions={
+            'foo': {
+                'params': {
+                    'compress': {'type': 'boolean', 'default': True},
+                    'level': {'type': 'integer', 'default': 5},
+                    'name': {'type': 'string'},
+                    'tag': {'type': 'string'},
+                },
+            },
+        },
+    )
+    ctx.run(ctx.on.action('foo', params={'name': 'x', 'level': 9}), State())
+
+    evt = ctx.emitted_events[0]
+    assert isinstance(evt, ActionEvent)
+    assert evt.params == {'compress': True, 'level': 9, 'name': 'x'}
+
+
+@pytest.mark.parametrize(
+    'params,expected',
+    [
+        ({}, {'compression': {'kind': 'gzip', 'quality': 5}}),
+        ({'compression': {'kind': 'xz'}}, {'compression': {'kind': 'xz', 'quality': 5}}),
+    ],
+)
+def test_action_params_nested_defaults(
+    mycharm: type[CharmBase], params: dict[str, Any], expected: dict[str, Any]
+):
+    ctx: Context[CharmBase] = Context(
+        mycharm,
+        meta={'name': 'foo'},
+        actions={
+            'foo': {
+                'params': {
+                    'compression': {
+                        'type': 'object',
+                        'properties': {
+                            'kind': {'type': 'string', 'default': 'gzip'},
+                            'quality': {'type': 'integer', 'default': 5},
+                        },
+                    },
+                    'options': {
+                        'type': 'object',
+                        'properties': {'verbose': {'type': 'boolean'}},
+                    },
+                },
+            },
+        },
+    )
+    ctx.run(ctx.on.action('foo', params=params), State())
+
+    evt = ctx.emitted_events[0]
+    assert isinstance(evt, ActionEvent)
+    assert evt.params == expected
+
+
+def test_action_params_default_is_copied():
+    class MyCharm(CharmBase):
+        def __init__(self, framework: Framework):
+            super().__init__(framework)
+            framework.observe(self.on.foo_action, self._on_foo_action)
+
+        def _on_foo_action(self, event: ActionEvent):
+            event.set_results({'tags': ','.join(event.params['tags'])})
+            event.params['tags'].append('extra')
+
+    ctx = Context(
+        MyCharm,
+        meta={'name': 'foo'},
+        actions={
+            'foo': {
+                'params': {
+                    'tags': {
+                        'type': 'array',
+                        'default': ['a'],
+                    },
+                },
+            },
+        },
+    )
+    ctx.run(ctx.on.action('foo'), State())
+    ctx.run(ctx.on.action('foo'), State())
+    assert ctx.action_results == {'tags': 'a'}
 
 
 def test_action_no_results():
@@ -90,6 +180,48 @@ def test_action_event_results_valid(mycharm: type[CharmBase], res_value: dict[st
 
     ctx.run(ctx.on.action('foo'), State())
 
+    assert ctx.action_results == res_value
+
+
+@pytest.mark.parametrize(
+    'res_value,reserved',
+    [
+        ({'stdout': 'x'}, 'stdout'),
+        ({'stderr-encoding': 'x'}, 'stderr-encoding'),
+        ({'a': {'stdout': 'x'}}, 'stdout'),
+        ({'stderr.a': 'x'}, 'stderr'),
+    ],
+)
+def test_action_event_results_reserved_key(
+    mycharm: type[CharmBase], res_value: dict[str, Any], reserved: str
+):
+    def handle_evt(charm: CharmBase, evt: ActionEvent):
+        if not isinstance(evt, ActionEvent):
+            return
+        # Juju rejects these names as any part of a key.
+        with pytest.raises(ModelError, match=f'cannot set reserved action key "{reserved}"'):
+            evt.set_results(res_value)
+
+    mycharm._evt_handler = handle_evt  # type: ignore
+
+    ctx = Context(mycharm, meta={'name': 'foo'}, actions={'foo': {}})
+    ctx.run(ctx.on.action('foo'), State())
+    assert ctx.action_results is None
+
+
+@pytest.mark.parametrize(
+    'res_value', [{'stdoutx': 'x'}, {'my-stdout': 'x'}, {'a': {'b-stderr': 'c'}}]
+)
+def test_action_event_results_not_reserved(mycharm: type[CharmBase], res_value: dict[str, Any]):
+    def handle_evt(charm: CharmBase, evt: ActionEvent):
+        if not isinstance(evt, ActionEvent):
+            return
+        evt.set_results(res_value)
+
+    mycharm._evt_handler = handle_evt  # type: ignore
+
+    ctx = Context(mycharm, meta={'name': 'foo'}, actions={'foo': {}})
+    ctx.run(ctx.on.action('foo'), State())
     assert ctx.action_results == res_value
 
 
