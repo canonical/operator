@@ -138,6 +138,17 @@ For each workload that the charm manages, create a file called `src/<workload>.p
 functions for interacting with the workload. If there's an existing Python library for managing a
 workload, use the existing library instead of creating your own file.
 
+(charm-created-for-every-event)=
+### Expect a new charm instance for every event
+
+Juju starts a new process each time it runs your charm, and [](ops.main) creates a new instance of your charm class in that process. When the event has been handled, the process exits. This has the following consequences for your code:
+
+- Nothing stored on `self` lasts beyond the event. That includes the values of `functools.cached_property` and any objects that `__init__` creates. They are built again for the next event, so a cached value is only valid for the event that computed it. If the charm must remember something between events, see {ref}`manage-stored-state`.
+- Within one run of the process, the same charm instance handles any deferred events and then the new event.
+- The working directory is the charm directory, so a relative path such as `templates/foo.conf.j2` resolves against it. You can also get the charm directory from `self.charm_dir`.
+- While a hook runs, Juju holds a machine-wide lock, so no other hook runs on the machine at the same time. This also applies to actions, unless the action is marked as `parallel`. A parallel action can run at the same time as a hook.
+- Reading the same relation databag more than once while handling an event gives the same data each time. The exception is changes that your charm makes itself. Changes that other units make arrive with a later `relation-changed` event.
+
 ### Example
 
 Suppose that you're writing a machine charm to manage a workload called Demo Server.
