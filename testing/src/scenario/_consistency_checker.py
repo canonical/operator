@@ -29,7 +29,7 @@ from numbers import Number
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from ops import ActionMeta, JujuVersion, pebble
-from ops.charm import _config_value_has_type, _default_additional_properties
+from ops.charm import _default_additional_properties
 
 from ._runtime import logger as scenario_logger
 from .errors import InconsistentScenarioError
@@ -362,7 +362,8 @@ def _check_action_param_types(
     action_spec = cast('dict[str, Any]', actions[action.name] or {})
     action_meta = ActionMeta(action.name, action_spec)
     # The default for additionalProperties depends on the Juju version the test
-    # runs under, not on the test runner's JUJU_VERSION.
+    # runs under, not on the test runner's JUJU_VERSION. ActionMeta reads its
+    # default from the environment, so the checker derives the default separately.
     additional_properties = action_spec.get(
         'additionalProperties', _default_additional_properties(juju_version)
     )
@@ -411,7 +412,7 @@ def _check_action_param_types(
         ):
             expected = ' or '.join(t.__name__ for t in expected_type)
             errors.append(
-                f'param {provided_param_name} is of type {type(provided_param_value)}: '
+                f'param {provided_param_name} is of type {type(provided_param_value).__name__}: '
                 f'expecting {expected}',
             )
 
@@ -451,6 +452,29 @@ def _is_secret_identifier(value: str | int | float | bool) -> bool:
     """Return true iff the value is in the form `secret:{secret id}`."""
     # cf. https://github.com/juju/juju/blob/13eb9df3df16a84fd471af8a3c95ddbd04389b71/core/secrets/secret.go#L48
     return bool(re.match(r'secret:[0-9a-z]{20}$', str(value)))
+
+
+def _config_value_has_type(value: object, type_name: str) -> bool:
+    """Report whether a charm can get this value for a config option of this type.
+
+    The rules match what a charm gets from Juju: an ``int`` option doesn't
+    accept a bool (although ``bool`` is a subclass of ``int`` in Python), and
+    a ``float`` option accepts an int. A ``secret`` option only needs to be a
+    string here; whether it is a valid secret URI is checked separately.
+
+    Raises:
+        ValueError: if ``type_name`` is not a Juju config option type.
+    """
+    # https://github.com/juju/schema/blob/v1.2.0/numeric.go
+    if type_name == 'boolean':
+        return isinstance(value, bool)
+    if type_name in ('string', 'secret'):
+        return isinstance(value, str)
+    if type_name == 'int':
+        return isinstance(value, int) and not isinstance(value, bool)
+    if type_name == 'float':
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    raise ValueError(f'unknown config option type {type_name!r}')
 
 
 def check_config_consistency(

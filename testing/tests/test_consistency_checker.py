@@ -7,7 +7,7 @@ import dataclasses
 from typing import Any
 
 import pytest
-from scenario._consistency_checker import check_consistency
+from scenario._consistency_checker import _config_value_has_type, check_consistency
 from scenario.context import Context
 from scenario.errors import InconsistentScenarioError
 from scenario.state import (
@@ -402,6 +402,33 @@ def test_config_types_match_juju(type_name: str, value: Any, consistent: bool):
         Event('bar'),
         _CharmSpec(MyCharm, {}, config={'options': {'foo': {'type': type_name}}}),
     )
+
+
+@pytest.mark.parametrize(
+    'type_name,value,expected',
+    [
+        ('string', 'x', True),
+        ('string', 1, False),
+        ('secret', 'secret:co28kefmp25c77utl3n0', True),
+        ('secret', 1, False),
+        ('boolean', False, True),
+        ('boolean', 0, False),
+        ('int', 1, True),
+        ('int', True, False),
+        ('int', 1.0, False),
+        ('float', 1.5, True),
+        ('float', 1, True),
+        ('float', True, False),
+        ('float', '1.5', False),
+    ],
+)
+def test_config_value_has_type(type_name: str, value: object, expected: bool):
+    assert _config_value_has_type(value, type_name) is expected
+
+
+def test_config_value_has_type_unknown_type():
+    with pytest.raises(ValueError):
+        _config_value_has_type(1, 'unknown')
 
 
 @pytest.mark.parametrize('juju_version', ('3.4', '3.5', '4.0'))
