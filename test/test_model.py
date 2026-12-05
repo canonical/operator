@@ -5020,12 +5020,14 @@ class TestSecretClass:
             expire=expire,
             rotate=ops.SecretRotate.MONTHLY,
         )
+        assert secret.label == 'lab'
 
         # If secret doesn't have an ID, we'll run secret-info-get to fetch it
         secret = self.make_secret(model, label='y')
         assert secret.id is None
         secret.set_info(label='lbl')
         assert secret.id == f'secret://{model._backend.model_uuid}/z'
+        assert secret.label == 'lbl'
 
         assert fake_script.calls(clear=True) == [
             [
@@ -5051,6 +5053,72 @@ class TestSecretClass:
 
         with pytest.raises(TypeError):
             secret.set_info()  # no args provided
+
+    def test_set_info_label_not_sent_on_later_reads(
+        self, model: ops.Model, fake_script: FakeScript
+    ):
+        fake_script.write('secret-set', """exit 0""")
+        fake_script.write('secret-get', """echo '{"foo": "bar"}'""")
+
+        secret = self.make_secret(model, id='x', label='old-label')
+        secret.set_info(label='new-label')
+        assert secret.label == 'new-label'
+        secret.peek_content()
+        secret.get_content(refresh=True)
+
+        secret_uri = f'secret://{model._backend.model_uuid}/x'
+        assert fake_script.calls(clear=True) == [
+            ['secret-set', '--label', 'new-label', secret_uri],
+            ['secret-get', '--format=json', secret_uri, '--peek'],
+            ['secret-get', '--format=json', secret_uri, '--refresh'],
+        ]
+
+    def test_set_info_label_not_sent_on_later_reads_pre36(
+        self, model_pre36: ops.Model, fake_script: FakeScript
+    ):
+        fake_script.write('secret-set', """exit 0""")
+        fake_script.write('secret-get', """echo '{"foo": "bar"}'""")
+        fake_script.write(
+            'secret-info-get', """echo '{"x": {"label": "old-label", "revision": 1}}'"""
+        )
+
+        secret = self.make_secret(model_pre36, id='x', label='old-label')
+        secret.set_info(label='new-label')
+        assert secret.label == 'new-label'
+        secret.peek_content()
+        secret.get_content(refresh=True)
+
+        secret_uri = f'secret://{model_pre36._backend.model_uuid}/x'
+        assert fake_script.calls(clear=True) == [
+            ['secret-get', '--format=json', secret_uri, '--peek'],
+            ['secret-info-get', '--format=json', secret_uri],
+            ['secret-set', '--label', 'new-label', secret_uri, mock.ANY],
+            ['secret-get', '--format=json', secret_uri, '--peek'],
+            ['secret-get', '--format=json', secret_uri, '--refresh'],
+        ]
+
+    @pytest.mark.parametrize('label', (None, ''))
+    def test_set_info_without_label_keeps_label(
+        self, model: ops.Model, fake_script: FakeScript, label: str | None
+    ):
+        fake_script.write('secret-set', """exit 0""")
+        fake_script.write('secret-get', """echo '{"foo": "bar"}'""")
+
+        secret = self.make_secret(model, id='x', label='lbl')
+        # Juju ignores an empty label.
+        secret.set_info(label=label, description='desc')
+        assert secret.label == 'lbl'
+        secret.peek_content()
+
+        secret_uri = f'secret://{model._backend.model_uuid}/x'
+        assert fake_script.calls(clear=True)[-1] == [
+            'secret-get',
+            '--format=json',
+            secret_uri,
+            '--label',
+            'lbl',
+            '--peek',
+        ]
 
     def test_content_is_copied(self, model: ops.Model):
         content = {'foo': 'bar'}

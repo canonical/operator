@@ -1350,6 +1350,7 @@ class Secret:
         self._backend = backend
         self._id = id
         self._label = label
+        self._relabelled = False
         self._content = None if content is None else dict(content)
 
     def __repr__(self):
@@ -1454,7 +1455,7 @@ class Secret:
         This label is effectively a name for the secret that's local to the
         charm, for example "db-password" or "tls-cert". The secret owner sets
         a label with :meth:`Application.add_secret` or :meth:`Unit.add_secret`,
-        and the secret observer sets a label with a call to
+        or changes it with :meth:`set_info`, and the secret observer sets a label with a call to
         :meth:`Model.get_secret`.
 
         The label property can be used distinguish between multiple secrets
@@ -1507,7 +1508,9 @@ class Secret:
                 secret.
         """
         if refresh or self._content is None:
-            self._content = self._backend.secret_get(id=self.id, label=self.label, refresh=refresh)
+            self._content = self._backend.secret_get(
+                id=self.id, label=self._read_label(), refresh=refresh
+            )
         return self._content.copy()
 
     def peek_content(self) -> dict[str, str]:
@@ -1522,7 +1525,7 @@ class Secret:
             ModelError: if the charm does not have permission to access the
                 secret.
         """
-        return self._backend.secret_get(id=self.id, label=self.label, peek=True)
+        return self._backend.secret_get(id=self.id, label=self._read_label(), peek=True)
 
     def get_info(self) -> SecretInfo:
         """Get this secret's information (metadata).
@@ -1534,6 +1537,12 @@ class Secret:
                 does not have permission to access the secret.
         """
         return self._backend.secret_info_get(id=self.id, label=self.label)
+
+    def _read_label(self) -> str | None:
+        # Juju writes a label passed to secret-get with an ID straight to the
+        # controller, so after set_info send only the ID and let Juju commit
+        # the new label with the rest of the hook's changes.
+        return None if self._relabelled else self.label
 
     def _ensure_id(self) -> str:
         # Mutating methods need the locator ID rather than a label; fetch it once
@@ -1584,7 +1593,8 @@ class Secret:
         into error state on completion of the current Juju hook.
 
         Args:
-            label: New label to apply.
+            label: New label to apply. This also updates :attr:`label` on this
+                object.
             description: New description to apply.
             expire: New expiration time (or timedelta from now) to apply.
             rotate: New rotation policy to apply. The new policy will take
@@ -1601,6 +1611,9 @@ class Secret:
             expire=_calculate_expiry(expire),
             rotate=rotate,
         )
+        if label:
+            self._label = label
+            self._relabelled = True
 
     def grant(self, relation: Relation, *, unit: Unit | None = None) -> None:
         """Grant read access to this secret.

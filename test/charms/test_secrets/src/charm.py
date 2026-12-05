@@ -51,6 +51,7 @@ class SecretsCharm(ops.CharmBase):
         framework.observe(self.on['add-secret'].action, self.add_secret)
         framework.observe(self.on['add-with-meta'].action, self.add_with_meta)
         framework.observe(self.on['set-secret-flow'].action, self.set_secret_flow)
+        framework.observe(self.on['relabel-and-read'].action, self.relabel_and_read)
 
     def _on_start(self, event: ops.StartEvent):
         self.unit.status = ops.ActiveStatus()
@@ -128,6 +129,16 @@ class SecretsCharm(ops.CharmBase):
             return
 
         event.set_results(cast('dict[str, Any]', result))
+
+    def relabel_and_read(self, event: ops.ActionEvent):
+        secret = self.model.get_secret(label=event.params['secretlabel'])
+        secret.set_info(label=event.params['newlabel'])
+        if event.params['read'] == 'peek':
+            secret.peek_content()
+        else:
+            secret.get_content(refresh=True)
+        if event.params['fail']:
+            raise RuntimeError('failing the hook after the relabel')
 
     def _snapshot(self, secret_id: str) -> SecretSnapshot:
         secret = self.model.get_secret(id=secret_id)
