@@ -17,7 +17,7 @@ import inspect
 import io
 import shutil
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -72,8 +72,8 @@ from .state import (
 
 if TYPE_CHECKING:  # pragma: no cover
     from .context import Context
+    from .state import AnyJson, Event, Exec, RawDataBagContents, Secret, State, _CharmSpec
     from .state import Container as ContainerSpec
-    from .state import Event, Exec, Secret, State, _CharmSpec
 
 logger = scenario_logger.getChild('mocking')
 
@@ -100,19 +100,19 @@ class _MockExecProcess:
         if not self._waited:
             self._close_stdin()
 
-    def _close_stdin(self):
+    def _close_stdin(self) -> None:
         if self._args.stdin is None and self.stdin is not None:
             self.stdin.seek(0)
             self._args.stdin = self.stdin.read()
 
-    def wait(self):
+    def wait(self) -> None:
         """Wait for the (mock) process to finish."""
         self._close_stdin()
         self._waited = True
         if self._return_code != 0:
             raise ExecError(list(self._args.command), self._return_code, None, None)
 
-    def wait_output(self):
+    def wait_output(self) -> tuple[str | bytes | None, str | bytes | None]:
         """Wait for the (mock) process to finish and return tuple of (stdout, stderr)."""
         self._close_stdin()
         self._waited = True
@@ -218,7 +218,7 @@ class _MockModelBackend(_ModelBackend):
         self,
         protocol: _RawPortProtocolLiteral,
         port: int | None = None,
-    ):
+    ) -> None:
         port_ = _port_cls_by_protocol[protocol](port=port)  # type: ignore
         ports = set(self._state.opened_ports)
         if port_ not in ports:
@@ -230,7 +230,7 @@ class _MockModelBackend(_ModelBackend):
         self,
         protocol: _RawPortProtocolLiteral,
         port: int | None = None,
-    ):
+    ) -> None:
         port_ = _port_cls_by_protocol[protocol](port=port)  # type: ignore
         ports = set(self._state.opened_ports)
         if port_ in ports:
@@ -274,7 +274,7 @@ class _MockModelBackend(_ModelBackend):
             raise RelationNotFoundError()
         return relation
 
-    def _check_secrets_available(self, command: str):
+    def _check_secrets_available(self, command: str) -> None:
         version = JujuVersion(self._context.juju_version)
         if version.has_secrets:
             return
@@ -293,7 +293,7 @@ class _MockModelBackend(_ModelBackend):
             'only simulates them from Juju 3.0.3: set Context.juju_version to 3.0.3 or later',
         )
 
-    def _get_secret(self, id: str | None = None, label: str | None = None):
+    def _get_secret(self, id: str | None = None, label: str | None = None) -> Secret:
         canonicalize_id = Secret_Ops._canonicalize_id
 
         if id:
@@ -320,7 +320,7 @@ class _MockModelBackend(_ModelBackend):
         # instantiation that either an id or a label are set, and raise a TypeError if not.
         raise RuntimeError('need id or label.')
 
-    def _check_app_data_access(self, is_app: bool):
+    def _check_app_data_access(self, is_app: bool) -> None:
         if not isinstance(is_app, bool):
             raise TypeError('is_app parameter to relation_get must be a boolean')
 
@@ -343,7 +343,7 @@ class _MockModelBackend(_ModelBackend):
         is_app: bool,
         *,
         relation_name: str | None = None,
-    ):
+    ) -> dict[str, str]:
         self._check_app_data_access(is_app)
         data = self._relation_get(
             relation_id, member_name=member_name, is_app=is_app, relation_name=relation_name
@@ -372,7 +372,7 @@ class _MockModelBackend(_ModelBackend):
         member_name: str,
         is_app: bool,
         relation_name: str | None = None,
-    ):
+    ) -> RawDataBagContents:
         relation = self._get_relation_by_id(relation_id, relation_name)
         if is_app and member_name == self.app_name:
             return relation.local_app_data
@@ -403,14 +403,14 @@ class _MockModelBackend(_ModelBackend):
             uuid = self._state.model.uuid
         return {'uuid': uuid}
 
-    def is_leader(self):
+    def is_leader(self) -> bool:
         return self._state.leader
 
-    def status_get(self, *, is_app: bool = False):
+    def status_get(self, *, is_app: bool = False) -> dict[str, str]:
         status = self._state.app_status if is_app else self._state.unit_status
         return {'status': status.name, 'message': status.message}
 
-    def relation_ids(self, relation_name: str):
+    def relation_ids(self, relation_name: str) -> list[int]:
         return [rel.id for rel in self._state.relations if rel.endpoint == relation_name]
 
     @_hook_command('relation-list', 'relation_id', endpoint='relation_name')
@@ -450,7 +450,9 @@ class _MockModelBackend(_ModelBackend):
         return state_config  # full config
 
     @_hook_command('network-get', 'binding_name', 'relation_id')
-    def network_get(self, binding_name: str, relation_id: int | None = None):
+    def network_get(
+        self, binding_name: str, relation_id: int | None = None
+    ) -> dict[str, list[dict[str, str | list[dict[str, Any]]]] | Sequence[str]]:
         # validation:
         extra_bindings = self._charm_spec.meta.get('extra-bindings', ())
         # Juju binds every relation endpoint, including container-scoped ones.
@@ -483,7 +485,7 @@ class _MockModelBackend(_ModelBackend):
         return network._hook_tool_output_fmt()
 
     # setter methods: these can mutate the state.
-    def application_version_set(self, version: str):
+    def application_version_set(self, version: str) -> None:
         if workload_version := self._state.workload_version:
             # do not record if empty = unset
             self._context.workload_version_history.append(workload_version)
@@ -497,7 +499,7 @@ class _MockModelBackend(_ModelBackend):
         message: str = '',
         *,
         is_app: bool = False,
-    ):
+    ) -> None:
         valid_names = get_args(_SettableStatusName)
         if status not in valid_names:
             raise ModelError(
@@ -507,7 +509,7 @@ class _MockModelBackend(_ModelBackend):
         status_obj = _EntityStatus.from_status_name(status, message)
         self._state._update_status(status_obj, is_app)
 
-    def juju_log(self, level: str, message: str):
+    def juju_log(self, level: str, message: str) -> None:
         self._context.juju_log.append(JujuLogLine(level, message))
 
     @_hook_command('relation-set', 'relation_id', endpoint='relation_name', app='is_app')
@@ -579,7 +581,7 @@ class _MockModelBackend(_ModelBackend):
     def _check_can_manage_secret(
         self,
         secret: Secret,
-    ):
+    ) -> None:
         if secret.owner is None:
             # The secret is in State.secrets (otherwise _get_secret would have
             # raised already), so the charm has read access; it just doesn't
@@ -667,7 +669,7 @@ class _MockModelBackend(_ModelBackend):
         description: str | None = None,
         expire: datetime.datetime | None = None,
         rotate: SecretRotate | None = None,
-    ):
+    ) -> None:
         self._check_secrets_available('secret-set')
         secret = self._get_secret(id, label)
         self._check_can_manage_secret(secret)
@@ -693,7 +695,7 @@ class _MockModelBackend(_ModelBackend):
         )
 
     @_hook_command('secret-grant', 'id', 'relation_id', 'unit')
-    def secret_grant(self, id: str, relation_id: int, *, unit: str | None = None):
+    def secret_grant(self, id: str, relation_id: int, *, unit: str | None = None) -> None:
         self._check_secrets_available('secret-grant')
         secret = self._get_secret(id)
         self._check_can_manage_secret(secret)
@@ -707,7 +709,7 @@ class _MockModelBackend(_ModelBackend):
         grants[relation_id] = grants.get(relation_id, frozenset()).union({grantee})
 
     @_hook_command('secret-revoke', 'id', 'relation_id', 'unit')
-    def secret_revoke(self, id: str, relation_id: int, *, unit: str | None = None):
+    def secret_revoke(self, id: str, relation_id: int, *, unit: str | None = None) -> None:
         self._check_secrets_available('secret-revoke')
         secret = self._get_secret(id)
         self._check_can_manage_secret(secret)
@@ -726,7 +728,7 @@ class _MockModelBackend(_ModelBackend):
             del grants[relation_id]
 
     @_hook_command('secret-remove', 'id', 'revision')
-    def secret_remove(self, id: str, *, revision: int | None = None):
+    def secret_remove(self, id: str, *, revision: int | None = None) -> None:
         self._check_secrets_available('secret-remove')
         secret = self._get_secret(id)
         self._check_can_manage_secret(secret)
@@ -779,7 +781,7 @@ class _MockModelBackend(_ModelBackend):
             return relation.remote_app_name
         raise TypeError('relation_remote_app_name: unknown relation type')
 
-    def action_set(self, results: dict[str, Any]):
+    def action_set(self, results: dict[str, Any]) -> None:
         if not self._event._action:
             raise ActionMissingFromContextError(
                 'not in the context of an action event: cannot action-set',
@@ -799,21 +801,21 @@ class _MockModelBackend(_ModelBackend):
         else:
             self._context.action_results = results
 
-    def action_fail(self, message: str = ''):
+    def action_fail(self, message: str = '') -> None:
         if not self._event._action:
             raise ActionMissingFromContextError(
                 'not in the context of an action event: cannot action-fail',
             )
         self._context._action_failure_message = message
 
-    def action_log(self, message: str):
+    def action_log(self, message: str) -> None:
         if not self._event._action:
             raise ActionMissingFromContextError(
                 'not in the context of an action event: cannot action-log',
             )
         self._context.action_logs.append(message)
 
-    def action_get(self):
+    def action_get(self) -> Mapping[str, AnyJson]:
         action = self._event._action
         if not action:
             raise ActionMissingFromContextError(
@@ -825,7 +827,7 @@ class _MockModelBackend(_ModelBackend):
         return params
 
     @_hook_command('storage-add', 'name', 'count')
-    def storage_add(self, name: str, count: int = 1):
+    def storage_add(self, name: str, count: int = 1) -> None:
         if not isinstance(count, int) or isinstance(count, bool):
             raise TypeError(
                 f'storage count must be integer, got: {count} ({type(count)})',
@@ -1041,7 +1043,7 @@ class _MockPebbleClient(_TestingPebbleClient):
         self._update_state_notices()
         return result
 
-    def _update_state_notices(self):
+    def _update_state_notices(self) -> None:
         """Copy any new or changed notices into the state."""
         notices = [
             Notice(
@@ -1061,7 +1063,7 @@ class _MockPebbleClient(_TestingPebbleClient):
         ]
         object.__setattr__(self._container, 'notices', notices)
 
-    def _update_state_check_infos(self):
+    def _update_state_check_infos(self) -> None:
         """Copy any new or changed check infos into the state."""
         infos: set[CheckInfo] = set()
         for info in self._check_infos.values():
@@ -1082,7 +1084,7 @@ class _MockPebbleClient(_TestingPebbleClient):
             infos.add(check_info)
         object.__setattr__(self._container, 'check_infos', frozenset(infos))
 
-    def replan_services(self, timeout: float = 30.0, delay: float = 0.1):
+    def replan_services(self, timeout: float = 30.0, delay: float = 0.1) -> None:
         super().replan_services(timeout=timeout, delay=delay)
         self._update_state_check_infos()
 
@@ -1092,7 +1094,7 @@ class _MockPebbleClient(_TestingPebbleClient):
         layer: str | pebble.LayerDict | pebble.Layer,
         *,
         combine: bool = False,
-    ):
+    ) -> None:
         super().add_layer(label, layer, combine=combine)
         self._update_state_check_infos()
 
@@ -1172,7 +1174,7 @@ class _MockPebbleClient(_TestingPebbleClient):
         encoding: str | None = 'utf-8',
         combine_stderr: bool = False,
         **kwargs: Any,
-    ):
+    ) -> pebble.ExecProcess[Any]:
         handler = self._find_exec_handler(command)
         if not handler:
             raise ExecError(
@@ -1233,7 +1235,7 @@ class _MockPebbleClient(_TestingPebbleClient):
             ),
         )
 
-    def _check_connection(self):
+    def _check_connection(self) -> None:
         if not self._container.can_connect:
             msg = (
                 f'Cannot connect to Pebble; did you forget to set '

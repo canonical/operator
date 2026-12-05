@@ -178,6 +178,19 @@ select = [
     "FA",
     # flake8-type-checking
     "TC",
+    # flake8-print
+    "print",  # T201
+    # pygrep-hooks
+    "blanket-noqa",  # PGH004
+    # tryceratops
+    "useless-try-except",  # TRY203
+    # flake8-pytest-style
+    "pytest-assert-in-except",  # PT017
+    # flake8-annotations
+    "missing-return-type-public-function",  # ANN201
+    "missing-return-type-private-function",  # ANN202
+    # flake8-blind-except
+    "blind-except",  # BLE001
 ]
 ignore = [
     "typing-only-first-party-import",  # TC001
@@ -225,10 +238,28 @@ exclude = ["tracing/ops_tracing/vendor/*"]
     # Tests check round-tripped exact-literal config values; pytest.approx
     # isn't appropriate here.
     "float-equality-comparison",  # RUF069
+
+    "print",  # T201
+
+    "missing-return-type-public-function",  # ANN201
+    "missing-return-type-private-function",  # ANN202
 ]
 "testing/tests/*" = [
     # All documentation linting.
     "D",
+
+    "print",  # T201
+
+    "missing-return-type-public-function",  # ANN201
+    "missing-return-type-private-function",  # ANN202
+]
+".github/**/test_*.py" = [
+    "missing-return-type-public-function",  # ANN201
+    "missing-return-type-private-function",  # ANN202
+]
+# Release and CI scripts are command-line tools: printing is their output.
+".github/*" = [
+    "print",  # T201
 ]
 "testing/src/scenario/_charmcraft_extensions.py" = [
     "line-too-long",  # E501: Auto-generated file; long description strings are unavoidable.
@@ -240,6 +271,15 @@ exclude = ["tracing/ops_tracing/vendor/*"]
     # `µ` (MICRO SIGN) rather than `μ` (GREEK SMALL LETTER MU).
     "ambiguous-unicode-character-string",  # RUF001
     "ambiguous-unicode-character-docstring",  # RUF002
+]
+"ops/framework.py" = [
+    "print",  # T201: The debugger's welcome message goes straight to the terminal.
+]
+"ops/log.py" = [
+    "print",  # T201: An uncaught exception is reported on stderr as well as logged.
+]
+"test/test_pebble.py" = [
+    "pytest-assert-in-except",  # PT017: Parametrised cases expect an error or none.
 ]
 "ops/__init__.py" = [
     "non-empty-init-module",  # RUF067: Wraps main() and imports ops_tracing at the bottom.
