@@ -1550,7 +1550,6 @@ xdist = [{ name = "pytest-xdist", specifier = "~=3.6" }]
 
 [[package]]
 name = "ops-scenario"
-version = "7.23.7.dev0"
 source = { editable = "testing" }
 dependencies = [
     { name = "ops" },
