@@ -1002,6 +1002,7 @@ def test_secret_events(request: pytest.FixtureRequest):
         def on_secret_rotate(self, event: ops.SecretRotateEvent):
             assert event.secret.id == 'secret:rotate'
             assert event.secret.label == 'rot'
+            assert event.secret is event.secret
             self.seen.append(type(event).__name__)
 
         def on_secret_remove(self, event: ops.SecretRemoveEvent):
@@ -1055,6 +1056,35 @@ def test_secret_event_remove_revision(
     assert fake_script.calls(True) == [
         ['secret-remove', secret_id, '--revision', str(revision)],
     ]
+
+
+@pytest.mark.parametrize('read', ['peek', 'refresh'])
+def test_secret_event_set_info_label_not_sent_on_later_reads(
+    request: pytest.FixtureRequest, fake_script: FakeScript, read: str
+):
+    class MyCharm(ops.CharmBase):
+        def __init__(self, framework: ops.Framework):
+            super().__init__(framework)
+            self.framework.observe(self.on.secret_rotate, self.on_secret_rotate)
+
+        def on_secret_rotate(self, event: ops.SecretRotateEvent):
+            event.secret.set_info(label='new-label')
+            if read == 'peek':
+                event.secret.peek_content()
+            else:
+                event.secret.get_content(refresh=True)
+
+    framework = create_framework(request)
+    charm = MyCharm(framework)
+    fake_script.write('secret-set', 'exit 0')
+    fake_script.write('secret-get', """echo '{"foo": "bar"}'""")
+    fake_script.write('secret-info-get', """echo '{"x": {"label": "old-label", "revision": 1}}'""")
+    secret_id = 'secret:rotate'
+
+    charm.on.secret_rotate.emit(secret_id, 'old-label')
+
+    # The last call is the read after the relabel.
+    assert fake_script.calls(True)[-1] == ['secret-get', '--format=json', secret_id, f'--{read}']
 
 
 def test_collect_app_status_leader(request: pytest.FixtureRequest, fake_script: FakeScript):

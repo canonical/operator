@@ -482,6 +482,28 @@ def test_set_info_label_kept_after_read_in_same_hook(read: str):
     assert output.get_secret(id=secret.id).label == 'new-label'
 
 
+@pytest.mark.parametrize('read', ('peek', 'refresh'))
+def test_event_secret_set_info_label_kept_after_read(read: str):
+    class SecretCharm(ops.CharmBase):
+        def __init__(self, framework: ops.Framework):
+            super().__init__(framework)
+            framework.observe(self.on.secret_rotate, self._on_secret_rotate)
+
+        def _on_secret_rotate(self, event: ops.SecretRotateEvent):
+            event.secret.set_info(label='new-label')
+            assert event.secret.label == 'new-label'
+            if read == 'peek':
+                event.secret.peek_content()
+            else:
+                event.secret.get_content(refresh=True)
+
+    secret = Secret({'a': 'b'}, owner='app', label='old-label')
+    ctx = Context(SecretCharm, meta={'name': 'local'})
+    output = ctx.run(ctx.on.secret_rotate(secret), State(leader=True, secrets={secret}))
+
+    assert output.get_secret(id=secret.id).label == 'new-label'
+
+
 @pytest.mark.parametrize('leader', (True, False))
 def test_grant_after_add(leader: bool):
     class GrantingCharm(ops.CharmBase):
