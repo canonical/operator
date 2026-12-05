@@ -361,7 +361,9 @@ class _Main:
     ):
         return _main.main(charm_class=charm_class, use_juju_for_storage=use_juju_for_storage)
 
-    def main(self, charm_class: type[charm.CharmBase], use_juju_for_storage: bool | None = None):
+    def main(
+        self, charm_class: type[charm.CharmBase], use_juju_for_storage: bool | None = None
+    ) -> None:
         return _legacy_main.main(
             charm_class=charm_class, use_juju_for_storage=use_juju_for_storage
         )

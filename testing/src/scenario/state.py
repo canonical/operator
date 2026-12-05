@@ -14,7 +14,7 @@ import random
 import re
 import string
 import warnings
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from enum import Enum
 from itertools import chain
 from typing import (
@@ -307,7 +307,7 @@ class ProxyConfig:
         )
 
 
-def _generate_secret_id():
+def _generate_secret_id() -> str:
     # This doesn't account for collisions, but the odds are so low that it
     # should not be possible in any realistic test run.
     secret_id = ''.join(random.choice(string.ascii_lowercase + string.digits) for _ in range(20))  # ruff: ignore[suspicious-non-cryptographic-random-usage]
@@ -436,11 +436,11 @@ class Secret:
                 f'Secret.{name} should be dict[str, str]; found non-string key(s)/value(s): {bad}',
             )
 
-    def _set_label(self, label: str):
+    def _set_label(self, label: str) -> None:
         # bypass frozen dataclass
         object.__setattr__(self, 'label', label)
 
-    def _track_latest_revision(self):
+    def _track_latest_revision(self) -> None:
         """Set the current revision to the tracked revision."""
         # bypass frozen dataclass
         object.__setattr__(self, '_tracked_revision', self._latest_revision)
@@ -454,7 +454,7 @@ class Secret:
         expire: datetime.datetime | None = None,
         rotate: SecretRotate | None = None,
         new_revision: bool = False,
-    ):
+    ) -> None:
         """Update the metadata, and the content if a new revision is being created."""
         # bypass frozen dataclass
         if new_revision:
@@ -473,7 +473,7 @@ class Secret:
             object.__setattr__(self, 'rotate', rotate)
 
 
-def _to_python_attr(s: str):
+def _to_python_attr(s: str) -> str:
     """Translate a Juju metadata name (which may contain hyphens) into attribute form.
 
     This is **lossy** — calling it on an already-hyphen-free name discards no
@@ -524,7 +524,7 @@ _NAME_RULES: dict[str, tuple[re.Pattern[str], str]] = {
 _K8S_CONTAINER_NAME_MAX_LENGTH = 63
 
 
-def _check_name(name: str, kind: str):
+def _check_name(name: str, kind: str) -> None:
     pattern, requirements = _NAME_RULES[kind]
     if not pattern.match(name):
         raise StateValidationError(
@@ -548,12 +548,12 @@ class Address:
     """The CIDR of the address in :attr:`value`."""
 
     @property
-    def address(self):
+    def address(self) -> str:
         """A deprecated alias for :attr:`value`."""
         return self.value
 
     @address.setter
-    def address(self, value: str):
+    def address(self, value: str) -> None:
         object.__setattr__(self, 'value', value)
 
 
@@ -575,7 +575,7 @@ class BindAddress:
         # Stored as list for backwards compatibility.
         object.__setattr__(self, 'addresses', list(self.addresses))
 
-    def _hook_tool_output_fmt(self):
+    def _hook_tool_output_fmt(self) -> dict[str, str | list[dict[str, Any]]]:
         """Dumps itself to dict in the same format the hook command would."""
         dct = {
             'interface-name': self.interface_name,
@@ -638,7 +638,9 @@ class Network:
     def __hash__(self) -> int:
         return hash(self.binding_name)
 
-    def _hook_tool_output_fmt(self):
+    def _hook_tool_output_fmt(
+        self,
+    ) -> dict[str, list[dict[str, str | list[dict[str, Any]]]] | Sequence[str]]:
         # dumps itself to dict in the same format the hook command would
         return {
             'bind-addresses': [ba._hook_tool_output_fmt() for ba in self.bind_addresses],
@@ -650,7 +652,7 @@ class Network:
 _next_relation_id_counter = 1
 
 
-def _next_relation_id(*, update: bool = True):
+def _next_relation_id(*, update: bool = True) -> int:
     """Get the ID the next relation to be created will get.
 
     Pass update=False if you're only inspecting it.
@@ -739,7 +741,7 @@ class RelationBase:
         raise AttributeError('use .id instead of .relation_id')
 
     @property
-    def _databags(self):
+    def _databags(self) -> Generator[RawDataBagContents]:
         """All databags in this relation."""
         yield self.local_app_data
         yield self.local_unit_data
@@ -776,7 +778,7 @@ class RelationBase:
     def __hash__(self) -> int:
         return hash(self.id)
 
-    def _validate_databag(self, databag: Mapping[str, str]):
+    def _validate_databag(self, databag: Mapping[str, str]) -> None:
         if not isinstance(databag, dict):
             raise StateValidationError(
                 f'all databags should be dicts, not {type(databag)}',
@@ -831,7 +833,7 @@ class Relation(RelationBase):
         return self.remote_units_data[unit_id]
 
     @property
-    def _databags(self):  # type: ignore
+    def _databags(self) -> Generator[RawDataBagContents]:
         """All databags in this relation."""
         yield self.local_app_data
         yield self.local_unit_data
@@ -875,7 +877,7 @@ class SubordinateRelation(RelationBase):
         return self.remote_unit_data
 
     @property
-    def _databags(self):
+    def _databags(self) -> Generator[RawDataBagContents]:
         """All databags in this relation."""
         yield self.local_app_data
         yield self.local_unit_data
@@ -910,7 +912,7 @@ class PeerRelation(RelationBase):
         return hash(self.id)
 
     @property
-    def _databags(self):  # type: ignore
+    def _databags(self) -> Generator[RawDataBagContents]:
         """All databags in this relation."""
         yield self.local_app_data
         yield self.local_unit_data
@@ -926,7 +928,7 @@ class PeerRelation(RelationBase):
         return self.peers_data[unit_id]
 
 
-def _random_model_name():
+def _random_model_name() -> str:
     space = string.ascii_letters + string.digits
     return ''.join(random.choice(space) for _ in range(20))  # ruff: ignore[suspicious-non-cryptographic-random-usage]
 
@@ -1008,7 +1010,7 @@ class Model:
 _CHANGE_IDS = 0
 
 
-def _generate_new_change_id():
+def _generate_new_change_id() -> int:
     global _CHANGE_IDS
     _CHANGE_IDS += 1  # type: ignore
     logger.info(
@@ -1080,14 +1082,14 @@ class Mount:
     """The content to provide when the charm does :meth:`ops.Container.pull`."""
 
 
-def _now_utc():
+def _now_utc() -> datetime.datetime:
     return datetime.datetime.now(tz=datetime.timezone.utc)
 
 
 _next_notice_id_counter = 1
 
 
-def _next_notice_id(*, update: bool = True):
+def _next_notice_id(*, update: bool = True) -> str:
     """Get the ID the next Pebble notice to be created will get.
 
     Pass update=False if you're only inspecting it.
@@ -1823,7 +1825,7 @@ def _port_from_ops(port: ops.Port) -> Port:
 _next_storage_index_counter = 0  # storage indices start at 0
 
 
-def _next_storage_index(*, update: bool = True):
+def _next_storage_index(*, update: bool = True) -> int:
     """Get the index (used to be called ID) the next Storage to be created will get.
 
     Pass update=False if you're only inspecting it.
@@ -2015,7 +2017,7 @@ class State:
         object.__setattr__(self, 'resources', frozenset(resources))
         object.__setattr__(self, 'stored_states', frozenset(stored_states))
 
-    def _update_workload_version(self, new_workload_version: str):
+    def _update_workload_version(self, new_workload_version: str) -> None:
         """Update the current app version and record the previous one."""
         # We don't keep a full history because we don't expect the app version to change more
         # than once per hook.
@@ -2027,18 +2029,18 @@ class State:
         self,
         new_status: _EntityStatus,
         is_app: bool = False,
-    ):
+    ) -> None:
         """Update the current app/unit status."""
         name = 'app_status' if is_app else 'unit_status'
         # bypass frozen dataclass
         object.__setattr__(self, name, new_status)
 
-    def _update_opened_ports(self, new_ports: frozenset[Port]):
+    def _update_opened_ports(self, new_ports: frozenset[Port]) -> None:
         """Update the current opened ports."""
         # bypass frozen dataclass
         object.__setattr__(self, 'opened_ports', new_ports)
 
-    def _update_secrets(self, new_secrets: frozenset[Secret]):
+    def _update_secrets(self, new_secrets: frozenset[Secret]) -> None:
         """Update the current secrets."""
         # bypass frozen dataclass
         object.__setattr__(self, 'secrets', new_secrets)
@@ -2233,7 +2235,7 @@ class State:
         )
 
 
-def _is_valid_charmcraft_25_metadata(meta: dict[str, Any]):
+def _is_valid_charmcraft_25_metadata(meta: dict[str, Any]) -> bool:
     # Check whether this dict has the expected mandatory metadata fields according to the
     # charmcraft >2.5 charmcraft.yaml schema
     if (config_type := meta.get('type')) != 'charm':
@@ -2465,7 +2467,7 @@ class DeferredEvent:
     # which is not available here. For the ops classes, it's complex to create
     # them because they need a Handle.
     @property
-    def name(self):
+    def name(self) -> str:
         """A comparable name for the event."""
         return self.handle_path.split('/')[-1].split('[')[0]
 
@@ -2837,7 +2839,7 @@ _Event = Event
 _next_action_id_counter = 1
 
 
-def _next_action_id(*, update: bool = True):
+def _next_action_id(*, update: bool = True) -> str:
     """Get the ID the next action to be created will get.
 
     Pass update=False if you're only inspecting it.

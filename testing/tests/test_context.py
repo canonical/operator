@@ -194,7 +194,7 @@ def test_wrapped_ctx_exit_called_once_on_happy_path():
             call_count += 1
             return original_exit(*args)
 
-        mgr._wrapped_ctx.__exit__ = counting_exit  # type: ignore[method-assign]
+        mgr._wrapped_ctx.__exit__ = counting_exit
         mgr.run()
         assert call_count == 1
     assert call_count == 1
