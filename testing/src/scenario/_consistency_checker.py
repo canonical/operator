@@ -28,7 +28,8 @@ from collections.abc import Callable, Hashable, Iterable, Sequence
 from numbers import Number
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
-from ops import JujuVersion, pebble
+from ops import ActionMeta, JujuVersion, pebble
+from ops.charm import _default_additional_properties
 
 from . import _juju_unit_settings
 from ._runtime import logger as scenario_logger
@@ -360,7 +361,14 @@ def _check_action_param_types(
     }
     expected_param_type: dict[str, Any] = {}
     action_spec = cast('dict[str, Any]', actions[action.name] or {})
-    action_params = cast('dict[str, dict[str, Any]]', action_spec.get('params', {}))
+    action_meta = ActionMeta(action.name, action_spec)
+    # The default for additionalProperties depends on the Juju version the test
+    # runs under, not on the test runner's JUJU_VERSION. ActionMeta reads its
+    # default from the environment, so the checker derives the default separately.
+    additional_properties = action_spec.get(
+        'additionalProperties', _default_additional_properties(juju_version)
+    )
+    action_params = cast('dict[str, dict[str, Any]]', action_meta.parameters)
     for par_name, par_spec in action_params.items():
         value = par_spec.get('type')
         if not value:
@@ -380,24 +388,12 @@ def _check_action_param_types(
                 f'Cannot consistency-check.',
             )
 
-    # The default in Juju 4 is False. The default in earlier Juju versions is True.
-    declared_additional_properties = action_spec.get('additionalProperties')
-    if declared_additional_properties is None:
-        additional_properties = juju_version < '4.0.0'
-    else:
-        additional_properties = declared_additional_properties
     for provided_param_name, provided_param_value in action.params.items():
         if provided_param_name not in action_params:
             if not additional_properties:
                 errors.append(
                     f'param {provided_param_name} is not a valid parameter for {action.name}: '
                     'missing from action specification',
-                )
-            elif declared_additional_properties is None:
-                warnings.append(
-                    f'param {provided_param_name} is not declared for {action.name}. Juju '
-                    'accepts it only because `additionalProperties` is not set, and Juju 4 '
-                    'will reject it. Set `additionalProperties` in the action specification.',
                 )
             continue
         expected_type = expected_param_type.get(provided_param_name)
@@ -410,10 +406,14 @@ def _check_action_param_types(
                     f'type={declared_type}',
                 )
             continue
-        if not isinstance(provided_param_value, expected_type):
+        # bool is a subclass of int, but JSON Schema's integer and number
+        # don't accept a boolean.
+        if not isinstance(provided_param_value, expected_type) or (
+            isinstance(provided_param_value, bool) and bool not in expected_type
+        ):
             expected = ' or '.join(t.__name__ for t in expected_type)
             errors.append(
-                f'param {provided_param_name} is of type {type(provided_param_value)}: '
+                f'param {provided_param_name} is of type {type(provided_param_value).__name__}: '
                 f'expecting {expected}',
             )
 
@@ -455,6 +455,29 @@ def _is_secret_identifier(value: str | int | float | bool) -> bool:
     return bool(re.match(r'secret:[0-9a-z]{20}$', str(value)))
 
 
+def _config_value_has_type(value: object, type_name: str) -> bool:
+    """Report whether a charm can get this value for a config option of this type.
+
+    The rules match what a charm gets from Juju: an ``int`` option doesn't
+    accept a bool (although ``bool`` is a subclass of ``int`` in Python), and
+    a ``float`` option accepts an int. A ``secret`` option only needs to be a
+    string here; whether it is a valid secret URI is checked separately.
+
+    Raises:
+        ValueError: if ``type_name`` is not a Juju config option type.
+    """
+    # https://github.com/juju/schema/blob/v1.2.0/numeric.go
+    if type_name == 'boolean':
+        return isinstance(value, bool)
+    if type_name in ('string', 'secret'):
+        return isinstance(value, str)
+    if type_name == 'int':
+        return isinstance(value, int) and not isinstance(value, bool)
+    if type_name == 'float':
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    raise ValueError(f'unknown config option type {type_name!r}')
+
+
 def check_config_consistency(
     *,
     state: State,
@@ -475,38 +498,26 @@ def check_config_consistency(
             )
             continue
 
-        converters = {
-            'string': str,
-            'int': int,
-            'float': float,
-            'boolean': bool,
-        }
-        if juju_version >= '3.4':
-            converters['secret'] = str
-
-        validators = {
-            'secret': _is_secret_identifier,
-        }
-
         expected_type_name = meta_config[key].get('type', None)
         if not expected_type_name:
             errors.append(f"config.yaml invalid; option {key!r} has no 'type'.")
             continue
-        validator = validators.get(expected_type_name)
 
-        expected_type = converters.get(expected_type_name)
-        if not expected_type:
+        known_types = {'string', 'int', 'float', 'boolean'}
+        if juju_version >= '3.4':
+            known_types.add('secret')
+        if expected_type_name not in known_types:
             errors.append(
                 f"config invalid for option {key!r}: 'type' {expected_type_name} unknown",
             )
 
-        elif not isinstance(value, expected_type):
+        elif not _config_value_has_type(value, expected_type_name):
             errors.append(
-                f'config invalid; option {key!r} should be of type {expected_type} '
-                f'but is of type {type(value)}.',
+                f'config invalid; option {key!r} should be of type {expected_type_name} '
+                f'but is of type {type(value).__name__}.',
             )
 
-        elif validator and not validator(value):
+        elif expected_type_name == 'secret' and not _is_secret_identifier(value):
             errors.append(
                 f'config invalid: option {key!r} value {value!r} is not valid.',
             )
