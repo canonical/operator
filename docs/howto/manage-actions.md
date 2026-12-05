@@ -122,6 +122,26 @@ See more:
 - [](ops.ActionEvent.set_results)
 - [](ops.ActionEvent.log)
 
+### Check leadership if the action changes application data
+
+An action runs only on the unit or units that the Juju user names in `juju run`, such as `myapp/0` or `myapp/leader`. It doesn't run on every unit of the application, so most action handlers don't need to check leadership.
+
+If the handler changes something that only the leader can change, such as application relation data, an application-owned secret, or the application status, check `self.unit.is_leader()` and fail the action on other units. Keep the check even if you tell users to run the action on `myapp/leader`. Juju resolves `myapp/leader` to a unit when the action is queued, not when it runs, so if leadership changes in between, the action runs on a unit that's no longer the leader. For example:
+
+```python
+def _on_rotate_password_action(self, event: ops.ActionEvent):
+    """Handle the rotate-password action."""
+    if not self.unit.is_leader():
+        event.fail(
+            f'Run this action on the leader unit: juju run {self.app.name}/leader rotate-password'
+        )
+        return
+    secret = self.model.get_secret(label='admin-password')
+    secret.set_content({'password': self._generate_password()})
+```
+
+See more: [](ops.Unit.is_leader)
+
 ### Record the ID of an action task
 
 When a unique ID is needed for the action task - for example, for logging or creating temporary files, use the `.id` attribute of the action event. For example:
