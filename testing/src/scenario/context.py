@@ -16,10 +16,10 @@ import shutil
 import sys
 import tempfile
 import weakref
-from collections.abc import Callable, Mapping
-from contextlib import contextmanager
+from collections.abc import Callable, Generator, Mapping
+from contextlib import AbstractContextManager, contextmanager
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, Generic
+from typing import TYPE_CHECKING, Any, Generic, NoReturn
 
 from typing_extensions import deprecated
 
@@ -164,7 +164,7 @@ class Manager(Generic[CharmType]):
         return self.ops.charm
 
     @property
-    def _runner(self):
+    def _runner(self) -> Callable[[Event, State], AbstractContextManager[Ops[CharmType]]]:
         return self._ctx._run
 
     def __enter__(self):
@@ -234,12 +234,14 @@ class Manager(Generic[CharmType]):
             self._exit_wrapped_ctx(exc_type, exc_val, exc_tb)
 
 
-def _copy_doc(original_func: Callable[..., Any]):
+def _copy_doc(
+    original_func: Callable[..., Any],
+) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """Copy the docstring from `original_func` to the wrapped function."""
 
-    def decorator(wrapper_func: Callable[..., Any]):
+    def decorator(wrapper_func: Callable[..., Any]) -> Callable[..., Any]:
         @functools.wraps(wrapper_func)
-        def wrapped(*args: Any, **kwargs: Any):
+        def wrapped(*args: Any, **kwargs: Any) -> Any:
             return wrapper_func(*args, **kwargs)
 
         wrapped.__doc__ = original_func.__doc__
@@ -868,7 +870,7 @@ class Context(Generic[CharmType]):
 
     @property
     @deprecated('Use State.from_context to generate a State from charm metadata.', stacklevel=2)
-    def charm_spec(self):
+    def charm_spec(self) -> _CharmSpec[CharmType]:
         """Deprecated property for accessing the Context's charm specification.
 
         The ``_CharmSpec`` class is private and intended for internal use only.
@@ -879,11 +881,11 @@ class Context(Generic[CharmType]):
         """
         return self._charm_spec
 
-    def _set_output_state(self, output_state: State):
+    def _set_output_state(self, output_state: State) -> None:
         """Hook for Runtime to set the output state."""
         self._output_state = output_state
 
-    def _get_container_root(self, container_name: str):
+    def _get_container_root(self, container_name: str) -> pathlib.Path:
         """Get the path to a tempdir where this container's simulated root will live."""
         return self._tmp_path / 'containers' / container_name
 
@@ -894,7 +896,7 @@ class Context(Generic[CharmType]):
         storage_root.mkdir(parents=True, exist_ok=True)
         return storage_root
 
-    def _record_status(self, state: State, is_app: bool):
+    def _record_status(self, state: State, is_app: bool) -> None:
         """Record the previous status before a status change."""
         if is_app:
             self.app_status_history.append(state.app_status)
@@ -936,7 +938,7 @@ class Context(Generic[CharmType]):
         """
         return Manager(self, event, state)
 
-    def run_action(self, action: str, state: State):
+    def run_action(self, action: str, state: State) -> NoReturn:
         """Use `run()` instead.
 
         :private:
@@ -966,7 +968,7 @@ class Context(Generic[CharmType]):
         return self._output_state
 
     @contextmanager
-    def _run(self, event: Event, state: State):
+    def _run(self, event: Event, state: State) -> Generator[Ops[CharmType]]:
         runtime = Runtime(
             app_name=self.app_name,
             charm_spec=self._charm_spec,

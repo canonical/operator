@@ -223,7 +223,7 @@ class Runtime(Generic[CharmType]):
         return typing.cast('type[CharmType]', WrappedCharm)
 
     @contextmanager
-    def _virtual_charm_root(self):
+    def _virtual_charm_root(self) -> Generator[Path]:
         # If we are using runtime on a real charm, we can make some assumptions about the
         # directory structure we are going to find.
         # If we're, say, dynamically defining charm types and doing tests on them, we'll have to

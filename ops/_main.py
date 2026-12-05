@@ -170,7 +170,7 @@ class _Dispatcher:
 
         self._set_name_from_path(self._dispatch_path)
 
-    def run_any_legacy_hook(self):
+    def run_any_legacy_hook(self) -> None:
         """Run any extant legacy hook.
 
         If there is a legacy hook for the current event, run it.
@@ -204,14 +204,14 @@ class _Dispatcher:
         else:
             logger.debug('Legacy %s exited with status 0.', self._dispatch_path)
 
-    def _set_name_from_path(self, path: Path):
+    def _set_name_from_path(self, path: Path) -> None:
         """Sets the name attribute to that which can be inferred from the given path."""
         name = path.name.replace('-', '_')
         if path.parent.name == 'actions':
             name = f'{name}_action'
         self.event_name = name
 
-    def is_restricted_context(self):
+    def is_restricted_context(self) -> bool:
         """Return ``True`` if we are running in a restricted Juju context.
 
         When in a restricted context, most commands (relation-get, config-get,
@@ -330,10 +330,10 @@ class _Manager:
             self.framework.close()
             raise
 
-    def _load_charm_meta(self):
+    def _load_charm_meta(self) -> _charm.CharmMeta:
         return _charm.CharmMeta.from_charm_root(self._charm_root)
 
-    def _setup_root_logging(self):
+    def _setup_root_logging(self) -> None:
         # For actions, there is a communication channel with the user running the
         # action, so we want to send exception details through stderr, rather than
         # only to juju-log as normal.
@@ -344,7 +344,9 @@ class _Manager:
 
         logger.debug('ops %s up and running.', version)
 
-    def _make_storage(self, dispatcher: _Dispatcher):
+    def _make_storage(
+        self, dispatcher: _Dispatcher
+    ) -> _storage.JujuStorage | _storage.SQLiteStorage:
         charm_state_path = self._charm_root / self._charm_state_path
 
         use_juju_for_storage = self._use_juju_for_storage
@@ -383,7 +385,7 @@ class _Manager:
             store = _storage.SQLiteStorage(charm_state_path)
         return store
 
-    def _make_framework(self, dispatcher: _Dispatcher):
+    def _make_framework(self, dispatcher: _Dispatcher) -> _framework.Framework:
         # If we are in a RelationBroken event, we want to know which relation is
         # broken within the model, not only in the event's `.relation` attribute.
         if dispatcher.event_name.endswith('_relation_broken'):
@@ -428,7 +430,7 @@ class _Manager:
         self._saved_breakpointhook = framework.set_breakpointhook()
         return framework
 
-    def _emit(self):
+    def _emit(self) -> None:
         """Emit the event on the charm."""
         # TODO: Remove the collect_metrics check below as soon as the relevant
         #       Juju changes are made. Also adjust the docstring on
@@ -462,7 +464,7 @@ class _Manager:
         # behaviour.
         return _get_event_args(self.charm, bound_event, self._juju_context)
 
-    def _emit_charm_event(self, event_name: str):
+    def _emit_charm_event(self, event_name: str) -> None:
         """Emits a charm event based on a Juju event name.
 
         Args:
@@ -487,15 +489,15 @@ class _Manager:
             logger.debug("Starting root trace with id='%s'.", hex(trace_id)[2:])
         event_to_emit.emit(*args, **kwargs)
 
-    def _commit(self):
+    def _commit(self) -> None:
         """Commit the framework and gracefully teardown."""
         self.framework.commit()
 
-    def _close(self):
+    def _close(self) -> None:
         """Perform any necessary cleanup before the framework is closed."""
         # Provided for child classes - nothing needs to be done in the base.
 
-    def destroy(self):
+    def destroy(self) -> None:
         """Finalise the manager."""
         from . import tracing  # break circular import
 
@@ -505,7 +507,7 @@ class _Manager:
         if tracing:
             tracing._shutdown()
 
-    def run(self):
+    def run(self) -> None:
         """Emit and then commit the framework."""
         try:
             self._emit()
@@ -515,7 +517,7 @@ class _Manager:
             self.framework.close()
 
 
-def main(charm_class: type[_charm.CharmBase], use_juju_for_storage: bool | None = None):
+def main(charm_class: type[_charm.CharmBase], use_juju_for_storage: bool | None = None) -> None:
     """Set up the charm and dispatch the observed event.
 
     See `ops.main() <#ops-main-entry-point>`_ for details.
