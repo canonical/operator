@@ -128,7 +128,7 @@ def _computed_attrs_of_type(obj: object, attr_type: type[_T]) -> Iterator[_T]:
             continue
         try:
             attr = getattr(obj, name)
-        except Exception:  # ruff: ignore[try-except-continue]
+        except Exception:  # ruff: ignore[try-except-continue, blind-except]
             # A getter that raises can't be the event source, so it shouldn't
             # stop the search from reaching one that is.
             continue

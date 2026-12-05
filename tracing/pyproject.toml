@@ -107,7 +107,7 @@ select = [
     # flake8-pytest-style
     "pytest-assert-in-except",  # PT017
     # flake8-annotations
-    "missing-return-type-undocumented-public-function",  # ANN201
+    "missing-return-type-public-function",  # ANN201
     "missing-return-type-private-function",  # ANN202
     # flake8-blind-except
     "blind-except",  # BLE001
@@ -127,7 +127,7 @@ ignore = [
     "D",
     "assert",  # S101
     "print",  # T201
-    "missing-return-type-undocumented-public-function",  # ANN201
+    "missing-return-type-public-function",  # ANN201
     "missing-return-type-private-function",  # ANN202
 ]
 
