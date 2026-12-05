@@ -10,7 +10,6 @@ import pytest
 from scenario import Context, PeerRelation, Relation, State, SubordinateRelation
 from scenario.errors import StateValidationError, UncaughtCharmError
 from scenario.state import (
-    _DEFAULT_JUJU_DATABAG,
     RelationBase,
     _next_relation_id,
 )
@@ -476,19 +475,19 @@ def test_relation_events_no_attrs(
 
 def test_relation_default_unit_data_regular():
     relation = Relation('baz')
-    assert relation.local_unit_data == _DEFAULT_JUJU_DATABAG
-    assert relation.remote_units_data == {0: _DEFAULT_JUJU_DATABAG}
+    assert relation.local_unit_data == {}
+    assert relation.remote_units_data == {0: {}}
 
 
 def test_relation_default_unit_data_sub():
     relation = SubordinateRelation('baz')
-    assert relation.local_unit_data == _DEFAULT_JUJU_DATABAG
-    assert relation.remote_unit_data == _DEFAULT_JUJU_DATABAG
+    assert relation.local_unit_data == {}
+    assert relation.remote_unit_data == {}
 
 
 def test_relation_default_unit_data_peer():
     relation = PeerRelation('baz')
-    assert relation.local_unit_data == _DEFAULT_JUJU_DATABAG
+    assert relation.local_unit_data == {}
 
 
 @pytest.mark.parametrize('evt_name', ('broken', 'created'))
@@ -711,11 +710,11 @@ def test_relation_default_values():
     assert relation.endpoint == endpoint
     assert relation.interface == interface
     assert relation.local_app_data == {}
-    assert relation.local_unit_data == _DEFAULT_JUJU_DATABAG
+    assert relation.local_unit_data == {}
     assert relation.remote_app_name == 'remote'
     assert relation.limit == 1
     assert relation.remote_app_data == {}
-    assert relation.remote_units_data == {0: _DEFAULT_JUJU_DATABAG}
+    assert relation.remote_units_data == {0: {}}
 
 
 def test_subordinate_relation_default_values():
@@ -727,11 +726,11 @@ def test_subordinate_relation_default_values():
     assert relation.endpoint == endpoint
     assert relation.interface == interface
     assert relation.local_app_data == {}
-    assert relation.local_unit_data == _DEFAULT_JUJU_DATABAG
+    assert relation.local_unit_data == {}
     assert relation.remote_app_name == 'remote'
     assert relation.remote_unit_id == 0
     assert relation.remote_app_data == {}
-    assert relation.remote_unit_data == _DEFAULT_JUJU_DATABAG
+    assert relation.remote_unit_data == {}
 
 
 def test_peer_relation_default_values():
@@ -743,7 +742,7 @@ def test_peer_relation_default_values():
     assert relation.endpoint == endpoint
     assert relation.interface == interface
     assert relation.local_app_data == {}
-    assert relation.local_unit_data == _DEFAULT_JUJU_DATABAG
+    assert relation.local_unit_data == {}
     assert relation.peers_data == {}
 
 
@@ -818,7 +817,7 @@ class UnitsCharm(ops.CharmBase):
         seen['units'] = sorted(unit.name for unit in event.relation.units)
         # ops keeps a departing remote unit's data readable, but not a peer's.
         if event.unit is not None and event.unit in event.relation.data:
-            seen['departing_data'] = dict(event.relation.data[event.unit])
+            seen['departing_data'] = event.relation.data[event.unit]['k']
         other = self.model.get_relation('other')
         if other is not None:
             seen['other_units'] = sorted(unit.name for unit in other.units)
@@ -848,7 +847,7 @@ def test_relation_departed_does_not_list_the_departing_unit():
     )
     assert UnitsCharm.seen == {
         'units': ['remote/0'],
-        'departing_data': {'k': 'b'},
+        'departing_data': 'b',
         # Other relations are not affected.
         'other_units': ['remote/0', 'remote/1'],
     }
@@ -923,7 +922,7 @@ def test_subordinate_relation_lists_no_units_when_the_principal_leaves(event_nam
     ctx = Context(UnitsCharm, meta=_UNITS_META)
     if event_name == 'departed':
         event = ctx.on.relation_departed(rel, remote_unit=0, departing_unit=0)
-        expected = {'units': [], 'departing_data': {'k': 'a'}, 'other_units': ['remote/0']}
+        expected = {'units': [], 'departing_data': 'a', 'other_units': ['remote/0']}
     else:
         event = ctx.on.relation_broken(rel)
         expected = {'units': [], 'other_units': ['remote/0']}
