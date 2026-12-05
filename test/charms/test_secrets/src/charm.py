@@ -123,7 +123,7 @@ class SecretsCharm(ops.CharmBase):
                 secretid = self.model.get_secret(label=secretlabel).get_info().id
             result['secretid'] = secretid
             result['after'] = self._snapshot(secretid)
-        except Exception as e:
+        except Exception as e:  # ruff: ignore[blind-except]  # Report any error as a failure.
             event.fail(str(e))
             return
 

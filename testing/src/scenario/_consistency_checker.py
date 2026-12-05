@@ -44,7 +44,7 @@ from .state import (
 )
 
 if TYPE_CHECKING:  # pragma: no cover
-    from .state import Event, State
+    from .state import Event, RelationBase, State
 
 logger = scenario_logger.getChild('consistency_checker')
 
@@ -66,7 +66,7 @@ def check_consistency(
     charm_spec: _CharmSpec[Any],
     juju_version: str,
     unit_id: int,
-):
+) -> None:
     """Validate the combination of a state, event, charm spec, Juju version, and unit.
 
     When invoked, it performs a series of checks that validate that the state is
@@ -221,7 +221,7 @@ def _check_relation_event(
     state: State,
     errors: list[str],
     warnings: list[str],
-):
+) -> None:
     if not event._relation:
         errors.append(
             'cannot construct a relation event without the relation instance. Please pass one.',
@@ -247,7 +247,7 @@ def _check_workload_event(
     state: State,
     errors: list[str],
     warnings: list[str],
-):
+) -> None:
     if not event._container:
         errors.append(
             'cannot construct a workload event without the container instance. Please pass one.',
@@ -284,7 +284,7 @@ def _check_action_event(
     juju_version: JujuVersion,
     errors: list[str],
     warnings: list[str],
-):
+) -> None:
     action = event._action
     if not action:
         errors.append(
@@ -313,7 +313,7 @@ def _check_storage_event(
     state: State,
     errors: list[str],
     warnings: list[str],
-):
+) -> None:
     storage = event._storage
     meta = charm_spec.meta
 
@@ -346,7 +346,7 @@ def _check_action_param_types(
     juju_version: JujuVersion,
     errors: list[str],
     warnings: list[str],
-):
+) -> None:
     actions = charm_spec.actions
     if not actions:
         return
@@ -610,7 +610,7 @@ def check_relation_consistency(
     peer_relations_meta = charm_spec.meta.get('peers', {}).items()
     all_relations_meta = charm_spec.get_all_relations()
 
-    def _get_relations(r: str):
+    def _get_relations(r: str) -> tuple[RelationBase, ...]:
         try:
             return state.get_relations(r)
         except ValueError:

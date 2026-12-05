@@ -2239,7 +2239,7 @@ def _has_fileno(f: Any) -> bool:
     try:
         f.fileno()
         return True
-    except Exception:
+    except Exception:  # ruff: ignore[blind-except]
         # Some types define a fileno method that raises io.UnsupportedOperation,
         # but just catching all exceptions here won't hurt.
         return False

@@ -162,7 +162,7 @@ class Tracing(ops.Object):
             else:
                 self._certificate_transfer = None
 
-    def _reconcile(self, _event: ops.EventBase):
+    def _reconcile(self, _event: ops.EventBase) -> None:
         dst = self._get_destination()
         ops.tracing.set_destination(url=dst.url, ca=dst.ca)
 
