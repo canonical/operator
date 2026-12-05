@@ -3,7 +3,7 @@ name: Charmcraft Profile Tests
 # Checks that a charm freshly made with `charmcraft init` passes its own unit,
 # lint and static checks with ops and ops.testing from this branch, for each
 # profile. propose-release starts it on the release branch, and it also runs
-# once a month.
+# once a month, opening an issue if the scheduled run fails.
 
 on:
   schedule:
@@ -88,3 +88,14 @@ jobs:
       - name: Run the charm's static tests
         if: ${{ steps.has-static.outputs.static_exists == 'true' }}
         run: tox -vve static
+
+  open-issue-on-failure-if-scheduled:
+    if: ${{ failure() && github.event_name == 'schedule' }}
+    needs: [build-wheels, charmcraft-profile-tests]
+    permissions:
+      issues: write
+      actions: read  # for ai-failure-enrich.yaml
+    secrets:
+      # For ai-failure-enrich.yaml -- can only be read in the ai-failure-triage environment.
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+    uses: $/.github/workflows/notify-scheduled-failure.yaml
