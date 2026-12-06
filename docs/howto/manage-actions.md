@@ -122,6 +122,18 @@ See more:
 - [](ops.ActionEvent.set_results)
 - [](ops.ActionEvent.log)
 
+### Know what happens if the handler raises an exception
+
+If the action handler raises an exception that it doesn't catch, or the charm exits with a non-zero exit code, Juju marks the action as failed. This happens whether or not the handler called `event.fail()` or `event.set_results()`:
+
+- The status of the action task is `failed`, and its message is `exit status N`, where N is the exit code. For an uncaught exception, N is 1. This message replaces any message that the handler passed to `event.fail()`.
+- Results that the handler set before the error are kept. Juju also adds the exit code as the `return-code` result.
+- Anything that the charm wrote to standard output or standard error is in the `stdout` and `stderr` results. For an uncaught exception, Ops writes a line to standard error that names the exception, and the full traceback is in `juju debug-log`.
+- Messages that the handler sent with `event.log()` are kept.
+- The unit doesn't go into an error state, unlike when the handler for a hook event raises an exception.
+
+To give the user a clear message, catch the errors that you expect, call `event.fail()` with a message that explains the problem, and return.
+
 ### Record the ID of an action task
 
 When a unique ID is needed for the action task - for example, for logging or creating temporary files, use the `.id` attribute of the action event. For example:
