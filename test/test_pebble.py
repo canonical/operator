@@ -1754,7 +1754,7 @@ class TestMultipartParser:
                 if not test.error:
                     pytest.fail(f'unexpected error: {err}')
                     break
-                assert test.error == str(err)
+                assert test.error == str(err)  # ruff: ignore[pytest-assert-in-except]
             else:
                 if test.error:
                     pytest.fail(f'missing expected error: {test.error!r}')

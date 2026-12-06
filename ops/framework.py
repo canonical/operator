@@ -1085,7 +1085,8 @@ class Framework(Object):
         """Present the welcome message (only once!) when using debugger functionality."""
         if not self._breakpoint_welcomed:
             self._breakpoint_welcomed = True
-            print(_BREAKPOINT_WELCOME_MESSAGE, file=sys.stderr, end='')
+            # The welcome message goes straight to the terminal.
+            print(_BREAKPOINT_WELCOME_MESSAGE, file=sys.stderr, end='')  # ruff: ignore[print]
 
     def breakpoint(self, name: str | None = None) -> None:
         """Add breakpoint, optionally named, at the place where this method is called.
