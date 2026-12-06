@@ -5,9 +5,9 @@ Deferring an event is a common pattern, and when used appropriately is a conveni
 
 ## When a deferred handler runs again
 
-Calling `defer()` puts the handler and its event into a queue. The queue runs the next time the charm runs: for any Juju event (other than metric events) or an action. Each deferred handler runs before the handlers for that new event, and starts again from the top of the handler method, not from where `defer()` was called. Only the handlers that called `defer()` run again, not every handler that observes the event.
+Calling `defer()` puts the handler and its event into a queue. The queue runs the next time the charm runs, whether that's for a Juju event (other than metric events) or an action. Each deferred handler runs before the handlers for that new event, and starts again from the top of the handler method, not from where `defer()` was called. Only the handlers that called `defer()` run again, not every handler that observes the event.
 
-The event that triggered the handler doesn't need to happen again, and custom events emitted by a charm library are deferred and re-emitted in the same way as Juju events. If the handler calls `defer()` again, it goes back into the queue for the next time the charm runs, rather than running again straight away. For the details, see [](ops.EventBase.defer).
+The event that triggered the handler doesn't need to happen again, and custom events emitted by a charm library are deferred and re-emitted in the same way as Juju events, as long as the charm creates the library object every time it runs. If the handler calls `defer()` again, it stays in the queue until the next time the charm runs, rather than running again straight away. For the details, see [](ops.EventBase.defer).
 
 ## Good: retrying on temporary failure
 
