@@ -342,7 +342,8 @@ def test_action_set_relation_data_value(mycharm: type[CharmBase]):
             return
         relation = charm.model.get_relation('db')
         assert relation is not None
-        evt.set_results({'remote': relation.data[relation.app]})
+        evt.set_results({'local': relation.data[charm.app]})
+        relation.data[charm.app]['k'] = 'changed'
 
     mycharm._evt_handler = handle_evt  # type: ignore
 
@@ -351,9 +352,9 @@ def test_action_set_relation_data_value(mycharm: type[CharmBase]):
         meta={'name': 'foo', 'requires': {'db': {'interface': 'db'}}},
         actions={'foo': {}},
     )
-    relation = Relation('db', remote_app_data={'k': 'v'})
-    ctx.run(ctx.on.action('foo'), State(relations={relation}))
-    assert ctx.action_results == {'remote': {'k': 'v'}}
+    relation = Relation('db', local_app_data={'k': 'v'})
+    ctx.run(ctx.on.action('foo'), State(relations={relation}, leader=True))
+    assert ctx.action_results == {'local': {'k': 'v'}}
 
 
 def test_action_set_results_shared_dict_survives_context_reuse():
