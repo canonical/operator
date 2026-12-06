@@ -501,8 +501,8 @@ class Application:
         """Create a :class:`Secret` owned by this application.
 
         Every unit of the application can read the secret without a grant, but
-        only the leader unit can call this method or change the secret (new
-        revisions, grants, revoking and removal).
+        only the leader unit can call this method or change the secret (for
+        example, add a revision, grant or revoke access, or remove it).
 
         .. jujuadded:: 3.0
 

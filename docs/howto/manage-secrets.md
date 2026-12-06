@@ -55,6 +55,8 @@ class MyDatabaseCharm(ops.CharmBase):
     ...  # other methods and event handlers
 
     def _on_database_relation_joined(self, event: ops.RelationJoinedEvent):
+        if not self.unit.is_leader():
+            return
         content = {
             'username': 'admin',
             'password': 'admin',
@@ -66,7 +68,8 @@ class MyDatabaseCharm(ops.CharmBase):
 
 Note that:
 - We call `add_secret` on `self.app` (the application). That is because we want the secret to be owned by this application, not by this unit. If we wanted to create a secret owned by the unit, we'd call `self.unit.add_secret` instead.
-- Every unit of the owning application can read an application-owned secret without a grant. Only the leader unit can create it or change it: add new revisions, grant or revoke access, and remove it, so guard these calls with `self.unit.is_leader()`. Only the owner unit can change a unit-owned secret. Other units, including other units of the same application, can only read it if it's granted to them.
+- Every unit of the owning application can read an application-owned secret without a grant. Only the leader unit can create or change it (for example, add a revision, grant or revoke access, update its metadata with `set_info`, or remove it), so guard those calls with `self.unit.is_leader()`.
+- Only the owner unit can change a unit-owned secret. Other units, including other units of the same application, can read it only if it's granted to them.
 - The only data shared in plain text is the secret ID (a locator URI). The secret ID can be publicly shared. Juju will ensure that only remote apps/units to which the secret has explicitly been granted by the owner will be able to fetch the actual secret payload from that ID.
 - The secret needs to be granted to a remote entity (app or unit), and that always goes via a relation instance. By passing a relation to `grant` (in this case the event's relation), we are explicitly declaring the scope of the secret -- its lifetime will be bound to that of this relation instance.
 
