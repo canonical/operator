@@ -5,4 +5,4 @@
 
 from __future__ import annotations
 
-version: str = '7.23.7.dev0'
+version: str = '7.23.7'
