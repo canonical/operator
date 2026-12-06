@@ -6,8 +6,8 @@ Cherry-picked recent fixes from main into the 2.23-maintenance branch ([#2964](h
 
 * Enforce relation databag read permissions on all access paths ([#2738](https://github.com/canonical/operator/pull/2738))
 * Treat an `_Abort(0)` from the charm's `__init__` as success in `ops.testing` ([#2780](https://github.com/canonical/operator/pull/2780))
-* Record trace data in every `ops.testing` run with opentelemetry-sdk 1.45 ([#2787](https://github.com/canonical/operator/pull/2787))
-* Send the correct OTLP span kind from ops-tracing by @Vivek1106-04 ([#2824](https://github.com/canonical/operator/pull/2824))
+* Record trace data in every `ops.testing` run with `opentelemetry-sdk` 1.45 ([#2787](https://github.com/canonical/operator/pull/2787))
+* Send the correct OTLP span kind from `ops-tracing` by @Vivek1106-04 ([#2824](https://github.com/canonical/operator/pull/2824))
 * Preserve zero user and group IDs in Pebble services by @ItsM0rty ([#2847](https://github.com/canonical/operator/pull/2847))
 * Accept tagged Juju versions and type lists in the `ops.testing` consistency checker ([#2857](https://github.com/canonical/operator/pull/2857))
 * Preserve zero user and group IDs when merging Pebble exec checks by @nancy6547 ([#2867](https://github.com/canonical/operator/pull/2867))
@@ -25,12 +25,12 @@ Cherry-picked recent fixes from main into the 2.23-maintenance branch ([#2964](h
 
 ## Tests
 
-* Declare ops-scenario and ops-tracing test dependencies (2.23) ([#2892](https://github.com/canonical/operator/pull/2892))
+* Declare `ops-scenario` and `ops-tracing` test dependencies (2.23) ([#2892](https://github.com/canonical/operator/pull/2892))
 
 ## CI
 
 * Run the failing 2.23 jobs on Ubuntu 24.04 ([#2905](https://github.com/canonical/operator/pull/2905))
-* Read ops-scenario's version from scenario/_version.py (2.23) ([#3039](https://github.com/canonical/operator/pull/3039))
+* Read `ops-scenario`'s version from `scenario/_version.py` (2.23) ([#3039](https://github.com/canonical/operator/pull/3039))
 
 # 2.23.6 - 08 October 2026
 
