@@ -1931,7 +1931,10 @@ def test_push_path_continues_after_error(
 
 
 def test_pull_path_skips_symlink_to_directory(
-    push_pull_container: ops.Container, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    push_pull_container: ops.Container,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ):
     # The layout Kubernetes uses for ConfigMap and Secret volumes: each key is a
     # link into "..data", which is a link to the real, timestamped directory.
@@ -1940,6 +1943,7 @@ def test_pull_path_skips_symlink_to_directory(
     (root / 'cm' / '..2026_12_06' / 'config.yaml').write_text('k: v')
     (root / 'cm' / '..data').symlink_to('..2026_12_06')
     (root / 'cm' / 'config.yaml').symlink_to('..data/config.yaml')
+    (root / 'cm' / 'dangling').symlink_to('missing')
 
     real_list_files = push_pull_container._pebble.list_files
 
@@ -1954,15 +1958,45 @@ def test_pull_path_skips_symlink_to_directory(
                     info.type = pebble.FileType.DIRECTORY
                 elif target.is_file():
                     info.type = pebble.FileType.FILE
+                elif target.is_symlink():
+                    raise pebble.APIError({}, 404, 'Not Found', f'stat {path}: no such file')
         return infos
 
     monkeypatch.setattr(push_pull_container._pebble, 'list_files', list_files)
 
-    push_pull_container.pull_path('/cm', tmp_path)
+    with caplog.at_level(logging.INFO, logger='ops.model'):
+        push_pull_container.pull_path('/cm', tmp_path)
 
+    assert 'skipped 2 symbolic link(s) under /cm' in caplog.messages[-1]
     assert (tmp_path / 'cm' / 'config.yaml').read_text() == 'k: v'
     assert (tmp_path / 'cm' / '..2026_12_06' / 'config.yaml').read_text() == 'k: v'
     assert not (tmp_path / 'cm' / '..data').exists()
+    assert not (tmp_path / 'cm' / 'dangling').exists()
+
+
+def test_pull_path_reports_symlink_it_cannot_check(
+    push_pull_container: ops.Container, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+):
+    root = typing.cast('pathlib.Path', push_pull_container._pebble._root)  # type: ignore
+    (root / 'src').mkdir()
+    (root / 'src' / 'a.txt').write_text('a')
+    (root / 'src' / 'link').symlink_to('a.txt')
+
+    real_list_files = push_pull_container._pebble.list_files
+
+    def list_files(path: str, *, pattern: str | None = None, itself: bool = False):
+        if itself and path == '/src/link':
+            raise pebble.APIError({}, 403, 'Forbidden', f'stat {path}: permission denied')
+        return real_list_files(path, pattern=pattern, itself=itself)
+
+    monkeypatch.setattr(push_pull_container._pebble, 'list_files', list_files)
+
+    # Only a dangling link (404) is skipped: other errors are reported.
+    with pytest.raises(ops.MultiPushPullError) as excinfo:
+        push_pull_container.pull_path('/src', tmp_path)
+
+    assert [(p, type(e)) for p, e in excinfo.value.errors] == [('/src/link', pebble.APIError)]
+    assert (tmp_path / 'src' / 'a.txt').read_text() == 'a'
 
 
 def test_pull_path_continues_after_error(
