@@ -46,6 +46,7 @@ from typing import (
     Final,
     Generic,
     Literal,
+    NoReturn,
     TextIO,
     TypedDict,
     TypeVar,
@@ -3138,7 +3139,7 @@ class _TestingExecProcess:
             )
         return cast('AnyStr', out_value), cast('AnyStr | None', err_value)
 
-    def send_signal(self, sig: int | str) -> typing.NoReturn:
+    def send_signal(self, sig: int | str) -> NoReturn:
         # the process is always terminated when ExecProcess is return in the simulation.
         raise BrokenPipeError('[Errno 32] Broken pipe')
 
