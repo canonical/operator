@@ -3076,11 +3076,11 @@ class Container:
     ) -> None:
         """Recursively pull a remote path or files to the local system.
 
-        Regular files and directories are copied, and symbolic links are followed. Device files,
-        etc. are skipped.  Pulling is attempted to completion even if errors occur during the
-        process.  All errors are collected incrementally. After copying has completed, if any
-        errors occurred, a single :class:`MultiPushPullError` is raised containing details for each
-        error.
+        Regular files, directories, and symbolic links to files are copied. Symbolic links to
+        directories found within a directory, device files, etc. are skipped.  Pulling is
+        attempted to completion even if errors occur during the process.  All errors are
+        collected incrementally. After copying has completed, if any errors occurred, a single
+        :class:`MultiPushPullError` is raised containing details for each error.
 
         Assuming the following files exist remotely:
 
@@ -3139,6 +3139,20 @@ class Container:
                         if info.type is pebble.FileType.DIRECTORY:
                             dstpath.mkdir(parents=True, exist_ok=True)
                             continue
+                        if info.type is pebble.FileType.SYMLINK:
+                            # Pebble lists a link as a link, and can't pull one to a
+                            # directory, so check what it points to.
+                            try:
+                                target = self.list_files(info.path, itself=True)[0]
+                            except pebble.APIError:
+                                # A dangling link: let pull() report it, as before.
+                                target = info
+                            if target.type is pebble.FileType.DIRECTORY:
+                                logger.debug(
+                                    'skipped symlink to a directory in Container.pull_path: %s',
+                                    info.path,
+                                )
+                                continue
                         dstpath.parent.mkdir(parents=True, exist_ok=True)
                         with self.pull(info.path, encoding=None) as src:
                             with dstpath.open(mode='wb') as dst:

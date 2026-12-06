@@ -1930,6 +1930,41 @@ def test_push_path_continues_after_error(
     assert pushed == {'a.txt', 'c.txt'}
 
 
+def test_pull_path_skips_symlink_to_directory(
+    push_pull_container: ops.Container, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+):
+    # The layout Kubernetes uses for ConfigMap and Secret volumes: each key is a
+    # link into "..data", which is a link to the real, timestamped directory.
+    root = typing.cast('pathlib.Path', push_pull_container._pebble._root)  # type: ignore
+    (root / 'cm' / '..2026_12_06').mkdir(parents=True)
+    (root / 'cm' / '..2026_12_06' / 'config.yaml').write_text('k: v')
+    (root / 'cm' / '..data').symlink_to('..2026_12_06')
+    (root / 'cm' / 'config.yaml').symlink_to('..data/config.yaml')
+
+    real_list_files = push_pull_container._pebble.list_files
+
+    def list_files(path: str, *, pattern: str | None = None, itself: bool = False):
+        infos = real_list_files(path, pattern=pattern, itself=itself)
+        if itself:
+            # Like Pebble, report what a link points to when listing the path itself.
+            # The ops.testing filesystem doesn't do this yet (see #2931).
+            for info in infos:
+                target = root / info.path.lstrip('/')
+                if target.is_dir():
+                    info.type = pebble.FileType.DIRECTORY
+                elif target.is_file():
+                    info.type = pebble.FileType.FILE
+        return infos
+
+    monkeypatch.setattr(push_pull_container._pebble, 'list_files', list_files)
+
+    push_pull_container.pull_path('/cm', tmp_path)
+
+    assert (tmp_path / 'cm' / 'config.yaml').read_text() == 'k: v'
+    assert (tmp_path / 'cm' / '..2026_12_06' / 'config.yaml').read_text() == 'k: v'
+    assert not (tmp_path / 'cm' / '..data').exists()
+
+
 def test_pull_path_continues_after_error(
     push_pull_container: ops.Container, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ):
