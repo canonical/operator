@@ -1682,6 +1682,27 @@ class TestMultipartParser:
                 assert test.want_bodies == bodies, msg
                 assert test.want_bodies_done == bodies_done, msg
 
+    def test_multipart_parser_large_body_not_buffered(self):
+        marker = b'qwerty'
+        body = bytes(range(256)) * 4096  # 1 MiB
+        data = b'\r\n--qwerty\r\nheader foo\r\n\r\n' + body + b'\r\n--qwerty--\r\n'
+        received = bytearray()
+        dones: list[bool] = []
+
+        def handle_body(data: bytearray, done: bool = False):
+            received.extend(data)
+            dones.append(done)
+
+        parser = pebble._MultipartParser(marker, lambda data: None, handle_body)
+        chunk_size = 4096
+        for i in range(0, len(data), chunk_size):
+            parser.feed(data[i : i + chunk_size])
+            # Body data is handed on as it arrives rather than kept in the parser.
+            assert len(parser._buf) <= chunk_size + parser._max_boundary_length
+
+        assert received == body
+        assert dones[-1]
+
 
 @pytest.fixture
 def time():

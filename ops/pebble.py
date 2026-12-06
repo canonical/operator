@@ -4021,8 +4021,10 @@ class _MultipartParser:
         self._max_lookahead = max_lookahead
         self._max_boundary_length = max_boundary_length
 
+        # Unparsed data. While in a part body, data written to the body handler
+        # is removed, so a large body isn't held in memory.
         self._buf = bytearray()
-        self._pos = 0  # current position in buf
+        self._in_body = False  # whether buf starts inside a part body
         self._done = False  # whether we have found the terminal boundary and are done parsing
         self._header_terminator = b'\r\n\r\n'
 
@@ -4045,44 +4047,45 @@ class _MultipartParser:
         self._buf.extend(data)
 
         while True:
-            # seek to a boundary if we aren't already on one
+            if self._in_body:
+                # parse the part body, which continues up to the next boundary
+                i, _, self._done = _next_part_boundary(self._buf, self._marker)
+                if i != -1:
+                    # part body is finished
+                    self._handle_body(self._buf[:i], done=True)
+                    del self._buf[:i]
+                    self._in_body = False
+                    if self._done:
+                        return  # terminal boundary reached
+                    continue
+
+                # Write the data that can't be part of a boundary and drop it
+                # from the buffer.
+                safe_bound = len(self._buf) - self._max_boundary_length
+                if safe_bound > 0:
+                    self._handle_body(self._buf[:safe_bound])
+                    del self._buf[:safe_bound]
+                return  # waiting for more data
+
+            # seek to a boundary
             i, n, self._done = _next_part_boundary(self._buf, self._marker)
             if i == -1 or self._done:
                 return  # waiting for more data or terminal boundary reached
 
-            if self._pos == 0:
-                # parse the part header
-                if self._max_lookahead and len(self._buf) - self._pos > self._max_lookahead:
-                    raise ProtocolError('header terminator not found')
-                term_index = self._buf.find(self._header_terminator)
-                if term_index == -1:
-                    return  # waiting for more data
+            # parse the part header
+            if self._max_lookahead and len(self._buf) > self._max_lookahead:
+                raise ProtocolError('header terminator not found')
+            term_index = self._buf.find(self._header_terminator)
+            if term_index == -1:
+                return  # waiting for more data
 
-                start = i + n
-                # data includes the double CRLF at the end of the header.
-                end = term_index + len(self._header_terminator)
+            start = i + n
+            # data includes the double CRLF at the end of the header.
+            end = term_index + len(self._header_terminator)
 
-                self._handle_header(self._buf[start:end])
-                self._pos = end
-            else:
-                # parse the part body
-                ii, _, self._done = _next_part_boundary(self._buf, self._marker, start=self._pos)
-                safe_bound = max(0, len(self._buf) - self._max_boundary_length)
-                if ii != -1:
-                    # part body is finished
-                    self._handle_body(self._buf[self._pos : ii], done=True)
-                    self._buf = self._buf[ii:]
-                    self._pos = 0
-                    if self._done:
-                        return  # terminal boundary reached
-                elif safe_bound > self._pos:
-                    # write partial body data
-                    partial_data = self._buf[self._pos : safe_bound]
-                    self._pos = safe_bound
-                    self._handle_body(partial_data)
-                    return  # waiting for more data
-                else:
-                    return  # waiting for more data
+            self._handle_header(self._buf[start:end])
+            del self._buf[:end]
+            self._in_body = True
 
 
 def _next_part_boundary(buf: bytearray, marker: bytes, start: int = 0) -> tuple[int, int, bool]:
@@ -4099,21 +4102,20 @@ def _next_part_boundary(buf: bytearray, marker: bytes, start: int = 0) -> tuple[
     if i == -1:
         return -1, -1, False
 
+    # Check the bytes after the prefix in place: slicing would copy the rest of
+    # buf on every call.
     pos = i + len(prefix)
     is_terminal = False
-    if buf[pos:].startswith(terminal_midfix):
+    if buf.startswith(terminal_midfix, pos):
         is_terminal = True
         pos += len(terminal_midfix)
 
     # Note: RFC 2046 notes optional "linear whitespace" (e.g. [ \t]) after the boundary pattern
     # and the optional "--" suffix.
-    tail = buf[pos:]
-    for c in tail:
-        if c not in b' \t':
-            break
+    while pos < len(buf) and buf[pos] in b' \t':
         pos += 1
 
-    if buf[pos:].startswith(suffix):
+    if buf.startswith(suffix, pos):
         pos += len(suffix)
         return i, pos - i, is_terminal
     return -1, -1, False
