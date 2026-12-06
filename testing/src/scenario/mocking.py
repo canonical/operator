@@ -48,6 +48,7 @@ from ops.model import (
     _format_action_result_dict,
     _ModelBackend,
     _SettableStatusName,
+    _StatusDict,
 )
 from ops.pebble import Client, ExecError
 
@@ -72,8 +73,8 @@ from .state import (
 
 if TYPE_CHECKING:  # pragma: no cover
     from .context import Context
-    from .state import AnyJson, Event, Exec, RawDataBagContents, Secret, State, _CharmSpec
     from .state import Container as ContainerSpec
+    from .state import Event, Exec, RawDataBagContents, Secret, State, _CharmSpec
 
 logger = scenario_logger.getChild('mocking')
 
@@ -426,7 +427,7 @@ class _MockModelBackend(_ModelBackend):
     def is_leader(self) -> bool:
         return self._state.leader
 
-    def status_get(self, *, is_app: bool = False) -> dict[str, str]:
+    def status_get(self, *, is_app: bool = False) -> _StatusDict:
         status = self._state.app_status if is_app else self._state.unit_status
         return {'status': status.name, 'message': status.message}
 
@@ -858,7 +859,7 @@ class _MockModelBackend(_ModelBackend):
             )
         self._context.action_logs.append(message)
 
-    def action_get(self) -> Mapping[str, AnyJson]:
+    def action_get(self) -> dict[str, Any]:
         action = self._event._action
         if not action:
             raise ActionMissingFromContextError(
