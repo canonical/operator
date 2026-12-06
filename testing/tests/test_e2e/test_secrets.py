@@ -698,6 +698,68 @@ def test_revoke_without_grant():
     assert output.get_secret(label='mylabel').remote_grants == {}
 
 
+@pytest.mark.parametrize('command', ['grant', 'revoke'])
+@pytest.mark.parametrize('unit', [None, 'remote/0'])
+@pytest.mark.parametrize('secret_exists', [True, False])
+def test_grant_revoke_relation_not_found(command: str, unit: str | None, secret_exists: bool):
+    # Juju checks the relation before the secret, so a missing relation wins.
+    ctx = Context(Charm, meta={'name': 'local', 'requires': {'foo': {'interface': 'bar'}}})
+    secret = Secret({'a': 'b'}, owner='unit', label='mylabel')
+    secrets = {secret} if secret_exists else set()
+    with ctx(ctx.on.update_status(), State(secrets=secrets, leader=True)) as mgr:
+        backend = mgr.charm.model._backend
+        with pytest.raises(ops.RelationNotFoundError):
+            getattr(backend, f'secret_{command}')(secret.id, 42, unit=unit)
+
+
+@pytest.mark.parametrize('command', ['grant', 'revoke'])
+def test_grant_revoke_relation_not_found_follower(command: str):
+    ctx = Context(Charm, meta={'name': 'local', 'requires': {'foo': {'interface': 'bar'}}})
+    secret = Secret({'a': 'b'}, owner='app', label='mylabel')
+    with ctx(ctx.on.update_status(), State(secrets={secret}, leader=False)) as mgr:
+        backend = mgr.charm.model._backend
+        with pytest.raises(ops.RelationNotFoundError):
+            getattr(backend, f'secret_{command}')(secret.id, 42)
+
+
+def test_grant_app_secret_as_follower_not_found():
+    ctx = Context(Charm, meta={'name': 'local', 'requires': {'foo': {'interface': 'bar'}}})
+    secret = Secret({'a': 'b'}, owner='app', label='mylabel')
+    with ctx(
+        ctx.on.update_status(),
+        State(relations=[Relation('foo', 'remote')], secrets={secret}, leader=False),
+    ) as mgr:
+        foo = mgr.charm.model.get_relation('foo')
+        assert foo is not None
+        with pytest.raises(ops.SecretNotFoundError):
+            mgr.charm.model.get_secret(id=secret.id).grant(relation=foo)
+
+
+def test_revoke_app_secret_as_follower_fails():
+    # Juju fails a follower's revoke only when it commits the changes, which
+    # can't be simulated, so ops.testing raises immediately instead.
+    ctx = Context(Charm, meta={'name': 'local', 'requires': {'foo': {'interface': 'bar'}}})
+    secret = Secret({'a': 'b'}, owner='app', label='mylabel', remote_grants={1: {'remote'}})
+    with ctx(
+        ctx.on.update_status(),
+        State(relations=[Relation('foo', 'remote', id=1)], secrets={secret}, leader=False),
+    ) as mgr:
+        foo = mgr.charm.model.get_relation('foo')
+        assert foo is not None
+        with pytest.raises(ops.ModelError, match='permission denied'):
+            mgr.charm.model.get_secret(id=secret.id).revoke(relation=foo)
+        output = mgr.run()
+    assert output.get_secret(label='mylabel').remote_grants == {1: {'remote'}}
+
+
+def test_grant_unowned_secret_relation_not_found():
+    ctx = Context(Charm, meta={'name': 'local', 'requires': {'foo': {'interface': 'bar'}}})
+    secret = Secret({'a': 'b'}, label='mylabel')
+    with ctx(ctx.on.update_status(), State(secrets={secret})) as mgr:
+        with pytest.raises(ops.RelationNotFoundError):
+            mgr.charm.model._backend.secret_grant(secret.id, 42)
+
+
 def test_set_label_on_get():
     class SecretCharm(ops.CharmBase):
         def __init__(self, framework: ops.Framework):
