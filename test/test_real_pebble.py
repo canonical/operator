@@ -836,12 +836,14 @@ def fresh_pebble() -> Generator[pebble.Client]:
         # the plan, so neither is passed through from the environment.
         env = {**os.environ, 'PEBBLE': pebble_dir, 'PEBBLE_SOCKET': socket_path}
         env.pop('PEBBLE_COPY_ONCE', None)
-        process = subprocess.Popen(
-            [pebble_bin, 'run', '--create-dirs'],
-            env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        log_path = os.path.join(pebble_dir, 'pebble.log')
+        with open(log_path, 'wb') as log:
+            process = subprocess.Popen(
+                [pebble_bin, 'run', '--create-dirs'],
+                env=env,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+            )
         try:
             client = pebble.Client(socket_path=socket_path)
             deadline = time.monotonic() + 30
@@ -850,8 +852,12 @@ def fresh_pebble() -> Generator[pebble.Client]:
                     client.get_system_info()
                     break
                 except pebble.ConnectionError:
+                    if process.poll() is not None:
+                        output = pathlib.Path(log_path).read_text(errors='replace')
+                        pytest.fail(f'pebble run exited with {process.returncode}:\n{output}')
                     if time.monotonic() > deadline:
-                        raise
+                        output = pathlib.Path(log_path).read_text(errors='replace')
+                        pytest.fail(f'pebble run did not start in 30 seconds:\n{output}')
                     time.sleep(0.05)
             yield client
         finally:
