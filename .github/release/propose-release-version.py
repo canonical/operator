@@ -23,6 +23,7 @@ Every refusal is a workflow error annotation and a non-zero exit.
 
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import pathlib
@@ -30,6 +31,7 @@ import re
 import subprocess
 import sys
 import typing
+import zoneinfo
 
 
 def run(*args: str, input: str | None = None) -> str:
@@ -165,6 +167,12 @@ def main() -> None:
     if branch.endswith('-maintenance'):
         subjects = run('git', 'log', '--no-merges', '--format=%s', f'{previous}..HEAD')
         extra = ('--backports', str(backports(repository, subjects, runner_temp)))
+    # The changelog tool dates the entry in UTC unless told otherwise, and
+    # our releases are run from New Zealand and Australia, where a morning is
+    # still the previous day in UTC: 2.23.7 was proposed at 11:38 on
+    # 7 December in New Zealand, and its entry said 6 December. New Zealand's
+    # date is also Australia's for all of the working day.
+    today = datetime.datetime.now(zoneinfo.ZoneInfo('Pacific/Auckland')).date()
     # A git log only has a handle for someone who commits from a no-reply
     # address, so the contributors are credited by their pull request's login.
     entry = run(
@@ -175,6 +183,8 @@ def main() -> None:
         '--tag',
         version,
         '--github-logins',
+        '--date',
+        today.isoformat(),
         *extra,
         input=log,
     )
