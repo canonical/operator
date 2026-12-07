@@ -548,7 +548,7 @@ class Address:
     """The CIDR of the address in :attr:`value`."""
 
     @property
-    def address(self):
+    def address(self) -> str:
         """A deprecated alias for :attr:`value`."""
         return self.value
 
@@ -2455,7 +2455,7 @@ class DeferredEvent:
     # which is not available here. For the ops classes, it's complex to create
     # them because they need a Handle.
     @property
-    def name(self):
+    def name(self) -> str:
         """A comparable name for the event."""
         return self.handle_path.split('/')[-1].split('[')[0]
 

@@ -19,7 +19,7 @@ import weakref
 from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, Generic
+from typing import TYPE_CHECKING, Any, Generic, NoReturn, TypeVar
 
 from typing_extensions import deprecated
 
@@ -34,7 +34,6 @@ from .errors import (
 )
 from .logger import logger as scenario_logger
 from .state import (
-    CharmType,
     CheckInfo,
     Container,
     Event,
@@ -61,6 +60,8 @@ if TYPE_CHECKING:  # pragma: no cover
         State,
         _EntityStatus,
     )
+
+_CharmTypeCo = TypeVar('_CharmTypeCo', bound=ops.CharmBase, covariant=True)
 
 logger = scenario_logger.getChild('runtime')
 
@@ -118,7 +119,7 @@ def _check_event(event: Event) -> None:
         )
 
 
-class Manager(Generic[CharmType]):
+class Manager(Generic[_CharmTypeCo]):
     """Context manager to offer test code some runtime charm object introspection.
 
     This class should not be instantiated directly: use a :class:`Context`
@@ -132,7 +133,7 @@ class Manager(Generic[CharmType]):
 
     def __init__(
         self,
-        ctx: Context[CharmType],
+        ctx: Context[_CharmTypeCo],
         arg: Event,
         state_in: State,
     ):
@@ -144,10 +145,10 @@ class Manager(Generic[CharmType]):
         self._emitted: bool = False
         self._wrapped_ctx_exited: bool = False
 
-        self.ops: Ops[CharmType] | None = None
+        self.ops: Ops[_CharmTypeCo] | None = None
 
     @property
-    def charm(self) -> CharmType:
+    def charm(self) -> _CharmTypeCo:
         """The charm object instantiated by ops to handle the event.
 
         The charm is only available during the context manager scope.
@@ -167,7 +168,7 @@ class Manager(Generic[CharmType]):
     def _runner(self):
         return self._ctx._run
 
-    def __enter__(self):
+    def __enter__(self) -> Manager[_CharmTypeCo]:
         self._wrapped_ctx = wrapped_ctx = self._runner(self._arg, self._state_in)
         self.ops = wrapped_ctx.__enter__()
         return self
@@ -219,7 +220,7 @@ class Manager(Generic[CharmType]):
         self._wrapped_ctx_exited = True
         return bool(self._wrapped_ctx.__exit__(exc_type, exc_val, exc_tb))
 
-    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any):
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
         try:
             if not self._emitted:
                 logger.debug(
@@ -512,7 +513,7 @@ class CharmEvents:
         )
 
 
-class Context(Generic[CharmType]):
+class Context(Generic[_CharmTypeCo]):
     """Testing context in which events are emitted.
 
     The ``Context`` represents a charm's execution context, simulated for the
@@ -585,6 +586,14 @@ class Context(Generic[CharmType]):
 
     juju_version: str
     """The Juju model version being simulated."""
+
+    capture_deferred_events: bool
+    """Whether :attr:`emitted_events` includes the deferred events that Ops re-emits
+    before the main event.
+    """
+
+    capture_framework_events: bool
+    """Whether :attr:`emitted_events` includes the Ops framework events."""
 
     juju_log: list[JujuLogLine]
     """A record of what the charm has sent to juju-log"""
@@ -725,7 +734,7 @@ class Context(Generic[CharmType]):
 
     def __init__(
         self,
-        charm_type: type[CharmType],
+        charm_type: type[_CharmTypeCo],
         meta: dict[str, Any] | None = None,
         *,
         actions: dict[str, Any] | None = None,
@@ -791,7 +800,7 @@ class Context(Generic[CharmType]):
         if not any((meta, actions, config)):
             logger.debug('Autoloading charmspec...')
             try:
-                spec: _CharmSpec[CharmType] = _CharmSpec.autoload(charm_type)
+                spec: _CharmSpec[_CharmTypeCo] = _CharmSpec.autoload(charm_type)
             except MetadataNotFoundError as e:
                 raise ContextSetupError(
                     f'Cannot setup scenario with `charm_type`={charm_type}. '
@@ -846,29 +855,29 @@ class Context(Generic[CharmType]):
         self.capture_framework_events = capture_framework_events
 
         # streaming side effects from running an event
-        self.juju_log: list[JujuLogLine] = []
-        self.app_status_history: list[_EntityStatus] = []
-        self.unit_status_history: list[_EntityStatus] = []
-        self.exec_history: dict[str, list[ExecArgs]] = {}
-        self.workload_version_history: list[str] = []
-        self.removed_secret_revisions: list[int] = []
-        self.emitted_events: list[ops.EventBase] = []
-        self.requested_storages: dict[str, int] = {}
+        self.juju_log = []
+        self.app_status_history = []
+        self.unit_status_history = []
+        self.exec_history = {}
+        self.workload_version_history = []
+        self.removed_secret_revisions = []
+        self.emitted_events = []
+        self.requested_storages = {}
         self.trace_data = []
 
         # set by Runtime.exec() in self._run()
         self._output_state: State | None = None
 
         # operations (and embedded tasks) from running actions
-        self.action_logs: list[str] = []
-        self.action_results: dict[str, Any] | None = None
+        self.action_logs = []
+        self.action_results = None
         self._action_failure_message: str | None = None
 
         self.on = CharmEvents()
 
     @property
     @deprecated('Use State.from_context to generate a State from charm metadata.', stacklevel=2)
-    def charm_spec(self):
+    def charm_spec(self) -> _CharmSpec[_CharmTypeCo]:
         """Deprecated property for accessing the Context's charm specification.
 
         The ``_CharmSpec`` class is private and intended for internal use only.
@@ -913,13 +922,13 @@ class Context(Generic[CharmType]):
         if self._tmp_finalizer.alive:
             self._tmp_finalizer()
 
-    def __enter__(self) -> Context[CharmType]:
+    def __enter__(self) -> Context[_CharmTypeCo]:
         return self
 
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
         self.close()
 
-    def __call__(self, event: Event, state: State) -> Manager[CharmType]:
+    def __call__(self, event: Event, state: State) -> Manager[_CharmTypeCo]:
         """Context manager to introspect live charm object before and after the event is emitted.
 
         Usage::
@@ -936,7 +945,7 @@ class Context(Generic[CharmType]):
         """
         return Manager(self, event, state)
 
-    def run_action(self, action: str, state: State):
+    def run_action(self, action: str, state: State) -> NoReturn:
         """Use `run()` instead.
 
         :private:
