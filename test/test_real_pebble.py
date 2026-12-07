@@ -603,7 +603,8 @@ _PEBBLE_CASES: dict[str, _PebbleCase] = {
         'l', {'services': {'s': {'override': 'replace', 'startup': 'enabled'}}}
     ),
     'layer-merge-into-a-service-that-does-not-exist': lambda c: c.add_layer(
-        'l', {'services': {'s': {'override': 'merge', 'environment': {'X': '1'}}}}
+        'l',
+        {'services': {'s': {'override': 'merge', 'command': _SLEEP, 'environment': {'X': '1'}}}},
     ),
     'layer-service-requires-a-service-that-does-not-exist': lambda c: c.add_layer(
         'l', {'services': {'s': {'override': 'replace', 'command': _SLEEP, 'requires': ['x']}}}
@@ -705,7 +706,6 @@ _NO_CONNECTION = 'does not check the connection'
 
 _PEBBLE_XFAILS = {
     'layer-service-without-command': _PLAN_NOT_VALIDATED,
-    'layer-merge-into-a-service-that-does-not-exist': _PLAN_NOT_VALIDATED,
     'layer-service-requires-a-service-that-does-not-exist': _PLAN_NOT_VALIDATED,
     'layer-check-without-http-tcp-or-exec': _PLAN_NOT_VALIDATED,
     'services-start-a-which-requires-b': _REQUIRES,
