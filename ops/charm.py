@@ -1478,10 +1478,10 @@ class CharmBase(Object):
 
     Juju starts a new process for each event, so :code:`ops.main` creates a new
     instance of the charm class every time. Nothing stored on the instance, such
-    as a ``functools.cached_property``, lasts beyond the event. For more
+    as the value of a ``functools.cached_property``, lasts beyond the event. For more
     information, see
     `How to write and structure charm code
-    <https://canonical.com/juju/docs/ops/latest/howto/write-and-structure-charm-code/>`_.
+    <https://canonical.com/juju/docs/ops/latest/howto/write-and-structure-charm-code/#charm-created-for-every-event>`_.
 
     Args:
         framework: The framework responsible for managing the Model and events for this
