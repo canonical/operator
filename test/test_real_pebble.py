@@ -863,7 +863,12 @@ def fresh_pebble() -> Generator[pebble.Client]:
         finally:
             # Pebble stops the services it started before it exits.
             process.terminate()
-            process.wait(timeout=60)
+            try:
+                process.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+                raise
 
 
 # Each call a charm can make, for the comparison without a connection. The
