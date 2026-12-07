@@ -2719,10 +2719,10 @@ class Container:
 
         Starting a service that's already running does nothing and doesn't
         raise an error, so changes to its definition or to files it reads
-        don't take effect. Pebble records the service's current definition in
-        the plan as the one it's running, so a later :meth:`replan` won't
-        restart it either. Use :meth:`restart` to apply changes to a running
-        service.
+        stay pending. Pebble still records the service's current definition
+        in the plan as the one it's running, so a later :meth:`replan`
+        won't restart it either. Use :meth:`restart` to apply the pending
+        changes to a running service.
         """
         if not service_names:
             raise TypeError('start expected at least 1 argument, got 0')

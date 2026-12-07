@@ -243,7 +243,7 @@ The main purpose of Pebble is to control and monitor services, which are usually
 In the context of Juju sidecar charms, Pebble is run with the `--hold` argument, which prevents it from automatically starting the services marked with `startup: enabled`. This is to give the charm full control over when the services in Pebble's configuration are actually started.
 
 (run-workloads-with-a-charm-kubernetes-replan)=
-### Replan
+### Replan and restart
 
 After adding a configuration layer to the plan (details below), you need to call `replan` to make any changes to `services` take effect. When you execute replan, Pebble will automatically restart any services that have changed, respecting dependency order. If the services are already running, it will stop them first using the normal [stop sequence](#run-workloads-with-a-charm-kubernetes-start-and-stop).
 
@@ -274,16 +274,14 @@ class SnappassTestCharm(ops.CharmBase):
         self.unit.status = ops.ActiveStatus()
 ```
 
-#### Restart or replan?
-
-Replan only restarts a service if the service's definition in the plan has changed. Pebble compares it with what the service was last started with. Files that the service reads aren't part of the plan, so if your charm pushes a new configuration file and doesn't change the layer, replan leaves the service running with the old file. Call [`Container.restart`](ops.Container.restart) instead:
+Replan only restarts a service if the service's definition in the plan has changed. Files that the service reads aren't part of the plan, so if your charm pushes a new configuration file and doesn't change the layer, replan leaves the service running with the old file. Call [`Container.restart`](ops.Container.restart) instead:
 
 ```python
 container.push('/etc/snappass/config.yaml', config, make_dirs=True)
 container.restart('snappass')
 ```
 
-Use `restart` rather than `start` here. [Starting a service that's already running](#run-workloads-with-a-charm-kubernetes-start-and-stop) leaves it running with the old file, and Pebble records the service's current definition as the one it's running, so a later replan won't restart it either.
+Use `restart` rather than `start` here. [Starting a service that's already running](#run-workloads-with-a-charm-kubernetes-start-and-stop) does nothing and doesn't raise an error, so the service keeps running with the old file. A later replan won't restart the service either.
 
 ### Check container health
 
