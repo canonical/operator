@@ -1430,6 +1430,8 @@ class Container:
             plan.checks[name] = combined.checks[name]
         for name in sorted(combined.log_targets.keys()):
             plan.log_targets[name] = combined.log_targets[name]
+        # Pebble sections that ops doesn't model, such as workloads.
+        pebble_layers.merge_unknown_sections(plan._unknown_fields, combined._unknown_fields)
         return plan
 
     @property
