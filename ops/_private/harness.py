@@ -3321,7 +3321,7 @@ class _TestingPebbleClient:
         if isinstance(services, str):
             raise TypeError(f'stop_services should take a list of names, not just "{services}"')
         if not services:
-            raise self._api_error(400, 'must specify services for start action')
+            raise self._api_error(400, 'must specify services for stop action')
 
         self._check_connection()
 
@@ -3343,7 +3343,7 @@ class _TestingPebbleClient:
         if isinstance(services, str):
             raise TypeError(f'restart_services should take a list of names, not just "{services}"')
         if not services:
-            raise self._api_error(400, 'must specify services for start action')
+            raise self._api_error(400, 'must specify services for restart action')
 
         self._check_connection()
 

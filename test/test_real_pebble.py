@@ -692,6 +692,8 @@ _PEBBLE_CASES: dict[str, _PebbleCase] = {
         _add_services, lambda c: c.restart_services(['c'])
     ),
     'services-start-no-services': _steps(_add_services, lambda c: c.start_services([])),
+    'services-stop-no-services': _steps(_add_services, lambda c: c.stop_services([])),
+    'services-restart-no-services': _steps(_add_services, lambda c: c.restart_services([])),
     'services-start-an-unknown-service': _steps(_add_services, lambda c: c.start_services(['x'])),
     'services-start-a-known-and-an-unknown-service': _steps(
         _add_services, _error_class(lambda c: c.start_services(['c', 'x']))
@@ -713,6 +715,9 @@ _PEBBLE_CASES: dict[str, _PebbleCase] = {
         ),
         lambda c: c.autostart_services(),
     ),
+    'services-autostart-with-every-service-disabled': _steps(
+        _add_services, lambda c: c.autostart_services()
+    ),
     'services-get-by-name': _steps(_add_services, lambda c: c.get_services(['a', 'x'])),
     'services-get-with-empty-names': _steps(_add_services, lambda c: c.get_services([])),
     'services-signal-an-inactive-service': _steps(
@@ -721,6 +726,7 @@ _PEBBLE_CASES: dict[str, _PebbleCase] = {
     'services-signal-an-unknown-service': _steps(
         _add_services, lambda c: c.send_signal('SIGHUP', ['x'])
     ),
+    'services-signal-no-services': _steps(_add_services, lambda c: c.send_signal('SIGHUP', [])),
     # Checks.
     'checks-get': _steps(_add_checks, lambda c: c.get_checks()),
     'checks-get-startup': _steps(
@@ -791,6 +797,8 @@ _DURATIONS = "the plan has durations as they were added, rather than in Pebble's
 _REQUIRES = 'starting and stopping services does not follow requires'
 _SERVICE_ERRORS = 'an unknown service name is not quoted in the error message'
 _REPLAN_RESULT = 'replan_services and autostart_services return None rather than a change ID'
+_NO_DEFAULT_SERVICES = "autostart_services with no enabled services returns None, not Pebble's 400"
+_SIGNAL_NO_SERVICES = "send_signal with no service names raises TypeError, not Pebble's 400"
 _CHECK_ORDER = 'checks are returned in layer or request order rather than by name'
 _CHECK_STARTUP = "a check's info has startup unset rather than enabled"
 _CHECK_SUCCESSES = "a check's info has successes None rather than 0"
@@ -813,6 +821,8 @@ _PEBBLE_XFAILS = {
     'services-start-an-unknown-service': _SERVICE_ERRORS,
     'services-stop-an-unknown-service': _SERVICE_ERRORS,
     'services-replan-result': _REPLAN_RESULT,
+    'services-autostart-with-every-service-disabled': _NO_DEFAULT_SERVICES,
+    'services-signal-no-services': _SIGNAL_NO_SERVICES,
     'services-autostart-result': _REPLAN_RESULT,
     'checks-get-order': _CHECK_ORDER,
     'checks-start-order': _CHECK_ORDER,
