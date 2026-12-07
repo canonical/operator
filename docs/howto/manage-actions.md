@@ -122,7 +122,7 @@ See more:
 - [](ops.ActionEvent.set_results)
 - [](ops.ActionEvent.log)
 
-### Check leadership if the action changes application data
+### Check leadership if the action changes the application
 
 An action runs only on the unit or units that the Juju user names in `juju run`, such as `myapp/0` or `myapp/leader`. It doesn't run on every unit of the application, so most action handlers don't need to check leadership.
 
