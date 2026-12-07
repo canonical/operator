@@ -2049,13 +2049,15 @@ class ExecProcess(Generic[AnyStr]):
         Raises:
             ChangeError: if there was an error starting or running the process.
             ExecError: if the process exits with a non-zero exit code.
-            Exception: whatever writing to the ``stdout`` or ``stderr`` passed to
-                :meth:`Client.exec` raised. The process isn't stopped: it keeps
-                running, the rest of that output is discarded, and the exception
-                is raised once the process has finished, instead of
-                :class:`ExecError`. If another exception is raised instead,
-                for example :class:`ChangeError` or :class:`TimeoutError`, the
-                writer's exception is its ``__cause__``.
+            Exception: whatever reading the ``stdin`` or writing to the
+                ``stdout`` or ``stderr`` passed to :meth:`Client.exec` raised.
+                The process isn't stopped: if reading failed, the process gets
+                end-of-file on its standard input, and if writing failed, the
+                rest of that output is discarded. The exception is raised once
+                the process has finished, instead of :class:`ExecError`. If
+                another exception is raised instead, for example
+                :class:`ChangeError` or :class:`TimeoutError`, this exception
+                is its ``__cause__``.
         """
         with self._client._start_span('pebble wait'):
             exit_code = self._wait()
@@ -2177,13 +2179,14 @@ class ExecProcess(Generic[AnyStr]):
             ChangeError: if there was an error starting or running the process.
             ExecError: if the process exits with a non-zero exit code.
             TypeError: if :meth:`Client.exec` was called with the ``stdout`` argument.
-            Exception: whatever writing to the ``stderr`` passed to
-                :meth:`Client.exec` raised. The process isn't stopped: it keeps
-                running, the rest of that output is discarded, and the exception
-                is raised once the process has finished, instead of
-                :class:`ExecError`. If another exception is raised instead,
-                for example :class:`ChangeError` or :class:`TimeoutError`, the
-                writer's exception is its ``__cause__``.
+            Exception: whatever reading the ``stdin`` or writing to the
+                ``stderr`` passed to :meth:`Client.exec` raised. The process
+                isn't stopped: if reading failed, the process gets end-of-file
+                on its standard input, and if writing failed, the rest of that
+                output is discarded. The exception is raised once the process has
+                finished, instead of :class:`ExecError`. If another exception
+                is raised instead, for example :class:`ChangeError` or
+                :class:`TimeoutError`, this exception is its ``__cause__``.
         """
         with self._client._start_span('pebble wait_output'):
             if self.stdout is None:
@@ -2251,28 +2254,40 @@ def _reader_to_websocket(
     encoding: str,
     cancel_reader: int | None = None,
     bufsize: int = 16 * 1024,
+    errors: list[Exception] | None = None,
 ) -> None:
-    """Read reader through to EOF and send each chunk read to the websocket."""
+    """Read reader through to EOF and send each chunk read to the websocket.
+
+    If reading or encoding raises and *errors* is given, the exception is
+    appended to *errors* and the end of the input is sent, so that the process
+    isn't left waiting for more input. Otherwise, the exception is raised.
+    """
     try:
         while True:
-            if cancel_reader is not None:
-                # Wait for either a read to be ready or the caller to cancel stdin.
-                # If the reader is also ready, drain it first so a cancel that
-                # arrives before this thread runs doesn't drop pending input.
-                result = select.select([cancel_reader, reader], [], [])
-                if reader not in result[0]:
-                    break
+            try:
+                if cancel_reader is not None:
+                    # Wait for either a read to be ready or the caller to cancel stdin.
+                    # If the reader is also ready, drain it first so a cancel that
+                    # arrives before this thread runs doesn't drop pending input.
+                    result = select.select([cancel_reader, reader], [], [])
+                    if reader not in result[0]:
+                        break
 
-            chunk = reader.read(bufsize)
+                chunk = reader.read(bufsize)
+                if isinstance(chunk, str):
+                    chunk = chunk.encode(encoding)
+            except Exception as e:
+                if errors is None:
+                    raise
+                errors.append(e)
+                break
             if not chunk:
                 break
-            if isinstance(chunk, str):
-                chunk = chunk.encode(encoding)
             ws.send_binary(chunk)
 
         ws.send('{"command":"end"}')  # Send "end" command as TEXT frame to signal EOF
     except (websocket.WebSocketException, OSError) as e:
-        # The websocket or cancel pipe was closed underneath us (for example,
+        # The websocket was closed underneath us (for example,
         # because the exec failed and ExecProcess._wait tore the connection
         # down), so there's nowhere to send the rest of the input to.
         logger.debug('exec stdin forwarder stopped: %s', e)
@@ -3726,7 +3741,12 @@ class Client:
                     cancel_stdin = _cancel_stdin
 
                 stdin_thread = _start_thread(
-                    _reader_to_websocket, stdin, stdio_ws, encoding, cancel_reader
+                    _reader_to_websocket,
+                    stdin,
+                    stdio_ws,
+                    encoding,
+                    cancel_reader,
+                    errors=output_errors,
                 )
                 threads.append(stdin_thread)
                 process_stdin = None

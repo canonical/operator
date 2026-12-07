@@ -4966,6 +4966,65 @@ class TestExec:
         threading.Thread.join(thread, timeout=5)
         assert not thread.is_alive()
 
+    @pytest.mark.parametrize('stdin_kind', ['encode', 'encode_file', 'read', 'read_os', 'select'])
+    @pytest.mark.parametrize('method', ['wait', 'wait_output'])
+    def test_wait_stdin_raises(
+        self,
+        client: MockClient,
+        monkeypatch: pytest.MonkeyPatch,
+        stdin_kind: str,
+        method: str,
+    ):
+        """An error from reading stdin is raised by wait(), and the input is still ended.
+
+        Without the end of the input, a command that reads all of it never
+        finishes (canonical/operator#3062).
+        """
+        thread_errors: list[threading.ExceptHookArgs] = []
+        monkeypatch.setattr(threading, 'excepthook', thread_errors.append)
+        stdio, stderr, _ = self.add_responses(client, '123', 0)
+        stdio.receives.append('{"command":"end"}')
+        stderr.receives.append('{"command":"end"}')
+
+        class ReadRaises(io.BytesIO):
+            def __init__(self, error: Exception):
+                super().__init__()
+                self.error = error
+
+            def read(self, size: int | None = -1) -> bytes:
+                raise self.error
+
+        class ClosedAfterExec(io.BytesIO):
+            # The file has a descriptor when exec() checks for one, and is
+            # closed by the time the stdin thread selects on it.
+            def __init__(self, fd: int):
+                super().__init__()
+                self.fds = [fd]
+
+            def fileno(self) -> int:
+                if self.fds:
+                    return self.fds.pop()
+                raise ValueError('I/O operation on closed file.')
+
+        with tempfile.TemporaryFile('w+', encoding='utf-8') as f:
+            f.write('héllo')
+            f.seek(0)
+            stdin, encoding, expected = {
+                'encode': (io.StringIO('héllo'), 'ascii', UnicodeEncodeError),
+                'encode_file': (f, 'ascii', UnicodeEncodeError),
+                'read': (ReadRaises(ValueError('closed file')), None, ValueError),
+                'read_os': (ReadRaises(OSError(5, 'Input/output error')), None, OSError),
+                'select': (ClosedAfterExec(f.fileno()), None, ValueError),
+            }[stdin_kind]
+            process = client.exec(
+                ['cat'], stdin=typing.cast('typing.Any', stdin), encoding=encoding
+            )
+            with pytest.raises(expected):
+                getattr(process, method)()
+
+        assert stdio.sends[-1] == ('TXT', '{"command":"end"}')
+        assert thread_errors == []
+
     @pytest.mark.parametrize('stdin_kind', ['bytes', 'file'])
     @pytest.mark.parametrize('method', ['wait', 'wait_output'])
     def test_wait_stdin_not_read(
@@ -5106,6 +5165,16 @@ class TestExec:
             typing.cast('pebble._WebSocket', ws),
             'utf-8',
         )  # Must return cleanly rather than raise.
+
+    def test_reader_to_websocket_raises_without_errors_list(self):
+        ws = MockWebsocket()
+        reader = io.StringIO('héllo')
+        with pytest.raises(UnicodeEncodeError):
+            pebble._reader_to_websocket(
+                typing.cast('pebble._WebsocketReader', reader),
+                typing.cast('pebble._WebSocket', ws),
+                'ascii',
+            )
 
 
 class TestIdentity:
