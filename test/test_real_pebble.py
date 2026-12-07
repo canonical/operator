@@ -34,6 +34,7 @@ binary on the PATH.
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import os
 import pathlib
@@ -595,6 +596,19 @@ def _discard_result(call: _PebbleCase) -> _PebbleCase:
     return run
 
 
+def _error_name(case: _PebbleCase, client: pebble.Client) -> str | None:
+    try:
+        case(client)
+    except Exception as error:
+        return type(error).__name__
+    return None
+
+
+def _error_class(call: _PebbleCase) -> _PebbleCase:
+    """Return the class of the error the call raises, without the code and message."""
+    return functools.partial(_error_name, call)
+
+
 _PEBBLE_CASES: dict[str, _PebbleCase] = {
     # Layers and the plan.
     'layer-add': _add_services,
@@ -680,14 +694,24 @@ _PEBBLE_CASES: dict[str, _PebbleCase] = {
     'services-start-no-services': _steps(_add_services, lambda c: c.start_services([])),
     'services-start-an-unknown-service': _steps(_add_services, lambda c: c.start_services(['x'])),
     'services-start-a-known-and-an-unknown-service': _steps(
-        _add_services, lambda c: c.start_services(['c', 'x'])
+        _add_services, _error_class(lambda c: c.start_services(['c', 'x']))
     ),
     'services-stop-an-unknown-service': _steps(_add_services, lambda c: c.stop_services(['x'])),
     'services-replan': _steps(
-        lambda c: _add_services(c, startup='enabled'), lambda c: c.replan_services()
+        lambda c: _add_services(c, startup='enabled'),
+        _discard_result(lambda c: c.replan_services()),
     ),
+    'services-replan-result': lambda c: c.replan_services(),
     'services-autostart': _steps(
-        lambda c: _add_services(c, startup='enabled'), lambda c: c.autostart_services()
+        lambda c: _add_services(c, startup='enabled'),
+        _discard_result(lambda c: c.autostart_services()),
+    ),
+    'services-autostart-result': _steps(
+        lambda c: c.add_layer(
+            'l',
+            {'services': {'s': {'override': 'replace', 'command': _SLEEP, 'startup': 'enabled'}}},
+        ),
+        lambda c: c.autostart_services(),
     ),
     'services-get-by-name': _steps(_add_services, lambda c: c.get_services(['a', 'x'])),
     'services-get-with-empty-names': _steps(_add_services, lambda c: c.get_services([])),
@@ -744,11 +768,13 @@ _PEBBLE_CASES: dict[str, _PebbleCase] = {
     'checks-start-a-running-check': _steps(_add_checks, lambda c: c.start_checks(['up'])),
     'checks-stop-a-running-check': _steps(_add_checks, lambda c: c.stop_checks(['up'])),
     'checks-stop-a-stopped-check': _steps(_add_checks, lambda c: c.stop_checks(['off'])),
+    'checks-start-an-unknown-check': _steps(_add_checks, lambda c: c.start_checks(['x'])),
     'checks-start-a-known-and-an-unknown-check': _steps(
-        _add_checks, lambda c: c.start_checks(['off', 'x'])
+        _add_checks, _error_class(lambda c: c.start_checks(['off', 'x']))
     ),
+    'checks-stop-an-unknown-check': _steps(_add_checks, lambda c: c.stop_checks(['x'])),
     'checks-stop-a-known-and-an-unknown-check': _steps(
-        _add_checks, lambda c: c.stop_checks(['up', 'x'])
+        _add_checks, _error_class(lambda c: c.stop_checks(['up', 'x']))
     ),
     'checks-start-no-checks': _steps(_add_checks, lambda c: c.start_checks([])),
     'checks-stop-no-checks': _steps(_add_checks, lambda c: c.stop_checks([])),
@@ -756,7 +782,10 @@ _PEBBLE_CASES: dict[str, _PebbleCase] = {
 
 # What each known difference is. A case that differs is marked
 # xfail(strict=True) with one of these, so the PR that fixes a difference
-# has to remove its cases from _PEBBLE_XFAILS.
+# has to remove its cases from _PEBBLE_XFAILS. Each difference has cases of
+# its own, and the other cases leave it out (with _discard_result,
+# _error_class, or by returning only what they're about), so that an xfail
+# doesn't hide anything else in its case.
 _PLAN_NOT_VALIDATED = 'the combined plan is not validated when a layer is added'
 _DURATIONS = "the plan has durations as they were added, rather than in Pebble's format"
 _REQUIRES = 'starting and stopping services does not follow requires'
@@ -766,9 +795,9 @@ _CHECK_ORDER = 'checks are returned in layer or request order rather than by nam
 _CHECK_STARTUP = "a check's info has startup unset rather than enabled"
 _CHECK_SUCCESSES = "a check's info has successes None rather than 0"
 _CHECK_CHANGE_ID = "a check without a change has a change_id of ChangeID('') rather than None"
-_CHECK_NAMES = (
-    'start_checks and stop_checks change the known checks before failing on an unknown one, '
-    "and the error isn't Pebble's 400"
+_CHECK_NAME_ERRORS = "an unknown check name is a 404 with its own message, not Pebble's 400"
+_CHECK_NAMES_NOT_ATOMIC = (
+    'start_checks and stop_checks change the known checks before failing on an unknown one'
 )
 _EMPTY_CHECK_NAMES = 'start_checks and stop_checks accept an empty list of names'
 _NO_CONNECTION = 'does not check the connection'
@@ -782,18 +811,19 @@ _PEBBLE_XFAILS = {
     'services-stop-b-which-a-requires': _REQUIRES,
     'services-replan-starts-what-an-enabled-service-requires': _REQUIRES,
     'services-start-an-unknown-service': _SERVICE_ERRORS,
-    'services-start-a-known-and-an-unknown-service': _SERVICE_ERRORS,
     'services-stop-an-unknown-service': _SERVICE_ERRORS,
-    'services-replan': _REPLAN_RESULT,
-    'services-autostart': _REPLAN_RESULT,
+    'services-replan-result': _REPLAN_RESULT,
+    'services-autostart-result': _REPLAN_RESULT,
     'checks-get-order': _CHECK_ORDER,
     'checks-start-order': _CHECK_ORDER,
     'checks-stop-order': _CHECK_ORDER,
     'checks-get-startup': _CHECK_STARTUP,
     'checks-get-successes': _CHECK_SUCCESSES,
     'checks-get-change-id': _CHECK_CHANGE_ID,
-    'checks-start-a-known-and-an-unknown-check': _CHECK_NAMES,
-    'checks-stop-a-known-and-an-unknown-check': _CHECK_NAMES,
+    'checks-start-an-unknown-check': _CHECK_NAME_ERRORS,
+    'checks-start-a-known-and-an-unknown-check': _CHECK_NAMES_NOT_ATOMIC,
+    'checks-stop-an-unknown-check': _CHECK_NAME_ERRORS,
+    'checks-stop-a-known-and-an-unknown-check': _CHECK_NAMES_NOT_ATOMIC,
     'checks-start-no-checks': _EMPTY_CHECK_NAMES,
     'checks-stop-no-checks': _EMPTY_CHECK_NAMES,
 }
@@ -989,14 +1019,6 @@ _NO_CONNECTION_XFAILS = {
     'get_notice': _NO_CONNECTION,
     'get_notices': _NO_CONNECTION,
 }
-
-
-def _error_name(case: _PebbleCase, client: pebble.Client) -> str | None:
-    try:
-        case(client)
-    except Exception as error:
-        return type(error).__name__
-    return None
 
 
 @pytest.mark.skipif(
