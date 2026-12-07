@@ -567,14 +567,14 @@ def _discard_result(call: _PebbleCase) -> _PebbleCase:
 
 _PEBBLE_CASES: dict[str, _PebbleCase] = {
     # Layers and the plan.
-    'layer: add': _add_services,
-    'layer: second layer merges into a service': _steps(
+    'layer-add': _add_services,
+    'layer-second-layer-merges-into-a-service': _steps(
         _add_services,
         lambda c: c.add_layer(
             'more', {'services': {'a': {'override': 'merge', 'environment': {'X': '1'}}}}
         ),
     ),
-    'layer: same label with combine': _steps(
+    'layer-same-label-with-combine': _steps(
         _add_services,
         lambda c: c.add_layer(
             'base',
@@ -582,42 +582,40 @@ _PEBBLE_CASES: dict[str, _PebbleCase] = {
             combine=True,
         ),
     ),
-    'layer: same label without combine': _steps(_add_services, _add_services),
-    'layer: service without override': lambda c: c.add_layer(
+    'layer-same-label-without-combine': _steps(_add_services, _add_services),
+    'layer-service-without-override': lambda c: c.add_layer(
         'l', {'services': {'s': {'command': _SLEEP}}}
     ),
-    'layer: check without override': lambda c: c.add_layer(
+    'layer-check-without-override': lambda c: c.add_layer(
         'l', {'checks': {'k': {'exec': {'command': 'true'}}}}
     ),
-    'layer: log target without override': lambda c: c.add_layer(
+    'layer-log-target-without-override': lambda c: c.add_layer(
         'l', {'log-targets': {'t': {'type': 'loki', 'location': 'http://localhost:3100'}}}
     ),
-    'layer: invalid override': lambda c: c.add_layer(
+    'layer-invalid-override': lambda c: c.add_layer(
         'l', {'services': {'s': {'override': 'bogus', 'command': _SLEEP}}}
     ),
-    'layer: service without command': lambda c: c.add_layer(
+    'layer-service-without-command': lambda c: c.add_layer(
         'l', {'services': {'s': {'override': 'replace', 'startup': 'enabled'}}}
     ),
-    'layer: merge into a service that does not exist': lambda c: c.add_layer(
+    'layer-merge-into-a-service-that-does-not-exist': lambda c: c.add_layer(
         'l', {'services': {'s': {'override': 'merge', 'environment': {'X': '1'}}}}
     ),
-    'layer: service requires a service that does not exist': lambda c: c.add_layer(
+    'layer-service-requires-a-service-that-does-not-exist': lambda c: c.add_layer(
         'l', {'services': {'s': {'override': 'replace', 'command': _SLEEP, 'requires': ['x']}}}
     ),
-    'layer: check without http, tcp or exec': lambda c: c.add_layer(
+    'layer-check-without-http-tcp-or-exec': lambda c: c.add_layer(
         'l', {'checks': {'k': {'override': 'replace', 'period': '1h0m0s'}}}
     ),
-    'layer: check with threshold 0': _add_checks,
+    'layer-check-with-threshold-0': _add_checks,
     # Services.
-    'services: start a, which requires b': _steps(
-        _add_services, lambda c: c.start_services(['a'])
-    ),
-    'services: stop b, which a requires': _steps(
+    'services-start-a-which-requires-b': _steps(_add_services, lambda c: c.start_services(['a'])),
+    'services-stop-b-which-a-requires': _steps(
         _add_services,
         lambda c: c.start_services(['a', 'b']),
         lambda c: c.stop_services(['b']),
     ),
-    'services: replan starts what an enabled service requires': _steps(
+    'services-replan-starts-what-an-enabled-service-requires': _steps(
         lambda c: c.add_layer(
             'base',
             {
@@ -634,56 +632,56 @@ _PEBBLE_CASES: dict[str, _PebbleCase] = {
         ),
         _discard_result(lambda c: c.replan_services()),
     ),
-    'services: start an active service': _steps(
+    'services-start-an-active-service': _steps(
         _add_services, lambda c: c.start_services(['c']), lambda c: c.start_services(['c'])
     ),
-    'services: stop an inactive service': _steps(_add_services, lambda c: c.stop_services(['c'])),
-    'services: restart an inactive service': _steps(
+    'services-stop-an-inactive-service': _steps(_add_services, lambda c: c.stop_services(['c'])),
+    'services-restart-an-inactive-service': _steps(
         _add_services, lambda c: c.restart_services(['c'])
     ),
-    'services: start no services': _steps(_add_services, lambda c: c.start_services([])),
-    'services: start an unknown service': _steps(_add_services, lambda c: c.start_services(['x'])),
-    'services: start a known and an unknown service': _steps(
+    'services-start-no-services': _steps(_add_services, lambda c: c.start_services([])),
+    'services-start-an-unknown-service': _steps(_add_services, lambda c: c.start_services(['x'])),
+    'services-start-a-known-and-an-unknown-service': _steps(
         _add_services, lambda c: c.start_services(['c', 'x'])
     ),
-    'services: stop an unknown service': _steps(_add_services, lambda c: c.stop_services(['x'])),
-    'services: replan': _steps(
+    'services-stop-an-unknown-service': _steps(_add_services, lambda c: c.stop_services(['x'])),
+    'services-replan': _steps(
         lambda c: _add_services(c, startup='enabled'), lambda c: c.replan_services()
     ),
-    'services: autostart': _steps(
+    'services-autostart': _steps(
         lambda c: _add_services(c, startup='enabled'), lambda c: c.autostart_services()
     ),
-    'services: get by name': _steps(_add_services, lambda c: c.get_services(['a', 'x'])),
-    'services: get with empty names': _steps(_add_services, lambda c: c.get_services([])),
-    'services: signal an inactive service': _steps(
+    'services-get-by-name': _steps(_add_services, lambda c: c.get_services(['a', 'x'])),
+    'services-get-with-empty-names': _steps(_add_services, lambda c: c.get_services([])),
+    'services-signal-an-inactive-service': _steps(
         _add_services, lambda c: c.send_signal('SIGHUP', ['c'])
     ),
-    'services: signal an unknown service': _steps(
+    'services-signal-an-unknown-service': _steps(
         _add_services, lambda c: c.send_signal('SIGHUP', ['x'])
     ),
     # Checks.
-    'checks: get': _steps(_add_checks, lambda c: c.get_checks()),
-    'checks: get by name': _steps(
+    'checks-get': _steps(_add_checks, lambda c: c.get_checks()),
+    'checks-get-by-name': _steps(
         _add_checks, lambda c: [info.name for info in c.get_checks(names=['up', 'x'])]
     ),
-    'checks: get with empty names': _steps(
+    'checks-get-with-empty-names': _steps(
         _add_checks, lambda c: sorted(info.name for info in c.get_checks(names=[]))
     ),
-    'checks: get by level': _steps(
+    'checks-get-by-level': _steps(
         _add_checks, lambda c: c.get_checks(level=pebble.CheckLevel.ALIVE)
     ),
-    'checks: start a disabled check': _steps(_add_checks, lambda c: c.start_checks(['off'])),
-    'checks: start a running check': _steps(_add_checks, lambda c: c.start_checks(['up'])),
-    'checks: stop a running check': _steps(_add_checks, lambda c: c.stop_checks(['up'])),
-    'checks: stop a stopped check': _steps(_add_checks, lambda c: c.stop_checks(['off'])),
-    'checks: start a known and an unknown check': _steps(
+    'checks-start-a-disabled-check': _steps(_add_checks, lambda c: c.start_checks(['off'])),
+    'checks-start-a-running-check': _steps(_add_checks, lambda c: c.start_checks(['up'])),
+    'checks-stop-a-running-check': _steps(_add_checks, lambda c: c.stop_checks(['up'])),
+    'checks-stop-a-stopped-check': _steps(_add_checks, lambda c: c.stop_checks(['off'])),
+    'checks-start-a-known-and-an-unknown-check': _steps(
         _add_checks, lambda c: c.start_checks(['off', 'x'])
     ),
-    'checks: stop a known and an unknown check': _steps(
+    'checks-stop-a-known-and-an-unknown-check': _steps(
         _add_checks, lambda c: c.stop_checks(['up', 'x'])
     ),
-    'checks: start no checks': _steps(_add_checks, lambda c: c.start_checks([])),
-    'checks: stop no checks': _steps(_add_checks, lambda c: c.stop_checks([])),
+    'checks-start-no-checks': _steps(_add_checks, lambda c: c.start_checks([])),
+    'checks-stop-no-checks': _steps(_add_checks, lambda c: c.stop_checks([])),
 }
 
 # What each known difference is. A case that differs is marked
@@ -703,28 +701,28 @@ _EMPTY_CHECK_NAMES = 'start_checks and stop_checks accept an empty list of names
 _NO_CONNECTION = 'works with can_connect=False'
 
 _PEBBLE_XFAILS = {
-    'layer: same label without combine': _LAYER_ERRORS,
-    'layer: service without override': _LAYER_ERRORS,
-    'layer: check without override': _LAYER_ERRORS,
-    'layer: log target without override': _LAYER_ERRORS,
-    'layer: invalid override': _LAYER_ERRORS,
-    'layer: service without command': _PLAN_NOT_VALIDATED,
-    'layer: merge into a service that does not exist': _PLAN_NOT_VALIDATED,
-    'layer: service requires a service that does not exist': _PLAN_NOT_VALIDATED,
-    'layer: check without http, tcp or exec': _PLAN_NOT_VALIDATED,
-    'services: start a, which requires b': _REQUIRES,
-    'services: stop b, which a requires': _REQUIRES,
-    'services: replan starts what an enabled service requires': _REQUIRES,
-    'services: start an unknown service': _SERVICE_ERRORS,
-    'services: start a known and an unknown service': _SERVICE_ERRORS,
-    'services: stop an unknown service': _SERVICE_ERRORS,
-    'services: replan': _REPLAN_RESULT,
-    'services: autostart': _REPLAN_RESULT,
-    'checks: get': _CHECK_INFO,
-    'checks: start a known and an unknown check': _CHECK_NAMES,
-    'checks: stop a known and an unknown check': _CHECK_NAMES,
-    'checks: start no checks': _EMPTY_CHECK_NAMES,
-    'checks: stop no checks': _EMPTY_CHECK_NAMES,
+    'layer-same-label-without-combine': _LAYER_ERRORS,
+    'layer-service-without-override': _LAYER_ERRORS,
+    'layer-check-without-override': _LAYER_ERRORS,
+    'layer-log-target-without-override': _LAYER_ERRORS,
+    'layer-invalid-override': _LAYER_ERRORS,
+    'layer-service-without-command': _PLAN_NOT_VALIDATED,
+    'layer-merge-into-a-service-that-does-not-exist': _PLAN_NOT_VALIDATED,
+    'layer-service-requires-a-service-that-does-not-exist': _PLAN_NOT_VALIDATED,
+    'layer-check-without-http-tcp-or-exec': _PLAN_NOT_VALIDATED,
+    'services-start-a-which-requires-b': _REQUIRES,
+    'services-stop-b-which-a-requires': _REQUIRES,
+    'services-replan-starts-what-an-enabled-service-requires': _REQUIRES,
+    'services-start-an-unknown-service': _SERVICE_ERRORS,
+    'services-start-a-known-and-an-unknown-service': _SERVICE_ERRORS,
+    'services-stop-an-unknown-service': _SERVICE_ERRORS,
+    'services-replan': _REPLAN_RESULT,
+    'services-autostart': _REPLAN_RESULT,
+    'checks-get': _CHECK_INFO,
+    'checks-start-a-known-and-an-unknown-check': _CHECK_NAMES,
+    'checks-stop-a-known-and-an-unknown-check': _CHECK_NAMES,
+    'checks-start-no-checks': _EMPTY_CHECK_NAMES,
+    'checks-stop-no-checks': _EMPTY_CHECK_NAMES,
 }
 
 
@@ -780,7 +778,7 @@ def _pebble_state(client: pebble.Client) -> tuple[object, ...]:
         (info.name, _enum_value(info.startup), _enum_value(info.current))
         for info in client.get_services()
     )
-    # The startup and successes fields are compared by the 'checks: get' case
+    # The startup and successes fields are compared by the checks-get case
     # only, so that their difference doesn't hide the others.
     checks = sorted(
         (
