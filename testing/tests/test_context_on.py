@@ -358,6 +358,19 @@ def test_relation_departed_event():
         assert isinstance(collect_status, ops.CollectStatusEvent)
 
 
+def test_relation_departed_event_unit_zero():
+    ctx = scenario.Context(ContextCharm, meta=META, actions=ACTIONS)
+    relation = scenario.Relation('baz')
+    state_in = scenario.State(relations=[relation])
+    # Unit 0 is a valid departing unit, and must not be mistaken for "not given".
+    with ctx(ctx.on.relation_departed(relation, remote_unit=2, departing_unit=0), state_in) as mgr:
+        mgr.run()
+        relation_event, _ = mgr.charm.observed
+        assert isinstance(relation_event, ops.RelationDepartedEvent)
+        assert relation_event.departing_unit is not None
+        assert relation_event.departing_unit.name == 'remote/0'
+
+
 class CustomEvent(ops.EventBase):
     pass
 
@@ -517,6 +530,103 @@ def test_custom_event_no_args():
         mgr.run()
         custom_event, collect_status = mgr.charm.observed
         assert isinstance(collect_status, ops.CollectStatusEvent)
+        assert isinstance(custom_event, CustomEvent)
+
+
+class CustomCharmWithProperties(CustomCharm):
+    @property
+    def broken(self) -> str:
+        raise RuntimeError('this property must not be evaluated to find the event source')
+
+
+class MyConsumerWithProperties(MyConsumer):
+    @property
+    def broken(self) -> str:
+        raise RuntimeError('this property must not be evaluated to find the event source')
+
+
+class CustomCharmWithPropertyObjects(ContextCharm):
+    def __init__(self, framework: ops.Framework):
+        super().__init__(framework)
+        self.consumer = MyConsumerWithProperties(self)
+        framework.observe(self.consumer.on.foo_started, self._on_event)
+
+
+@pytest.mark.parametrize('charm_type', [CustomCharmWithProperties, CustomCharmWithPropertyObjects])
+def test_custom_event_does_not_run_properties(charm_type: type[ContextCharm]):
+    ctx = scenario.Context(charm_type, meta=META, actions=ACTIONS)
+    with ctx(ctx.on.custom(MyConsumer.on.foo_started), scenario.State()) as mgr:
+        mgr.run()
+        custom_event, _ = mgr.charm.observed
+        assert isinstance(custom_event, CustomEvent)
+
+
+class CustomCharmWithConsumerProperty(CustomCharm):
+    @property
+    def another_consumer(self) -> MyConsumer:
+        # Running this would raise, because the charm already has this object.
+        return MyConsumer(self)
+
+
+class CustomCharmWithLazyConsumer(ContextCharm):
+    def __init__(self, framework: ops.Framework):
+        super().__init__(framework)
+        framework.observe(self.lazy_consumer.on.foo_started, self._on_event)
+
+    @property
+    def lazy_consumer(self) -> MyConsumer:
+        return MyConsumer(self)
+
+
+class CustomCharmWithBrokenAndLazyConsumer(CustomCharmWithLazyConsumer):
+    @property
+    def broken(self) -> str:
+        raise RuntimeError('this property must not stop the event source search')
+
+
+class MyConsumerWithEventsProperty(ops.Object):
+    def __init__(self, charm: ops.CharmBase):
+        super().__init__(charm, 'my-consumer')
+
+    @property
+    def on(self) -> CustomEvents:
+        # Bind the events to this object without storing them on the class, so
+        # that they're only reachable through this property.
+        return MyConsumer.on.__get__(self, type(self))
+
+
+class CustomCharmWithConsumerEventsProperty(ContextCharm):
+    def __init__(self, framework: ops.Framework):
+        super().__init__(framework)
+        self.consumer = MyConsumerWithEventsProperty(self)
+        framework.observe(self.consumer.on.foo_started, self._on_event)
+
+
+class CustomCharmWithLazyConsumerEventsProperty(ContextCharm):
+    def __init__(self, framework: ops.Framework):
+        super().__init__(framework)
+        framework.observe(self.lazy_consumer.on.foo_started, self._on_event)
+
+    @property
+    def lazy_consumer(self) -> MyConsumerWithEventsProperty:
+        return MyConsumerWithEventsProperty(self)
+
+
+@pytest.mark.parametrize(
+    'charm_type',
+    [
+        CustomCharmWithConsumerProperty,
+        CustomCharmWithLazyConsumer,
+        CustomCharmWithBrokenAndLazyConsumer,
+        CustomCharmWithConsumerEventsProperty,
+        CustomCharmWithLazyConsumerEventsProperty,
+    ],
+)
+def test_custom_event_source_and_properties(charm_type: type[ContextCharm]):
+    ctx = scenario.Context(charm_type, meta=META, actions=ACTIONS)
+    with ctx(ctx.on.custom(MyConsumer.on.foo_started), scenario.State()) as mgr:
+        mgr.run()
+        custom_event, _ = mgr.charm.observed
         assert isinstance(custom_event, CustomEvent)
 
 
