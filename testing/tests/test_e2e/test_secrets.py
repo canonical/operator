@@ -705,7 +705,7 @@ def test_grant_revoke_relation_not_found(command: str, unit: str | None, secret_
     # Juju checks the relation before the secret, so a missing relation wins.
     ctx = Context(Charm, meta={'name': 'local', 'requires': {'foo': {'interface': 'bar'}}})
     secret = Secret({'a': 'b'}, owner='unit', label='mylabel')
-    secrets = {secret} if secret_exists else set()
+    secrets: set[Secret] = {secret} if secret_exists else set()
     with ctx(ctx.on.update_status(), State(secrets=secrets, leader=True)) as mgr:
         backend = mgr.charm.model._backend
         with pytest.raises(ops.RelationNotFoundError):
