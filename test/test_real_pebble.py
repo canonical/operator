@@ -25,6 +25,10 @@ In another terminal, run the tests:
 $ source .tox/unit/bin/activate
 $ RUN_REAL_PEBBLE_TESTS=1 PEBBLE=~/pebble pytest test/test_real_pebble.py -v
 $ deactivate
+
+TestMockPebbleMatchesRealPebble doesn't use the PEBBLE or PEBBLE_SOCKET
+server. It starts a Pebble of its own for each test, so it needs the pebble
+binary on the PATH.
 """
 
 from __future__ import annotations
