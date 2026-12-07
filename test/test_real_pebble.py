@@ -697,6 +697,12 @@ _PEBBLE_CASES: dict[str, _PebbleCase] = {
     ),
     # Checks.
     'checks-get': _steps(_add_checks, lambda c: c.get_checks()),
+    'checks-get-startup': _steps(
+        _add_checks, lambda c: {info.name: info.startup for info in c.get_checks()}
+    ),
+    'checks-get-successes': _steps(
+        _add_checks, lambda c: {info.name: info.successes for info in c.get_checks()}
+    ),
     'checks-get-by-name': _steps(
         _add_checks, lambda c: [info.name for info in c.get_checks(names=['up', 'x'])]
     ),
@@ -733,7 +739,8 @@ _DURATIONS = "the plan has durations as they were added, rather than in Pebble's
 _REQUIRES = 'starting and stopping services does not follow requires'
 _SERVICE_ERRORS = 'an unknown service name is not quoted in the error message'
 _REPLAN_RESULT = 'replan_services and autostart_services return None rather than a change ID'
-_CHECK_INFO = "a check's info has startup unset rather than enabled, and successes None, not 0"
+_CHECK_STARTUP = "a check's info has startup unset rather than enabled"
+_CHECK_SUCCESSES = "a check's info has successes None rather than 0"
 _CHECK_NAMES = (
     'start_checks and stop_checks change the known checks before failing on an unknown one, '
     "and the error isn't Pebble's 400"
@@ -754,7 +761,8 @@ _PEBBLE_XFAILS = {
     'services-stop-an-unknown-service': _SERVICE_ERRORS,
     'services-replan': _REPLAN_RESULT,
     'services-autostart': _REPLAN_RESULT,
-    'checks-get': _CHECK_INFO,
+    'checks-get-startup': _CHECK_STARTUP,
+    'checks-get-successes': _CHECK_SUCCESSES,
     'checks-start-a-known-and-an-unknown-check': _CHECK_NAMES,
     'checks-stop-a-known-and-an-unknown-check': _CHECK_NAMES,
     'checks-start-no-checks': _EMPTY_CHECK_NAMES,
@@ -786,13 +794,12 @@ def _comparable(value: object) -> object:
     if isinstance(value, pebble.ServiceInfo):
         return ('service', value.name, _enum_value(value.startup), _enum_value(value.current))
     if isinstance(value, pebble.CheckInfo):
+        # The startup and successes fields are compared by their own cases.
         return (
             'check',
             value.name,
             _enum_value(value.level),
-            _enum_value(value.startup),
             _enum_value(value.status),
-            value.successes,
             value.failures,
             value.threshold,
             bool(value.change_id),
@@ -814,8 +821,9 @@ def _pebble_state(client: pebble.Client) -> tuple[object, ...]:
         (info.name, _enum_value(info.startup), _enum_value(info.current))
         for info in client.get_services()
     )
-    # The startup and successes fields are compared by the checks-get case
-    # only, so that their difference doesn't hide the others.
+    # The startup and successes fields are compared by the checks-get-startup
+    # and checks-get-successes cases only, so that their differences don't hide
+    # the others.
     checks = sorted(
         (
             info.name,
