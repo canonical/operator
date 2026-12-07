@@ -825,8 +825,11 @@ def fresh_pebble() -> Generator[pebble.Client]:
     The Pebble that `tox -e pebble` starts keeps every layer that earlier
     tests added, and there's no way to remove a layer.
     """
+    # pytest.fail rather than assert, because the xfail(raises=AssertionError)
+    # marks would also catch an AssertionError from this fixture.
     pebble_bin = shutil.which('pebble')
-    assert pebble_bin is not None, 'pebble must be on the PATH'
+    if pebble_bin is None:
+        pytest.fail('pebble must be on the PATH')
     with tempfile.TemporaryDirectory() as pebble_dir:
         process = subprocess.Popen(
             [pebble_bin, 'run', '--create-dirs'],
@@ -935,5 +938,6 @@ class TestMockPebbleMatchesRealPebble:
             real = _error_name(call, pebble.Client(socket_path=socket_path))
         with _testing_pebble_client(can_connect=False) as testing_client:
             mock = _error_name(call, testing_client)
-        assert real == 'ConnectionError'
+        if real != 'ConnectionError':
+            pytest.fail(f'expected ConnectionError from a Pebble that is not running, got {real}')
         assert mock == real
