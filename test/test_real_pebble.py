@@ -831,14 +831,19 @@ def fresh_pebble() -> Generator[pebble.Client]:
     if pebble_bin is None:
         pytest.fail('pebble must be on the PATH')
     with tempfile.TemporaryDirectory() as pebble_dir:
+        socket_path = os.path.join(pebble_dir, '.pebble.socket')
+        # PEBBLE_SOCKET would move the socket, and PEBBLE_COPY_ONCE would seed
+        # the plan, so neither is passed through from the environment.
+        env = {**os.environ, 'PEBBLE': pebble_dir, 'PEBBLE_SOCKET': socket_path}
+        env.pop('PEBBLE_COPY_ONCE', None)
         process = subprocess.Popen(
             [pebble_bin, 'run', '--create-dirs'],
-            env={**os.environ, 'PEBBLE': pebble_dir},
+            env=env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
         try:
-            client = pebble.Client(socket_path=os.path.join(pebble_dir, '.pebble.socket'))
+            client = pebble.Client(socket_path=socket_path)
             deadline = time.monotonic() + 30
             while True:
                 try:
