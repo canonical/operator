@@ -2053,9 +2053,9 @@ class ExecProcess(Generic[AnyStr]):
                 :meth:`Client.exec` raised. The process isn't stopped: it keeps
                 running, the rest of that output is discarded, and the exception
                 is raised once the process has finished, instead of
-                :class:`ExecError`. If :class:`ChangeError` or
-                :class:`TimeoutError` is raised instead, the exception is its
-                ``__cause__``.
+                :class:`ExecError`. If another exception is raised instead,
+                for example :class:`ChangeError` or :class:`TimeoutError`, the
+                writer's exception is its ``__cause__``.
         """
         with self._client._start_span('pebble wait'):
             exit_code = self._wait()
@@ -2079,7 +2079,7 @@ class ExecProcess(Generic[AnyStr]):
             # and at interpreter shutdown block the join of non-daemon
             # threads (#2556).
             self._teardown_after_error()
-            if self._output_errors and e.__cause__ is None:
+            if self._output_errors and isinstance(e, Exception) and e.__cause__ is None:
                 e.__cause__ = self._output_errors[0]
             raise
 
@@ -2181,9 +2181,9 @@ class ExecProcess(Generic[AnyStr]):
                 :meth:`Client.exec` raised. The process isn't stopped: it keeps
                 running, the rest of that output is discarded, and the exception
                 is raised once the process has finished, instead of
-                :class:`ExecError`. If :class:`ChangeError` or
-                :class:`TimeoutError` is raised instead, the exception is its
-                ``__cause__``.
+                :class:`ExecError`. If another exception is raised instead,
+                for example :class:`ChangeError` or :class:`TimeoutError`, the
+                writer's exception is its ``__cause__``.
         """
         with self._client._start_span('pebble wait_output'):
             if self.stdout is None:

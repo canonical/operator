@@ -4925,15 +4925,25 @@ class TestExec:
                 return b''
 
         process = client.exec(['true'], stdin=typing.cast('typing.Any', Blocked()), encoding=None)
+        thread = process._stdin_thread
+        assert thread is not None
+        joins: list[int] = []
+
+        def join(timeout: float | None = None) -> None:
+            joins.append(stdio.shutdown_calls)
+            threading.Thread.join(thread, timeout=0.01)
+
+        thread.join = join
         try:
             with caplog.at_level('WARNING', logger='ops.pebble'):
                 process.wait()
             assert 'stdin thread did not finish' in caplog.text
+            # One join, after the websocket was closed.
+            assert joins == [1]
         finally:
             release.set()
-        assert process._stdin_thread is not None
-        process._stdin_thread.join(timeout=5)
-        assert not process._stdin_thread.is_alive()
+        threading.Thread.join(thread, timeout=5)
+        assert not thread.is_alive()
 
     @pytest.mark.parametrize('stdin_kind', ['bytes', 'file'])
     @pytest.mark.parametrize('method', ['wait', 'wait_output'])
