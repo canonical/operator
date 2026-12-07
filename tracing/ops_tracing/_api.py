@@ -84,6 +84,20 @@ class Tracing(ops.Object):
     list will be used if the earlier two are both ``None``.
     """
 
+    charm: ops.CharmBase
+    """The charm instance that this object configures tracing for."""
+
+    tracing_relation_name: str
+    """The name of the relation that provides the destination to send trace data to."""
+
+    ca_relation_name: str | None
+    """The name of the relation that provides the CA list to validate the tracing
+    destination against, or ``None`` if no such relation is used.
+    """
+
+    ca_data: str | None
+    """A fixed CA list (PEM bundle, a multi-line string), or ``None`` if not provided."""
+
     def __init__(
         self,
         charm: ops.CharmBase,
