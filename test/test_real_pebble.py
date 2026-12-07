@@ -524,32 +524,32 @@ def _add_services(client: pebble.Client, startup: str = 'disabled') -> None:
     )
 
 
+# A running check, a disabled one, and one with a threshold of 0. This is YAML
+# rather than a dict, because the client drops a threshold of 0 from a dict
+# layer, so the 0 would never reach Pebble ('off' is quoted because PyYAML
+# reads it as false). The period is in Pebble's own format, because
+# ops.testing returns the layers as they were added, without normalising them.
+_CHECKS_LAYER = """
+checks:
+  up:
+    override: replace
+    period: 1h0m0s
+    exec: {command: 'true'}
+  'off':
+    override: replace
+    period: 1h0m0s
+    startup: disabled
+    exec: {command: 'true'}
+  zero:
+    override: replace
+    period: 1h0m0s
+    threshold: 0
+    exec: {command: 'true'}
+"""
+
+
 def _add_checks(client: pebble.Client) -> None:
-    """Add a running check, a disabled one, and one with a threshold of 0."""
-    # The period is in Pebble's own format, because ops.testing returns the
-    # layers as they were added, without normalising them.
-    period = '1h0m0s'
-    exec_true: pebble.ExecDict = {'command': 'true'}
-    client.add_layer(
-        'base',
-        {
-            'checks': {
-                'up': {'override': 'replace', 'period': period, 'exec': exec_true},
-                'off': {
-                    'override': 'replace',
-                    'period': period,
-                    'startup': 'disabled',
-                    'exec': exec_true,
-                },
-                'zero': {
-                    'override': 'replace',
-                    'period': period,
-                    'threshold': 0,
-                    'exec': exec_true,
-                },
-            }
-        },
-    )
+    client.add_layer('base', _CHECKS_LAYER)
 
 
 def _steps(*steps: _PebbleCase) -> _PebbleCase:
