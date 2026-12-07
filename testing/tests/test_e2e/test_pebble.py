@@ -349,6 +349,26 @@ def test_pebble_plan(
     assert container.services['barserv'].startup == ops.pebble.ServiceStartup.DISABLED
 
 
+def test_restart_unknown_service():
+    # Pebble rejects the whole request when one of the names isn't in the plan, so a
+    # running service is left running.
+    layer = ops.pebble.Layer({'services': {'foo': {'override': 'replace', 'command': 'sleep'}}})
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'layer1': layer},
+        service_statuses={'foo': ops.pebble.ServiceStatus.ACTIVE},
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.config_changed(), State(containers={container})) as mgr:
+        with pytest.raises(ops.pebble.APIError) as excinfo:
+            mgr.charm.unit.get_container('foo').restart('foo', 'typo')
+        assert excinfo.value.code == 400
+        state_out = mgr.run()
+    services = state_out.get_container('foo').services
+    assert services['foo'].current == ops.pebble.ServiceStatus.ACTIVE
+
+
 class AddLayerWithoutOverrideCharm(ops.CharmBase):
     def __init__(self, framework: ops.Framework):
         super().__init__(framework)
