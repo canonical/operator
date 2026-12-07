@@ -390,6 +390,7 @@ nitpick_ignore = [
     # Please keep this list sorted alphabetically.
     ("py:class", "_AddressDict"),
     ("py:class", "_ChangeDict"),
+    ("py:class", "_CharmTypeCo"),
     ("py:class", "_CheckInfoDict"),
     ("py:class", "_EntityStatus"),
     ("py:class", "_FileInfoDict"),
@@ -430,8 +431,11 @@ nitpick_ignore = [
     ("py:class", "ops.testing._ConfigOption"),
     ("py:class", "ops.testing.CharmType"),
     ("py:obj", "ops.testing.CharmType"),
+    ("py:class", "scenario.context._CharmTypeCo"),
+    ("py:obj", "scenario.context._CharmTypeCo"),
     ("py:obj", "scenario.state.CharmType"),
     ("py:class", "scenario.state.CharmType"),
+    ("py:class", "scenario.state._CharmSpec"),
     ("py:class", "scenario.state._EntityStatus"),
     ("py:class", "scenario.state._RelationType"),
 ]
