@@ -637,6 +637,13 @@ _PEBBLE_CASES: dict[str, _PebbleCase] = {
         'l', {'checks': {'k': {'override': 'replace', 'period': '1h0m0s'}}}
     ),
     'layer-check-with-threshold-0': _add_checks,
+    'layer-durations': lambda c: c.add_layer(
+        'l',
+        {
+            'services': {'s': {'override': 'replace', 'command': _SLEEP, 'kill-delay': '90s'}},
+            'checks': {'k': {'override': 'replace', 'period': '1h', 'exec': {'command': 'true'}}},
+        },
+    ),
     # Services.
     'services-start-a-which-requires-b': _steps(_add_services, lambda c: c.start_services(['a'])),
     'services-stop-b-which-a-requires': _steps(
@@ -722,6 +729,7 @@ _PEBBLE_CASES: dict[str, _PebbleCase] = {
 # xfail(strict=True) with one of these, so the PR that fixes a difference
 # has to remove its cases from _PEBBLE_XFAILS.
 _PLAN_NOT_VALIDATED = 'the combined plan is not validated when a layer is added'
+_DURATIONS = "the plan has durations as they were added, rather than in Pebble's format"
 _REQUIRES = 'starting and stopping services does not follow requires'
 _SERVICE_ERRORS = 'an unknown service name is not quoted in the error message'
 _REPLAN_RESULT = 'replan_services and autostart_services return None rather than a change ID'
@@ -737,6 +745,7 @@ _PEBBLE_XFAILS = {
     'layer-service-without-command': _PLAN_NOT_VALIDATED,
     'layer-service-requires-a-service-that-does-not-exist': _PLAN_NOT_VALIDATED,
     'layer-check-without-http-tcp-or-exec': _PLAN_NOT_VALIDATED,
+    'layer-durations': _DURATIONS,
     'services-start-a-which-requires-b': _REQUIRES,
     'services-stop-b-which-a-requires': _REQUIRES,
     'services-replan-starts-what-an-enabled-service-requires': _REQUIRES,
