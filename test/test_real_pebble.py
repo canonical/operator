@@ -703,6 +703,9 @@ _PEBBLE_CASES: dict[str, _PebbleCase] = {
     'checks-get-successes': _steps(
         _add_checks, lambda c: {info.name: info.successes for info in c.get_checks()}
     ),
+    'checks-get-change-id': _steps(
+        _add_checks, lambda c: {info.name: info.change_id is None for info in c.get_checks()}
+    ),
     'checks-get-by-name': _steps(
         _add_checks, lambda c: [info.name for info in c.get_checks(names=['up', 'x'])]
     ),
@@ -741,6 +744,7 @@ _SERVICE_ERRORS = 'an unknown service name is not quoted in the error message'
 _REPLAN_RESULT = 'replan_services and autostart_services return None rather than a change ID'
 _CHECK_STARTUP = "a check's info has startup unset rather than enabled"
 _CHECK_SUCCESSES = "a check's info has successes None rather than 0"
+_CHECK_CHANGE_ID = "a check without a change has a change_id of ChangeID('') rather than None"
 _CHECK_NAMES = (
     'start_checks and stop_checks change the known checks before failing on an unknown one, '
     "and the error isn't Pebble's 400"
@@ -763,6 +767,7 @@ _PEBBLE_XFAILS = {
     'services-autostart': _REPLAN_RESULT,
     'checks-get-startup': _CHECK_STARTUP,
     'checks-get-successes': _CHECK_SUCCESSES,
+    'checks-get-change-id': _CHECK_CHANGE_ID,
     'checks-start-a-known-and-an-unknown-check': _CHECK_NAMES,
     'checks-stop-a-known-and-an-unknown-check': _CHECK_NAMES,
     'checks-start-no-checks': _EMPTY_CHECK_NAMES,
@@ -794,7 +799,8 @@ def _comparable(value: object) -> object:
     if isinstance(value, pebble.ServiceInfo):
         return ('service', value.name, _enum_value(value.startup), _enum_value(value.current))
     if isinstance(value, pebble.CheckInfo):
-        # The startup and successes fields are compared by their own cases.
+        # The startup and successes fields are compared by their own cases, and
+        # so is whether change_id is None or ChangeID('').
         return (
             'check',
             value.name,
@@ -821,8 +827,9 @@ def _pebble_state(client: pebble.Client) -> tuple[object, ...]:
         (info.name, _enum_value(info.startup), _enum_value(info.current))
         for info in client.get_services()
     )
-    # The startup and successes fields are compared by the checks-get-startup
-    # and checks-get-successes cases only, so that their differences don't hide
+    # The startup and successes fields, and whether change_id is None or
+    # ChangeID(''), are compared by the checks-get-startup, checks-get-successes
+    # and checks-get-change-id cases only, so that their differences don't hide
     # the others.
     checks = sorted(
         (
