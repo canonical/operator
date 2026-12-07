@@ -31,5 +31,6 @@ sphinx-sitemap~=2.9
 sphinx-llm~=0.4
 
 # Vale dependencies
-rst2html
+# Vale checks .rst files with the rst2html command, which comes from docutils
+# (a Sphinx dependency).
 vale==3.13.0.0

@@ -38,6 +38,7 @@ from ops import CharmBase, CharmEvents, SecretRotate, StatusBase, pebble
 from ops import CloudCredential as CloudCredential_Ops
 from ops import CloudSpec as CloudSpec_Ops
 from ops import ProxyConfig as ProxyConfig_Ops
+from ops._private import pebble_layers
 
 from . import _charmcraft_extensions
 from .errors import MetadataNotFoundError, StateValidationError
@@ -57,7 +58,7 @@ if TYPE_CHECKING:  # pragma: no cover
     # defaults; these have no metadata equivalent and pass straight through.
     class _StateKwargsRest(TypedDict, total=False):
         networks: Iterable[Network]
-        opened_ports: Iterable[Port]
+        opened_ports: Iterable[Port | ops.Port]
         leader: bool
         model: Model
         secrets: Iterable[Secret]
@@ -410,7 +411,9 @@ class Secret:
         object.__setattr__(self, 'expire', expire)
         object.__setattr__(self, 'rotate', rotate)
         object.__setattr__(self, '_tracked_revision', 1)
-        object.__setattr__(self, '_latest_revision', 1)
+        # Different latest content means there is a newer revision than the tracked one.
+        has_newer = latest_content is not None and dict(latest_content) != dict(tracked_content)
+        object.__setattr__(self, '_latest_revision', 2 if has_newer else 1)
 
     def __hash__(self) -> int:
         return hash(self.id)
@@ -450,10 +453,12 @@ class Secret:
         description: str | None = None,
         expire: datetime.datetime | None = None,
         rotate: SecretRotate | None = None,
+        new_revision: bool = False,
     ):
-        """Update the metadata."""
+        """Update the metadata, and the content if a new revision is being created."""
         # bypass frozen dataclass
-        object.__setattr__(self, '_latest_revision', self._latest_revision + 1)
+        if new_revision:
+            object.__setattr__(self, '_latest_revision', self._latest_revision + 1)
         if content:
             object.__setattr__(self, 'latest_content', content)
         if label:
@@ -615,11 +620,14 @@ class Network:
     def __init__(
         self,
         binding_name: str,
-        bind_addresses: Iterable[BindAddress] = (BindAddress([Address('192.0.2.0')]),),
+        bind_addresses: Iterable[BindAddress] | None = None,
         *,
         ingress_addresses: Iterable[str] = ('192.0.2.0',),
         egress_subnets: Iterable[str] = ('192.0.2.0/24',),
     ):
+        if bind_addresses is None:
+            # A fresh default each time: BindAddress.addresses is a list.
+            bind_addresses = (BindAddress([Address('192.0.2.0')]),)
         object.__setattr__(self, 'binding_name', binding_name)
         object.__setattr__(self, 'bind_addresses', list(bind_addresses))
         object.__setattr__(
@@ -655,6 +663,18 @@ def _next_relation_id(*, update: bool = True):
     return cur
 
 
+# Unit databags no longer default to these keys: they're overlaid when the
+# charm reads a databag (see ``RelationBase``). The constant stays because
+# pytest-interface-tester imports it to strip the Juju-managed keys before
+# checking a databag, and only uses the key names.
+_DEFAULT_IP = '192.0.2.0'
+_DEFAULT_JUJU_DATABAG: dict[str, str] = {
+    'egress-subnets': _DEFAULT_IP,
+    'ingress-address': _DEFAULT_IP,
+    'private-address': _DEFAULT_IP,
+}
+
+
 # Unlike the other state classes in this module, ``RelationBase`` (and its
 # subclasses) still uses the dataclass-generated ``__init__``. This means the
 # init signature and the attribute type are the same annotation, so we can't
@@ -670,9 +690,21 @@ class RelationBase:
     `endpoint`. The `interface` will be derived from the charm's metadata. When
     fully defaulted, there are no remote units, the remote application is
     called ``remote``, only has a single unit ``remote/0``, and nobody has
-    written any data to the databags yet (other than the keys that Juju adds to
-    all databags). That is typically the state of a relation when the first unit
-    joins it.
+    written any relation data yet. That is typically the state of a
+    relation when the first unit joins it.
+
+    Juju writes ``ingress-address`` and ``egress-subnets`` (and on Juju 3,
+    ``private-address``) to each unit's relation data when the unit joins the
+    relation. These keys aren't in the state unless the test or the charm puts
+    them there, but when the charm reads a unit's data, Scenario adds any that
+    are missing. This unit's values come from the :class:`Network` for the
+    endpoint, and other units get distinct made-up addresses. To give a unit a
+    specific address, set the key in that unit's data. On Juju 4, Scenario
+    ignores the charm's changes to ``ingress-address`` and ``egress-subnets`` in
+    its own unit data, as Juju does.
+
+    For the details, including where Scenario differs from Juju, see
+    :ref:`manage-relations-unit-addresses`.
     """
 
     endpoint: str
@@ -691,10 +723,12 @@ class RelationBase:
     local_app_data: RawDataBagContents = dataclasses.field(default_factory=dict[str, str])
     """This application's databag for this relation."""
 
-    local_unit_data: RawDataBagContents = dataclasses.field(
-        default_factory=lambda: _DEFAULT_JUJU_DATABAG.copy(),
-    )
-    """This unit's databag for this relation."""
+    local_unit_data: RawDataBagContents = dataclasses.field(default_factory=dict[str, str])
+    """This unit's data for this relation.
+
+    The keys that Juju writes to this unit's data aren't included unless you add
+    them. See :class:`RelationBase` for how the charm sees them.
+    """
 
     @property
     def relation_id(self) -> NoReturn:
@@ -754,14 +788,6 @@ class RelationBase:
                 )
 
 
-_DEFAULT_IP = '192.0.2.0'
-_DEFAULT_JUJU_DATABAG: dict[str, str] = {
-    'egress-subnets': _DEFAULT_IP,
-    'ingress-address': _DEFAULT_IP,
-    'private-address': _DEFAULT_IP,
-}
-
-
 @dataclasses.dataclass(frozen=True, kw_only=True)
 class Relation(RelationBase):
     """A relation between the charm and another application."""
@@ -776,9 +802,13 @@ class Relation(RelationBase):
     remote_app_data: RawDataBagContents = dataclasses.field(default_factory=dict[str, str])
     """The current content of the application databag."""
     remote_units_data: Mapping[UnitID, RawDataBagContents] = dataclasses.field(
-        default_factory=lambda: {0: _DEFAULT_JUJU_DATABAG.copy()},  # dedup
+        default_factory=lambda: {0: {}},
     )
-    """The current content of the databag for each unit in the relation."""
+    """The current content of the databag for each unit in the relation.
+
+    The keys that Juju writes to the databag aren't included unless you add
+    them. See :class:`RelationBase` for how the charm sees them.
+    """
 
     remote_model_uuid: str | None = None
     """The remote model's UUID; uses the main model's UUID if not specified."""
@@ -815,10 +845,12 @@ class SubordinateRelation(RelationBase):
 
     remote_app_data: RawDataBagContents = dataclasses.field(default_factory=dict[str, str])
     """The current content of the remote application databag."""
-    remote_unit_data: RawDataBagContents = dataclasses.field(
-        default_factory=lambda: _DEFAULT_JUJU_DATABAG.copy(),
-    )
-    """The current content of the remote unit databag."""
+    remote_unit_data: RawDataBagContents = dataclasses.field(default_factory=dict[str, str])
+    """The current content of the remote unit databag.
+
+    The keys that Juju writes to the databag aren't included unless you add
+    them. See :class:`RelationBase` for how the charm sees them.
+    """
 
     remote_app_name: str = 'remote'
     """The name of the remote application that *this unit* is attached to."""
@@ -835,7 +867,7 @@ class SubordinateRelation(RelationBase):
 
     def _get_databag_for_remote(self, unit_id: int) -> RawDataBagContents:
         """Return the databag for some remote unit ID."""
-        if unit_id is not self.remote_unit_id:
+        if unit_id != self.remote_unit_id:
             raise ValueError(
                 f'invalid unit id ({unit_id}): subordinate relation only has one '
                 f'remote and that has id {self.remote_unit_id}',
@@ -868,6 +900,9 @@ class PeerRelation(RelationBase):
     Note that this does not include data for the unit being tested. Data for
     that unit must be added to :attr:`RelationBase.local_unit_data`. To control
     which unit is being tested, pass ``unit_id`` to the :class:`Context`.
+
+    The keys that Juju writes to the databag aren't included unless you add
+    them. See :class:`RelationBase` for how the charm sees them.
     """
     # Consistency checks will validate that *this unit*'s ID is not in here.
 
@@ -1166,8 +1201,12 @@ class CheckInfo:
     name: str
     """Name of the check."""
 
-    level: pebble.CheckLevel | None
-    """Level of the check."""
+    level: pebble.CheckLevel
+    """Level of the check.
+
+    This is :attr:`ops.pebble.CheckLevel.UNSET` if the check has no level. Passing
+    ``None`` to the constructor is the same as not passing a level.
+    """
 
     startup: pebble.CheckStartup
     """Startup mode of the check."""
@@ -1218,8 +1257,7 @@ class CheckInfo:
         change_id: pebble.ChangeID | None = None,
     ):
         object.__setattr__(self, 'name', name)
-        if level is not None:
-            level = pebble.CheckLevel(level)
+        level = pebble.CheckLevel.UNSET if level is None else pebble.CheckLevel(level)
         object.__setattr__(self, 'level', level)
         object.__setattr__(self, 'startup', startup)
         object.__setattr__(self, 'status', status)
@@ -1372,38 +1410,8 @@ class Container:
     def __hash__(self) -> int:
         return hash(self.name)
 
-    def _render_services(self):
-        services: dict[str, pebble.Service] = {}
-        for layer in self.layers.values():
-            for name, service in layer.services.items():
-                if name in services and service.override == 'merge':
-                    # Safe: _merge only mutates the target (already a copy), not the source.
-                    services[name]._merge(service)
-                else:
-                    services[name] = copy.deepcopy(service)
-        return services
-
-    def _render_checks(self) -> dict[str, pebble.Check]:
-        checks: dict[str, pebble.Check] = {}
-        for layer in self.layers.values():
-            for name, check in layer.checks.items():
-                if name in checks and check.override == 'merge':
-                    # Safe: _merge only mutates the target (already a copy), not the source.
-                    checks[name]._merge(check)
-                else:
-                    checks[name] = copy.deepcopy(check)
-        return checks
-
-    def _render_log_targets(self) -> dict[str, pebble.LogTarget]:
-        log_targets: dict[str, pebble.LogTarget] = {}
-        for layer in self.layers.values():
-            for name, log_target in layer.log_targets.items():
-                if name in log_targets and log_target.override == 'merge':
-                    # Safe: _merge only mutates the target (already a copy), not the source.
-                    log_targets[name]._merge(log_target)
-                else:
-                    log_targets[name] = copy.deepcopy(log_target)
-        return log_targets
+    def _render_services(self) -> dict[str, pebble.Service]:
+        return pebble_layers.combine_layers(self.layers.items()).services
 
     @property
     def plan(self) -> pebble.Plan:
@@ -1415,15 +1423,15 @@ class Container:
         """
         # copied over from ops.testing._TestingPebbleClient.get_plan().
         plan = pebble.Plan(yaml.safe_dump(self._base_plan))
-        services = self._render_services()
-        checks = self._render_checks()
-        log_targets = self._render_log_targets()
-        for name in sorted(services.keys()):
-            plan.services[name] = services[name]
-        for name in sorted(checks.keys()):
-            plan.checks[name] = checks[name]
-        for name in sorted(log_targets.keys()):
-            plan.log_targets[name] = log_targets[name]
+        combined = pebble_layers.combine_layers(self.layers.items())
+        for name in sorted(combined.services.keys()):
+            plan.services[name] = combined.services[name]
+        for name in sorted(combined.checks.keys()):
+            plan.checks[name] = combined.checks[name]
+        for name in sorted(combined.log_targets.keys()):
+            plan.log_targets[name] = combined.log_targets[name]
+        # Pebble sections that ops doesn't model, such as workloads.
+        pebble_layers.merge_unknown_sections(plan._unknown_fields, combined._unknown_fields)
         return plan
 
     @property
@@ -1688,7 +1696,11 @@ class StoredState:
 
     @property
     def _handle_path(self):
-        return f'{self.owner_path or ""}/{self._data_type_name}[{self.name}]'
+        # Match ops.Handle.path: a Framework-owned object has no parent
+        # prefix at all, rather than an empty one.
+        if self.owner_path:
+            return f'{self.owner_path}/{self._data_type_name}[{self.name}]'
+        return f'{self._data_type_name}[{self.name}]'
 
     def __hash__(self) -> int:
         return hash(self._handle_path)
@@ -1719,16 +1731,22 @@ class Port:
                 'Port cannot be instantiated directly; please use TCPPort, UDPPort, or ICMPPort',
             )
 
+    # The subclasses use eq=False so that they inherit this, rather than the
+    # dataclass-generated __eq__, which would compare the class as well.
     def __eq__(self, other: object) -> bool:
         if isinstance(other, (Port, ops.Port)):
             return (self.protocol, self.port) == (other.protocol, other.port)
         return False
 
+    # This matches the hash of an equal ops.Port, whose fields are the other way around.
+    def __hash__(self) -> int:
+        return hash((self.protocol, self.port))
+
     def _to_ops(self) -> ops.Port:
         return ops.Port(port=self.port, protocol=self.protocol)
 
 
-@dataclasses.dataclass(frozen=True)
+@dataclasses.dataclass(frozen=True, eq=False)
 class TCPPort(Port):
     """Represents a TCP port on the charm host."""
 
@@ -1748,7 +1766,7 @@ class TCPPort(Port):
             )
 
 
-@dataclasses.dataclass(frozen=True)
+@dataclasses.dataclass(frozen=True, eq=False)
 class UDPPort(Port):
     """Represents a UDP port on the charm host."""
 
@@ -1768,7 +1786,7 @@ class UDPPort(Port):
             )
 
 
-@dataclasses.dataclass(frozen=True, kw_only=True)
+@dataclasses.dataclass(frozen=True, kw_only=True, eq=False)
 class ICMPPort(Port):
     """Represents an ICMP port on the charm host."""
 
@@ -1789,6 +1807,17 @@ _port_cls_by_protocol = {
     'udp': UDPPort,
     'icmp': ICMPPort,
 }
+
+
+def _port_from_ops(port: ops.Port) -> Port:
+    """Convert an :class:`ops.Port` to the matching Scenario port class."""
+    if port.protocol == 'icmp':
+        return ICMPPort(port=port.port)
+    if port.protocol not in _port_cls_by_protocol:
+        raise StateValidationError(f'unknown port protocol {port.protocol!r}')
+    if port.port is None:
+        raise StateValidationError(f'`port` is required for {port.protocol} ports')
+    return _port_cls_by_protocol[port.protocol](port.port)
 
 
 _next_storage_index_counter = 0  # storage indices start at 0
@@ -1837,15 +1866,7 @@ class Storage:
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
 class Resource:
-    """Represents a resource made available to the charm.
-
-    From the perspective of a 'real' deployed charm, if your charm _has_
-    resources defined in its metadata, they _must_ be made available to the
-    charm. That is a Juju-enforced constraint: you can't deploy a charm without
-    attaching all resources it needs to it. However, when testing, this
-    constraint is unnecessarily strict since a charm will only notice that a
-    resource is not available when it explicitly asks for it.
-    """
+    """Represents a resource made available to the charm."""
 
     name: str
     """The name of the resource, as found in the charm metadata."""
@@ -1885,7 +1906,11 @@ class State:
 
     # we don't use sets to make json serialization easier
     opened_ports: frozenset[Port]
-    """Ports opened by Juju on this charm."""
+    """Ports opened by Juju on this charm.
+
+    :class:`ops.Port` values passed to the constructor are converted to the
+    matching :class:`TCPPort`, :class:`UDPPort` or :class:`ICMPPort`.
+    """
     leader: bool
     """Whether this charm has leadership."""
     model: Model
@@ -1896,7 +1921,12 @@ class State:
     The presence of a secret in this list entails that the charm can read it.
     Whether it can manage it or not depends on the individual secret's `owner` flag."""
     resources: frozenset[Resource]
-    """All resources that this charm can access."""
+    """Resources attached to this charm.
+
+    A resource can be declared in the metadata but not attached, which causes
+    :meth:`ops.Resources.fetch` to raise :class:`ops.ModelError`. Unlike Juju,
+    ops.testing doesn't check that ``oci-image`` resources are attached
+    before a charm runs."""
     planned_units: int
     """Number of non-dying planned units that are expected to be running this application.
 
@@ -1927,7 +1957,7 @@ class State:
         networks: Iterable[Network] = (),
         containers: Iterable[Container] = (),
         storages: Iterable[Storage] = (),
-        opened_ports: Iterable[Port] = (),
+        opened_ports: Iterable[Port | ops.Port] = (),
         leader: bool = False,
         model: Model | None = None,
         secrets: Iterable[Secret] = (),
@@ -1959,8 +1989,7 @@ class State:
 
         # Normalise ops.Port to scenario Port.
         normalised_ports = frozenset(
-            Port(protocol=port.protocol, port=port.port) if isinstance(port, ops.Port) else port
-            for port in opened_ports
+            _port_from_ops(port) if isinstance(port, ops.Port) else port for port in opened_ports
         )
         object.__setattr__(self, 'opened_ports', normalised_ports)
 
@@ -2085,12 +2114,12 @@ class State:
         Args:
             relation: A relation ID, or a relation object from a previous state.
                 If a relation object is passed, its ID is used to find the relation, and the
-                type, endpoint and interface of the found relation are validated against it.
+                type and endpoint of the found relation are validated against it.
 
         Raises:
             KeyError: If no relation matching the id is found.
             ValueError: If a relation object is passed but the found relation
-                has a mismatched type, endpoint, or interface.
+                has a mismatched type or endpoint.
         """
         rel_id = relation.id if isinstance(relation, RelationBase) else relation
         for state_relation in self.relations:
@@ -2691,7 +2720,13 @@ class Event:
             raise ValueError(
                 f'cannot construct DeferredEvent from {handler}; please create one manually.',
             )
-        owner_name, handler_name = match.groups()[0].split('.')[-2:]
+        qualname_parts = match.groups()[0].split('.')
+        if len(qualname_parts) < 2 or qualname_parts[-2] == '<locals>':
+            raise ValueError(
+                f'cannot construct DeferredEvent from {handler}: the handler must be a method '
+                'of an ops.Object subclass, such as MyCharm._on_start.',
+            )
+        owner_name, handler_name = qualname_parts[-2:]
         handle_path = f'{owner_name}/on/{self.name}[{event_id}]'
 
         # Many events have no snapshot data: install, start, stop, remove, config-changed,
@@ -2741,10 +2776,17 @@ class Event:
                     'app_name': remote_app,
                 },
             )
-            if not self.name.endswith(('_created', '_broken')):
+            if (
+                not self.name.endswith(('_created', '_broken'))
+                and self._relation_remote_unit_id is not None
+            ):
                 snapshot_data['unit_name'] = f'{remote_app}/{self._relation_remote_unit_id}'
             if self.name.endswith('_departed'):
-                snapshot_data['departing_unit'] = f'{remote_app}/{self._relation_departed_unit_id}'
+                departing_unit_id = self._relation_departed_unit_id
+                if departing_unit_id is None:
+                    departing_unit_id = self._relation_remote_unit_id
+                if departing_unit_id is not None:
+                    snapshot_data['departing_unit'] = f'{remote_app}/{departing_unit_id}'
 
         elif self._is_storage_event:
             # Enforced by the consistency checker, but for type checkers:
@@ -2821,7 +2863,9 @@ class _Action:
     _: dataclasses.KW_ONLY
 
     params: Mapping[str, AnyJson] = dataclasses.field(default_factory=dict[str, AnyJson])
-    """Parameter values passed to the action."""
+    """Parameter values passed to the action.
+
+    Parameters that aren't passed get their default from the action's metadata, as in Juju."""
 
     id: str = dataclasses.field(default_factory=_next_action_id)
     """Juju action ID.

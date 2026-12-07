@@ -89,7 +89,7 @@ class _ContainerBaseDict(TypedDict):
     architectures: list[str]
 
 
-logger = logging.getLogger(__name__)
+logger: logging.Logger = logging.getLogger(__name__)
 
 
 class HookEvent(EventBase):
@@ -132,7 +132,7 @@ class ActionEvent(EventBase):
     params: dict[str, Any]
     """The parameters passed to the action."""
 
-    def __init__(self, handle: Handle, id: str | None = None):
+    def __init__(self, handle: Handle, id: str | None = None) -> None:
         super().__init__(handle)
         self.id = id  # type: ignore (for backwards compatibility)
 
@@ -147,7 +147,7 @@ class ActionEvent(EventBase):
         """
         raise RuntimeError('cannot defer action events')
 
-    def restore(self, snapshot: dict[str, Any]):
+    def restore(self, snapshot: dict[str, Any]) -> None:
         """Used by the framework to record the action.
 
         Not meant to be called directly by charm code.
@@ -164,7 +164,7 @@ class ActionEvent(EventBase):
         """
         return {'id': self.id}
 
-    def set_results(self, results: dict[str, Any]):
+    def set_results(self, results: dict[str, Any]) -> None:
         """Report the result of the action.
 
         Juju eventually only accepts a str:str mapping, so we will attempt
@@ -179,9 +179,11 @@ class ActionEvent(EventBase):
 
             {'a': {'b': 'c'}, 'a.b': 'c'}
 
-        Note that the resulting keys must start and end with lowercase
-        alphanumeric, and can only contain lowercase alphanumeric, hyphens
-        and periods.
+        Note that each dot-separated part of the resulting keys must start and
+        end with lowercase alphanumeric, and can only contain lowercase
+        alphanumeric and hyphens. Juju reserves ``stdout``, ``stderr``,
+        ``stdout-encoding`` and ``stderr-encoding``, so none of these can be a
+        part of a key.
 
         Because results are passed to Juju using the command line, the maximum
         size is around 100KB. However, actions results are designed to be
@@ -211,7 +213,7 @@ class ActionEvent(EventBase):
         """
         self.framework.model._backend.action_set(results)
 
-    def log(self, message: str):
+    def log(self, message: str) -> None:
         """Send a message that a user will see while the action is running.
 
         Args:
@@ -219,7 +221,7 @@ class ActionEvent(EventBase):
         """
         self.framework.model._backend.action_log(message)
 
-    def fail(self, message: str = ''):
+    def fail(self, message: str = '') -> None:
         """Report that this action has failed.
 
         Args:
@@ -280,13 +282,10 @@ class ActionEvent(EventBase):
             fields = None
         params: dict[str, Any] = kwargs.copy()
         for key, value in sorted(self.params.items()):
-            attr = key.replace('-', '_')
-            if fields is None:
-                params[attr] = value
-            else:
-                if attr not in fields:
-                    continue
-                params[fields[attr]] = value
+            attr = _argument_name(fields, key)
+            if attr is None:
+                continue
+            params[attr] = value
         try:
             return cls(*args, **params)
         except ValueError as e:
@@ -297,7 +296,7 @@ class ActionEvent(EventBase):
 
             raise _Abort(0) from e
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f'<{self.__class__.__name__} {self.id=} via {self.handle}>'
 
 
@@ -451,7 +450,7 @@ class PreSeriesUpgradeEvent(HookEvent):
     .. jujuremoved:: 4.0
     """
 
-    def __init__(self, handle: Handle):
+    def __init__(self, handle: Handle) -> None:
         warnings.warn(
             'pre-series-upgrade events will not be emitted from Juju 4.0 onwards',
             DeprecationWarning,
@@ -477,7 +476,7 @@ class PostSeriesUpgradeEvent(HookEvent):
     .. jujuremoved:: 4.0
     """
 
-    def __init__(self, handle: Handle):
+    def __init__(self, handle: Handle) -> None:
         warnings.warn(
             'post-series-upgrade events will not be emitted from Juju 4.0 onwards',
             DeprecationWarning,
@@ -526,7 +525,7 @@ class CollectMetricsEvent(HookEvent):
     .. jujuremoved:: 3.6.11
     """
 
-    def __init__(self, handle: Handle):
+    def __init__(self, handle: Handle) -> None:
         warnings.warn(
             'collect-metrics events are not be emitted from Juju 3.6.11 onwards - '
             'consider using the Canonical Observability Stack',
@@ -537,7 +536,7 @@ class CollectMetricsEvent(HookEvent):
 
     def add_metrics(
         self, metrics: Mapping[str, int | float], labels: Mapping[str, str] | None = None
-    ):
+    ) -> None:
         """Record metrics that have been gathered by the charm for this unit.
 
         Args:
@@ -580,7 +579,7 @@ class RelationEvent(HookEvent):
         relation: model.Relation,
         app: model.Application | None = None,
         unit: model.Unit | None = None,
-    ):
+    ) -> None:
         super().__init__(handle)
 
         if unit is not None and unit.app != app:
@@ -614,7 +613,7 @@ class RelationEvent(HookEvent):
             snapshot['unit_name'] = self.unit.name
         return snapshot
 
-    def restore(self, snapshot: dict[str, Any]):
+    def restore(self, snapshot: dict[str, Any]) -> None:
         """Used by the framework to deserialize the event from disk.
 
         Not meant to be called by charm code.
@@ -643,7 +642,7 @@ class RelationEvent(HookEvent):
         else:
             self.unit = None
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         app = None if self.app is None else self.app.name
         unit = None if self.unit is None else self.unit.name
         return f'<{self.__class__.__name__} {app=} {unit=} on {self.relation!r} via {self.handle}>'
@@ -735,7 +734,7 @@ class RelationDepartedEvent(RelationEvent):
         app: model.Application | None = None,
         unit: model.Unit | None = None,
         departing_unit_name: str | None = None,
-    ):
+    ) -> None:
         super().__init__(handle, relation, app=app, unit=unit)
 
         self._departing_unit_name = departing_unit_name
@@ -763,7 +762,7 @@ class RelationDepartedEvent(RelationEvent):
             return None
         return self.framework.model.get_unit(self._departing_unit_name)
 
-    def restore(self, snapshot: dict[str, Any]):
+    def restore(self, snapshot: dict[str, Any]) -> None:
         """Used by the framework to deserialize the event from disk.
 
         Not meant to be called by charm code.
@@ -805,7 +804,7 @@ class StorageEvent(HookEvent):
     storage: model.Storage
     """Storage instance this event refers to."""
 
-    def __init__(self, handle: Handle, storage: model.Storage):
+    def __init__(self, handle: Handle, storage: model.Storage) -> None:
         super().__init__(handle)
         self.storage = storage
 
@@ -821,7 +820,7 @@ class StorageEvent(HookEvent):
             snapshot['storage_location'] = str(self.storage.location)
         return snapshot
 
-    def restore(self, snapshot: dict[str, Any]):
+    def restore(self, snapshot: dict[str, Any]) -> None:
         """Used by the framework to deserialize the event from disk.
 
         Not meant to be called by charm code.
@@ -846,7 +845,7 @@ class StorageEvent(HookEvent):
 
             self.storage.location = storage_location
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f'<{self.__class__.__name__} on {self.storage!r} via {self.handle}>'
 
 
@@ -899,7 +898,7 @@ class WorkloadEvent(HookEvent):
     for example a machine.
     """
 
-    def __init__(self, handle: Handle, workload: model.Container):
+    def __init__(self, handle: Handle, workload: model.Container) -> None:
         super().__init__(handle)
 
         self.workload = workload
@@ -914,7 +913,7 @@ class WorkloadEvent(HookEvent):
             snapshot['container_name'] = self.workload.name
         return snapshot
 
-    def restore(self, snapshot: dict[str, Any]):
+    def restore(self, snapshot: dict[str, Any]) -> None:
         """Used by the framework to deserialize the event from disk.
 
         Not meant to be called by charm code.
@@ -925,7 +924,7 @@ class WorkloadEvent(HookEvent):
         else:
             self.workload = None  # type: ignore
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f'<{self.__class__.__name__} on {self.workload!r} via {self.handle}>'
 
 
@@ -957,7 +956,7 @@ class PebbleNoticeEvent(WorkloadEvent):
         notice_id: str,
         notice_type: str,
         notice_key: str,
-    ):
+    ) -> None:
         super().__init__(handle, workload)
         self.notice = model.LazyNotice(workload, notice_id, notice_type, notice_key)
 
@@ -974,7 +973,7 @@ class PebbleNoticeEvent(WorkloadEvent):
         d['notice_key'] = self.notice.key
         return d
 
-    def restore(self, snapshot: dict[str, Any]):
+    def restore(self, snapshot: dict[str, Any]) -> None:
         """Used by the framework to deserialize the event from disk.
 
         Not meant to be called by charm code.
@@ -1006,7 +1005,7 @@ class PebbleCheckEvent(WorkloadEvent):
         handle: Handle,
         workload: model.Container,
         check_name: str,
-    ):
+    ) -> None:
         super().__init__(handle, workload)
         self.info = model.LazyCheckInfo(workload, check_name)
 
@@ -1019,7 +1018,7 @@ class PebbleCheckEvent(WorkloadEvent):
         d['check_name'] = self.info.name
         return d
 
-    def restore(self, snapshot: dict[str, Any]):
+    def restore(self, snapshot: dict[str, Any]) -> None:
         """Used by the framework to deserialize the event from disk.
 
         Not meant to be called by charm code.
@@ -1060,7 +1059,7 @@ class PebbleCheckRecoveredEvent(PebbleCheckEvent):
 class SecretEvent(HookEvent):
     """Base class for all secret events."""
 
-    def __init__(self, handle: Handle, id: str, label: str | None):
+    def __init__(self, handle: Handle, id: str, label: str | None) -> None:
         super().__init__(handle)
         self._id = id
         self._label = label
@@ -1086,7 +1085,7 @@ class SecretEvent(HookEvent):
         """
         return {'id': self._id, 'label': self._label}
 
-    def restore(self, snapshot: dict[str, Any]):
+    def restore(self, snapshot: dict[str, Any]) -> None:
         """Used by the framework to deserialize the event from disk.
 
         Not meant to be called by charm code.
@@ -1154,7 +1153,7 @@ class SecretRemoveEvent(SecretEvent):
     .. jujuadded:: 3.0
     """
 
-    def __init__(self, handle: Handle, id: str, label: str | None, revision: int):
+    def __init__(self, handle: Handle, id: str, label: str | None, revision: int) -> None:
         super().__init__(handle, id, label)
         self._revision = revision
 
@@ -1163,7 +1162,7 @@ class SecretRemoveEvent(SecretEvent):
         """The secret revision this event refers to."""
         return self._revision
 
-    def remove_revision(self):
+    def remove_revision(self) -> None:
         """Remove the revision this event refers to.
 
         Call this method after any required cleanup to inform Juju that the
@@ -1180,7 +1179,7 @@ class SecretRemoveEvent(SecretEvent):
         data['revision'] = self._revision
         return data
 
-    def restore(self, snapshot: dict[str, Any]):
+    def restore(self, snapshot: dict[str, Any]) -> None:
         """Used by the framework to deserialize the event from disk.
 
         Not meant to be called by charm code.
@@ -1202,7 +1201,7 @@ class SecretExpiredEvent(SecretEvent):
     .. jujuadded:: 3.0
     """
 
-    def __init__(self, handle: Handle, id: str, label: str | None, revision: int):
+    def __init__(self, handle: Handle, id: str, label: str | None, revision: int) -> None:
         super().__init__(handle, id, label)
         self._revision = revision
 
@@ -1211,7 +1210,7 @@ class SecretExpiredEvent(SecretEvent):
         """The secret revision this event refers to."""
         return self._revision
 
-    def remove_revision(self):
+    def remove_revision(self) -> None:
         """Remove the revision this event refers to.
 
         Call this method after any required cleanup to inform Juju that the
@@ -1228,7 +1227,7 @@ class SecretExpiredEvent(SecretEvent):
         data['revision'] = self._revision
         return data
 
-    def restore(self, snapshot: dict[str, Any]):
+    def restore(self, snapshot: dict[str, Any]) -> None:
         """Used by the framework to deserialize the event from disk.
 
         Not meant to be called by charm code.
@@ -1308,7 +1307,7 @@ class CollectStatusEvent(LifecycleEvent):
                 event.add_status(ops.ActiveStatus())
     """  # ruff: ignore[non-capitalized-section-name, overindented-section, no-blank-line-before-section, missing-section-name-colon]  Final return confuses docstyle.
 
-    def add_status(self, status: model.StatusBase):
+    def add_status(self, status: model.StatusBase) -> None:
         """Add a status for evaluation.
 
         See :class:`CollectStatusEvent` for a description of how to use this.
@@ -1487,7 +1486,7 @@ class CharmBase(Object):
     and can be one of the events listed at :class:`CharmEvents`.
     """
 
-    def __init__(self, framework: Framework):
+    def __init__(self, framework: Framework) -> None:
         super().__init__(framework, None)
 
         for relation_name in self.framework.meta.relations:
@@ -1557,7 +1556,8 @@ class CharmBase(Object):
           than the secret ID. Note that the secret object is not validated by
           Juju at this time, so may raise :class:`SecretNotFoundError` when it
           is used later (if the secret does not exist or the unit does not have
-          permission to access it).
+          permission to access it). An empty value is treated as if the
+          option were unset.
         * dashes in names are converted to underscores.
 
         For dataclasses and Pydantic ``BaseModel`` subclasses, only fields in
@@ -1607,12 +1607,12 @@ class CharmBase(Object):
 
         config: dict[str, bool | int | float | str | model.Secret] = kwargs.copy()
         try:
-            fields = set(_juju_fields(cls))
+            fields = _juju_fields(cls)
         except ValueError:
             fields = None
         for key, value in self.config.items():
-            attr = key.replace('-', '_')
-            if fields is not None and attr not in fields:
+            attr = _argument_name(fields, key)
+            if attr is None:
                 continue
             option_type = self.meta.config.get(key)
             # Convert secret IDs to secret objects. We create the object rather
@@ -1620,6 +1620,10 @@ class CharmBase(Object):
             # same way that SecretEvent.secret is.
             if option_type and option_type.type == 'secret':
                 assert isinstance(value, str)  # Juju will have made sure of this.
+                # Juju accepts `juju config <app> opt=""` for a secret option and passes the
+                # empty string to the charm, so treat it as unset, as `--reset` would.
+                if not value:
+                    continue
                 value = model.Secret(
                     backend=self.model._backend,
                     id=value,
@@ -1638,7 +1642,7 @@ class CharmBase(Object):
             raise _Abort(0) from e
 
 
-def _evaluate_status(charm: CharmBase):  # pyright: ignore[reportUnusedFunction]
+def _evaluate_status(charm: CharmBase) -> None:  # pyright: ignore[reportUnusedFunction]
     """Trigger collect-status events and evaluate and set the highest-priority status.
 
     See :class:`CollectStatusEvent` for details.
@@ -1653,6 +1657,27 @@ def _evaluate_status(charm: CharmBase):  # pyright: ignore[reportUnusedFunction]
     unit = charm.unit
     if unit._collected_statuses:
         unit.status = model.StatusBase._get_highest_priority(unit._collected_statuses)
+
+
+def _argument_name(fields: dict[str, str] | None, key: str) -> str | None:
+    """Return the argument name that the Juju option or parameter ``key`` maps to.
+
+    ``fields`` is the mapping from :func:`_juju_fields`, or ``None`` if the
+    class doesn't declare its fields, in which case every key is passed through
+    with dashes converted to underscores. An alias is matched as written in the
+    class, so an alias that contains dashes still matches, and a key that has
+    no alias matches the dash-to-underscore form of the attribute name.
+
+    Returns:
+        The name to use for the argument, or ``None`` if the key should not
+        be passed to the class.
+    """
+    attr = key.replace('-', '_')
+    if fields is None:
+        return attr
+    if key in fields:
+        return fields[key]
+    return fields.get(attr)
 
 
 def _juju_fields(cls: type[object]) -> dict[str, str]:
@@ -1802,8 +1827,10 @@ class CharmMeta:
         raw: dict[str, Any] | None = None,
         actions_raw: dict[str, Any] | None = None,
         config_raw: dict[str, Any] | None = None,
-    ):
-        raw_: dict[str, Any] = raw or {}
+    ) -> None:
+        # A section header with nothing under it is null once the YAML is
+        # loaded, and means the same as leaving the section out.
+        raw_: dict[str, Any] = {k: v for k, v in (raw or {}).items() if v is not None}
         actions_raw_: dict[str, Any] = actions_raw or {}
         # config_raw might be {'options': None} - this is accepted by
         # charmcraft, even though {'options: {}} would be more correct.
@@ -1893,7 +1920,7 @@ class CharmMeta:
         }
 
     @staticmethod
-    def from_charm_root(charm_root: pathlib.Path | str):
+    def from_charm_root(charm_root: pathlib.Path | str) -> CharmMeta:
         """Initialise CharmMeta from the path to a charm repository root folder."""
         charm_root = pathlib.Path(charm_root)
         metadata_path = charm_root / 'metadata.yaml'
@@ -1915,7 +1942,7 @@ class CharmMeta:
 
         return CharmMeta(meta, actions, options)
 
-    def _load_links(self, raw: dict[str, Any]):
+    def _load_links(self, raw: dict[str, Any]) -> None:
         websites = raw.get('website', [])
         if not websites and 'links' in raw:
             websites = raw['links'].get('website', [])
@@ -2031,7 +2058,7 @@ class RelationMeta:
 
     VALID_SCOPES: ClassVar[list[str]] = ['global', 'container']
 
-    def __init__(self, role: RelationRole, relation_name: str, raw: _RelationMetaDict):
+    def __init__(self, role: RelationRole, relation_name: str, raw: _RelationMetaDict) -> None:
         assert isinstance(role, RelationRole), (
             f'role should be one of {list(RelationRole)}, not {role!r}'
         )
@@ -2085,7 +2112,7 @@ class StorageMeta:
     properties: list[str]
     """List of additional characteristics of the storage."""
 
-    def __init__(self, name: str, raw: _StorageMetaDict):
+    def __init__(self, name: str, raw: _StorageMetaDict) -> None:
         self.storage_name = name
         self.type = raw['type']
         self.description = raw.get('description', '')
@@ -2094,8 +2121,9 @@ class StorageMeta:
         self.minimum_size = raw.get('minimum-size')
         self.location = raw.get('location')
         self.multiple_range = None
-        if 'multiple' in raw:
-            range = raw['multiple']['range']
+        if multiple := raw.get('multiple'):
+            # YAML reads an unquoted range such as ``range: 2`` as an integer.
+            range = str(multiple['range'])
             if range[-1] == '+':
                 self.multiple_range = (int(range[:-1]), None)
             elif '-' not in range:
@@ -2124,7 +2152,7 @@ class ResourceMeta:
     This will be empty string (rather than None) if not set in ``metadata.yaml``.
     """
 
-    def __init__(self, name: str, raw: _ResourceMetaDict):
+    def __init__(self, name: str, raw: _ResourceMetaDict) -> None:
         self.resource_name = name
         self.type = raw['type']
         self.filename = raw.get('filename', None)
@@ -2140,7 +2168,7 @@ class PayloadMeta:
     type: str
     """Payload type."""
 
-    def __init__(self, name: str, raw: dict[str, Any]):
+    def __init__(self, name: str, raw: dict[str, Any]) -> None:
         self.payload_name = name
         self.type = raw['type']
 
@@ -2207,7 +2235,25 @@ class JujuAssumes:
 class ActionMeta:
     """Object containing metadata about an action's definition."""
 
-    def __init__(self, name: str, raw: dict[str, Any] | None = None):
+    name: str
+    """Name of the action (key in the YAML)."""
+
+    title: str
+    """Human-readable title of the action."""
+
+    description: str
+    """Description of the action."""
+
+    parameters: dict[str, Any]
+    """Mapping of parameter names to their JSON Schema definitions."""
+
+    required: list[str]
+    """Names of the parameters that must be provided."""
+
+    additional_properties: bool
+    """Whether parameters not listed in :attr:`parameters` are allowed."""
+
+    def __init__(self, name: str, raw: dict[str, Any] | None = None) -> None:
         raw = raw or {}
         self.name = name
         self.title = raw.get('title', '')
@@ -2285,7 +2331,7 @@ class ContainerMeta:
     resource is specified.
     """
 
-    def __init__(self, name: str, raw: dict[str, Any]):
+    def __init__(self, name: str, raw: dict[str, Any]) -> None:
         self.name = name
         self._mounts: dict[str, ContainerStorageMeta] = {}
         self.bases = None
@@ -2293,6 +2339,7 @@ class ContainerMeta:
 
         # This is not guaranteed to be populated/is not enforced yet
         if raw:
+            raw = {k: v for k, v in raw.items() if v is not None}
             self._populate_mounts(raw.get('mounts', []))
             self.resource = raw.get('resource')
             self.bases = [ContainerBase.from_dict(base) for base in raw.get('bases', ())]
@@ -2320,7 +2367,7 @@ class ContainerMeta:
         """
         return self._mounts
 
-    def _populate_mounts(self, mounts: list[_MountDict]):
+    def _populate_mounts(self, mounts: list[_MountDict]) -> None:
         """Populate a list of container mountpoints.
 
         Since Charm Metadata v2 specifies the mounts as a List, do a little data manipulation
@@ -2353,11 +2400,11 @@ class ContainerStorageMeta:
     :class:`StorageMeta`.
     """
 
-    def __init__(self, storage: str, location: str):
+    def __init__(self, storage: str, location: str) -> None:
         self.storage = storage
         self._locations: list[str] = [location]
 
-    def add_location(self, location: str):
+    def add_location(self, location: str) -> None:
         """Add an additional mount point to a known storage."""
         self._locations.append(location)
 

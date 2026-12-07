@@ -24,12 +24,14 @@ import marshal
 import os
 import re
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Hashable, Iterable, Sequence
 from numbers import Number
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
-from ops import pebble
+from ops import JujuVersion, pebble
 
+from . import _juju_unit_settings
+from ._runtime import _departing_unit_is_remote
 from ._runtime import logger as scenario_logger
 from .errors import InconsistentScenarioError
 from .state import (
@@ -81,11 +83,12 @@ def check_consistency(
     that are not in the charm's ``charmcraft.yaml`` is nonsense, and the
     combination of the two is inconsistent.
     """
-    juju_version_: tuple[int, ...] = tuple(map(int, juju_version.split('.')))
-
     if os.getenv('SCENARIO_SKIP_CONSISTENCY_CHECKS'):
         logger.info('skipping consistency checks.')
         return
+
+    # Parsed by JujuVersion so that a tagged version such as 3.6-beta1 works.
+    version = JujuVersion(juju_version)
 
     errors: list[str] = []
     warnings: list[str] = []
@@ -107,7 +110,7 @@ def check_consistency(
             state=state,
             event=event,
             charm_spec=charm_spec,
-            juju_version=juju_version_,
+            juju_version=version,
             unit_id=unit_id,
         )
         errors.extend(results.errors)
@@ -127,6 +130,21 @@ def check_consistency(
         )
 
 
+def _duplicates(kind: str, field: str, keys: Iterable[Hashable]) -> list[str]:
+    """Describe each key that appears more than once.
+
+    Call this for each State collection whose entities must have unique identifiers,
+    such as ``(c.name for c in state.containers)``. The entities compare by every field,
+    so a State's frozenset can hold two that share an identifier but differ elsewhere,
+    which isn't possible with a real Juju.
+    """
+    return [
+        f'duplicate {kind} in State: {field} {key!r} appears {n} times.'
+        for key, n in Counter(keys).items()
+        if n > 1
+    ]
+
+
 def check_resource_consistency(
     *,
     state: State,
@@ -137,6 +155,7 @@ def check_resource_consistency(
     errors: list[str] = []
     warnings: list[str] = []
 
+    errors.extend(_duplicates('resource', 'name', (r.name for r in state.resources)))
     resources_from_meta = set(charm_spec.meta.get('resources', {}))
     resources_from_state = {resource.name for resource in state.resources}
     if not resources_from_meta.issuperset(resources_from_state):
@@ -153,6 +172,7 @@ def check_event_consistency(
     event: Event,
     charm_spec: _CharmSpec[CharmType],
     state: State,
+    juju_version: JujuVersion,
     **_kwargs: Any,
 ) -> Results:
     """Check the internal consistency of the ``Event`` data structure.
@@ -186,7 +206,7 @@ def check_event_consistency(
         _check_workload_event(charm_spec, event, state, errors, warnings)
 
     if event._is_action_event:
-        _check_action_event(charm_spec, event, state, errors, warnings)
+        _check_action_event(charm_spec, event, state, juju_version, errors, warnings)
 
     if event._is_storage_event:
         _check_storage_event(charm_spec, event, state, errors, warnings)
@@ -260,6 +280,7 @@ def _check_action_event(
     charm_spec: _CharmSpec[CharmType],
     event: Event,
     state: State,
+    juju_version: JujuVersion,
     errors: list[str],
     warnings: list[str],
 ):
@@ -282,7 +303,7 @@ def _check_action_event(
         )
         return
 
-    _check_action_param_types(charm_spec, action, errors, warnings)
+    _check_action_param_types(charm_spec, action, juju_version, errors, warnings)
 
 
 def _check_storage_event(
@@ -321,6 +342,7 @@ def _check_storage_event(
 def _check_action_param_types(
     charm_spec: _CharmSpec[CharmType],
     action: _Action,
+    juju_version: JujuVersion,
     errors: list[str],
     warnings: list[str],
 ):
@@ -335,6 +357,7 @@ def _check_action_param_types(
         'number': Number,
         'array': Sequence,
         'object': dict,
+        'null': type(None),
     }
     expected_param_type: dict[str, Any] = {}
     action_spec = cast('dict[str, Any]', actions[action.name] or {})
@@ -348,26 +371,51 @@ def _check_action_param_types(
             )
             continue
 
+        # JSON schema allows a list of types, such as ["string", "null"].
+        type_names = cast('list[Any]', value) if isinstance(value, list) else [value]
         try:
-            expected_param_type[par_name] = to_python_type[value]
-        except KeyError:
+            expected_param_type[par_name] = tuple(to_python_type[name] for name in type_names)
+        except (KeyError, TypeError):
             warnings.append(
                 f'unknown data type declared for parameter {par_name}: type={value}. '
                 f'Cannot consistency-check.',
             )
 
+    # The default in Juju 4 is False. The default in earlier Juju versions is True.
+    declared_additional_properties = action_spec.get('additionalProperties')
+    if declared_additional_properties is None:
+        additional_properties = juju_version < '4.0.0'
+    else:
+        additional_properties = declared_additional_properties
     for provided_param_name, provided_param_value in action.params.items():
+        if provided_param_name not in action_params:
+            if not additional_properties:
+                errors.append(
+                    f'param {provided_param_name} is not a valid parameter for {action.name}: '
+                    'missing from action specification',
+                )
+            elif declared_additional_properties is None:
+                warnings.append(
+                    f'param {provided_param_name} is not declared for {action.name}. Juju '
+                    'accepts it only because `additionalProperties` is not set, and Juju 4 '
+                    'will reject it. Set `additionalProperties` in the action specification.',
+                )
+            continue
         expected_type = expected_param_type.get(provided_param_name)
-        if not expected_type:
-            errors.append(
-                f'param {provided_param_name} is not a valid parameter for {action.name}: '
-                'missing from action specification',
-            )
+        if expected_type is None:
+            declared_type = action_params[provided_param_name].get('type')
+            # A missing type has already been reported.
+            if declared_type:
+                errors.append(
+                    f'param {provided_param_name} has an unknown data type declared: '
+                    f'type={declared_type}',
+                )
             continue
         if not isinstance(provided_param_value, expected_type):
+            expected = ' or '.join(t.__name__ for t in expected_type)
             errors.append(
                 f'param {provided_param_name} is of type {type(provided_param_value)}: '
-                f'expecting {expected_type}',
+                f'expecting {expected}',
             )
 
 
@@ -412,7 +460,7 @@ def check_config_consistency(
     *,
     state: State,
     charm_spec: _CharmSpec[CharmType],
-    juju_version: tuple[int, ...],
+    juju_version: JujuVersion,
     **_kwargs: Any,
 ) -> Results:
     """Check the consistency of the :class:`scenario.State` config with the charm_spec config."""
@@ -434,7 +482,7 @@ def check_config_consistency(
             'float': float,
             'boolean': bool,
         }
-        if juju_version >= (3, 4):
+        if juju_version >= '3.4':
             converters['secret'] = str
 
         validators = {
@@ -471,11 +519,11 @@ def check_secrets_consistency(
     *,
     event: Event,
     state: State,
-    juju_version: tuple[int, ...],
+    juju_version: JujuVersion,
     **_kwargs: Any,
 ) -> Results:
     """Check the consistency of any :class:`scenario.Secret` in the :class:`scenario.State`."""
-    errors: list[str] = []
+    errors = _duplicates('secret', 'id', (s.id for s in state.secrets))
     if not event._is_secret_event:
         return Results(errors, [])
 
@@ -487,10 +535,10 @@ def check_secrets_consistency(
             f'(a secret with the same ID is not sufficient - you must pass the object '
             f'in the state to the event).',
         )
-    elif juju_version < (3,):
+    elif not juju_version.has_secrets:
         errors.append(
             f'secrets are not supported in the specified juju version {juju_version}. '
-            f'Should be at least 3.0.',
+            f'Should be at least 3.0.3.',
         )
 
     return Results(errors, [])
@@ -504,28 +552,22 @@ def check_network_consistency(
     **_kwargs: Any,
 ) -> Results:
     """Check the consistency of any :class:`scenario.Network` in the :class:`scenario.State`."""
-    errors: list[str] = []
+    errors = _duplicates('network', 'binding_name', (n.binding_name for n in state.networks))
 
     meta_bindings = set(charm_spec.meta.get('extra-bindings', ()))
     # add the implicit juju-info binding so we can override its network without
     # having to declare a relation for it in metadata
     implicit_bindings = {'juju-info'}
     all_relations = charm_spec.get_all_relations()
-    non_sub_relations = {
-        endpoint
-        for endpoint, metadata in all_relations
-        if metadata.get('scope') != 'container'  # mark of a sub
-    }
+    # Juju binds every relation endpoint, including container-scoped ones.
+    endpoints = {endpoint for endpoint, _ in all_relations}
 
     state_bindings = {network.binding_name for network in state.networks}
-    if diff := state_bindings.difference(
-        meta_bindings.union(non_sub_relations).union(implicit_bindings),
-    ):
+    if diff := state_bindings.difference(meta_bindings.union(endpoints).union(implicit_bindings)):
         errors.append(
             f'Some network bindings defined in State are not in the metadata: {diff}.',
         )
 
-    endpoints = {endpoint for endpoint, _ in all_relations}
     if collisions := endpoints.intersection(meta_bindings):
         errors.append(
             f'Extra bindings and relation endpoints cannot share the same name: {collisions}.',
@@ -539,6 +581,7 @@ def check_relation_consistency(
     state: State,
     event: Event,
     charm_spec: _CharmSpec[CharmType],
+    juju_version: JujuVersion,
     unit_id: int,
     **_kwargs: Any,
 ) -> Results:
@@ -615,13 +658,34 @@ def check_relation_consistency(
                 f'`peers_data={{other_unit: y}}, local_unit_data=x`.',
             )
 
+    # The charm can't change some of the keys that Juju writes to its own unit
+    # data, so if they're in the input state, they must have the values that
+    # Juju would have written.
+    for relation in state.relations:
+        expected = _juju_unit_settings.local_unit_keys(state, relation.endpoint, juju_version)
+        for key, value in relation.local_unit_data.items():
+            if key not in _juju_unit_settings.JUJU_MANAGED_KEYS:
+                continue
+            if _juju_unit_settings.charm_can_write(key, juju_version):
+                continue
+            if _juju_unit_settings.same_value(key, value, expected.get(key)):
+                continue
+            from_network = f'would be {expected[key]!r}' if key in expected else "wouldn't be set"
+            warnings.append(
+                f'the local unit data for relation {relation.id} has {key}={value!r}, '
+                f'but on Juju {juju_version} only Juju sets that key, from the network '
+                f'for {relation.endpoint!r}, so it {from_network}. To change the '
+                f'address, put a Network for {relation.endpoint!r} in State.networks.',
+            )
+
     # relation-joined, relation-changed, and relation-departed must all provide
     # a remote unit, either explicitly or by having at least one remote unit
-    # with data.
+    # with data. relation-departed can also get it from the departing unit.
     if (
         event.name.endswith(('_relation_joined', '_relation_changed', '_relation_departed'))
         and event._relation_remote_unit_id is None
         and event._relation is not None  # Another check will have complained if it is None.
+        and not _departing_unit_is_remote(event, unit_id)
     ):
         try:
             relation = state.get_relation(event._relation.id)
@@ -659,7 +723,7 @@ def check_containers_consistency(
     state_containers = [c.name for c in state.containers]
     all_notices = {notice.id for c in state.containers for notice in c.notices}
     all_checks = {(c.name, check.name) for c in state.containers for check in c.check_infos}
-    errors: list[str] = []
+    errors = _duplicates('container', 'name', state_containers)
 
     # it's fine if you have containers in meta that are not in state.containers (yet), but it's
     # not fine if:
@@ -713,9 +777,7 @@ def check_containers_consistency(
                 )
                 continue
             plan_check = plan.checks[check.name]
-            # Scenario allows None for unset, Pebble defaults to UNSET.
-            check_level = check.level if check.level is not None else pebble.CheckLevel.UNSET
-            if check_level != plan_check.level:
+            if check.level != plan_check.level:
                 errors.append(
                     f'container {container.name!r} has a check {check.name!r} with a '
                     f"different 'level' ({check.level}) than the plan ({plan_check.level}).",
@@ -736,14 +798,15 @@ def check_containers_consistency(
                     f'container {container.name!r} has a check {check.name!r} with a '
                     f"different 'startup' ({check.startup}) than the plan ({plan_check.startup}).",
                 )
-            # Scenario and Pebble allow None, collapsing to 3.
+            # Scenario and Pebble allow None, collapsing to 3. Pebble also treats a
+            # threshold of 0 in the plan as unset.
             check_threshold = 3 if check.threshold is None else check.threshold
-            plan_threshold = 3 if plan_check.threshold is None else plan_check.threshold
+            plan_threshold = plan_check.threshold or 3
             if check_threshold != plan_threshold:
                 errors.append(
                     f'container {container.name!r} has a check {check.name!r} with a '
-                    f"different 'threshold' ({check.threshold}) than the plan "
-                    f'({plan_check.threshold}).',
+                    f"different 'threshold' ({check_threshold}) than the plan "
+                    f'({plan_threshold}).',
                 )
 
     return Results(errors, [])
@@ -754,14 +817,14 @@ def check_cloudspec_consistency(
     state: State,
     event: Event,
     charm_spec: _CharmSpec[CharmType],
-    juju_version: tuple[int, ...],
+    juju_version: JujuVersion,
     **_kwargs: Any,
 ) -> Results:
     """Check the consistency of :attr:`scenario.State.cloud_spec` with the model type."""
     errors: list[str] = []
     warnings: list[str] = []
 
-    if state.model.type == 'kubernetes' and state.model.cloud_spec and juju_version < (3, 6, 10):
+    if state.model.type == 'kubernetes' and state.model.cloud_spec and juju_version < '3.6.10':
         errors.append(
             'CloudSpec is not available for Kubernetes charms with Juju < 3.6.10. '
             'Set the juju_version to 3.6.10+ or '
@@ -787,6 +850,22 @@ def check_storedstate_consistency(
         if len(owner_names) != len(set(owner_names)):
             errors.append(
                 f'{owner} has multiple StoredState objects with the same name.',
+            )
+
+    # A StoredState with no owner (None or '') is the framework's own, which
+    # must have the framework's content. It's much more likely that the
+    # owner_path was left out by mistake.
+    for ss in state.stored_states:
+        if (
+            not ss.owner_path
+            and ss.name == '_stored'
+            and not isinstance(ss.content.get('event_count'), int)
+        ):
+            errors.append(
+                f"{ss} has no owner_path, so it is the framework's own stored state, "
+                "but it doesn't have the framework's content. To provide stored state "
+                'for the charm, set owner_path to the name of the charm class, '
+                "such as owner_path='MyCharm'.",
             )
 
     # The content must be marshallable.
