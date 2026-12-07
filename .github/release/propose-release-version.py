@@ -168,7 +168,7 @@ def main() -> None:
         subjects = run('git', 'log', '--no-merges', '--format=%s', f'{previous}..HEAD')
         extra = ('--backports', str(backports(repository, subjects, runner_temp)))
     # The changelog tool dates the entry in UTC unless told otherwise, and
-    # our releases are run from New Zealand and Australia, where a morning is
+    # our releases are run from New Zealand, China, and Australia, where a morning is
     # still the previous day in UTC: 2.23.7 was proposed at 11:38 on
     # 7 December in New Zealand, and its entry said 6 December. New Zealand's
     # date is also Australia's for all of the working day.
