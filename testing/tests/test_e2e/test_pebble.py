@@ -434,6 +434,83 @@ def test_exec_wait_output_error():
             proc.wait_output()
 
 
+@pytest.mark.parametrize('stream', ['stdout', 'stderr'])
+@pytest.mark.parametrize('method', ['wait', 'wait_output'])
+@pytest.mark.parametrize('return_code', [0, 7])
+def test_exec_writer_error(stream: str, method: str, return_code: int):
+    error = OSError('disk full')
+
+    class FailingWriter(io.StringIO):
+        def write(self, value: str) -> int:
+            raise error
+
+    healthy = io.StringIO()
+    writers = {'stdout': healthy, 'stderr': healthy}
+    writers[stream] = FailingWriter()
+    state = State(
+        containers=[
+            Container(
+                name='foo',
+                can_connect=True,
+                execs={Exec(['foo'], stdout='out', stderr='err', return_code=return_code)},
+            )
+        ]
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), state) as mgr:
+        container = mgr.charm.unit.get_container('foo')
+        proc = container.exec(['foo'], stdout=writers['stdout'], stderr=writers['stderr'])
+        assert healthy.getvalue() == ('err' if stream == 'stdout' else 'out')
+        assert len(ctx.exec_history['foo']) == 1
+        assert ctx.exec_history['foo'][0].command == ['foo']
+        assert proc.stdin is not None
+        proc.stdin.write('input')
+        with pytest.raises(OSError) as exc_info:
+            getattr(proc, method)()
+        assert exc_info.value is error
+        assert ctx.exec_history['foo'][0].stdin == 'input'
+        assert len(ctx.exec_history['foo']) == 1
+        assert healthy.getvalue() == ('err' if stream == 'stdout' else 'out')
+
+
+@pytest.mark.parametrize('method', ['wait', 'wait_output'])
+def test_exec_writer_errors_preserve_first(method: str):
+    calls: list[str] = []
+    first = RuntimeError('stdout failed')
+    second = OSError('stderr failed')
+
+    class FailingWriter(io.StringIO):
+        def __init__(self, name: str, error: Exception):
+            super().__init__()
+            self.name = name
+            self.error = error
+
+        def write(self, value: str) -> int:
+            calls.append(self.name)
+            raise self.error
+
+    state = State(
+        containers=[
+            Container(
+                name='foo',
+                can_connect=True,
+                execs={Exec(['foo'], stdout='out', stderr='err', return_code=7)},
+            )
+        ]
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), state) as mgr:
+        proc = mgr.charm.unit.get_container('foo').exec(
+            ['foo'], stdout=FailingWriter('stdout', first), stderr=FailingWriter('stderr', second)
+        )
+        assert calls == ['stdout', 'stderr']
+        assert len(ctx.exec_history['foo']) == 1
+        with pytest.raises(RuntimeError) as exc_info:
+            getattr(proc, method)()
+        assert exc_info.value is first
+        assert calls == ['stdout', 'stderr']
+
+
 def test_pebble_custom_notice():
     notices = [
         Notice(key='example.com/foo'),
