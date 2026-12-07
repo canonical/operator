@@ -361,8 +361,9 @@ def test_restart_unknown_service():
     )
     ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
     with ctx(ctx.on.config_changed(), State(containers={container})) as mgr:
-        with pytest.raises(ops.pebble.APIError):
+        with pytest.raises(ops.pebble.APIError) as excinfo:
             mgr.charm.unit.get_container('foo').restart('foo', 'typo')
+        assert excinfo.value.code == 400
         state_out = mgr.run()
     services = state_out.get_container('foo').services
     assert services['foo'].current == ops.pebble.ServiceStatus.ACTIVE
