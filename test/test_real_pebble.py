@@ -552,6 +552,30 @@ def _add_checks(client: pebble.Client) -> None:
     client.add_layer('base', _CHECKS_LAYER)
 
 
+def _add_levelled_checks(client: pebble.Client) -> None:
+    """Add an alive check, a ready check, and a check without a level."""
+    client.add_layer(
+        'base',
+        """
+checks:
+  alive:
+    override: replace
+    period: 1h0m0s
+    level: alive
+    exec: {command: 'true'}
+  ready:
+    override: replace
+    period: 1h0m0s
+    level: ready
+    exec: {command: 'true'}
+  unset:
+    override: replace
+    period: 1h0m0s
+    exec: {command: 'true'}
+""",
+    )
+
+
 def _steps(*steps: _PebbleCase) -> _PebbleCase:
     def run(client: pebble.Client) -> object:
         result = None
@@ -672,8 +696,13 @@ _PEBBLE_CASES: dict[str, _PebbleCase] = {
     'checks-get-with-empty-names': _steps(
         _add_checks, lambda c: sorted(info.name for info in c.get_checks(names=[]))
     ),
-    'checks-get-by-level': _steps(
-        _add_checks, lambda c: c.get_checks(level=pebble.CheckLevel.ALIVE)
+    'checks-get-alive': _steps(
+        _add_levelled_checks,
+        lambda c: [info.name for info in c.get_checks(level=pebble.CheckLevel.ALIVE)],
+    ),
+    'checks-get-ready': _steps(
+        _add_levelled_checks,
+        lambda c: [info.name for info in c.get_checks(level=pebble.CheckLevel.READY)],
     ),
     'checks-start-a-disabled-check': _steps(_add_checks, lambda c: c.start_checks(['off'])),
     'checks-start-a-running-check': _steps(_add_checks, lambda c: c.start_checks(['up'])),
