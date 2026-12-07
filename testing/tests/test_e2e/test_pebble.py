@@ -2053,6 +2053,150 @@ def test_service_fails_autostart_multiple_failures():
         assert workload.get_service('delta').current == ops.pebble.ServiceStatus.ERROR
 
 
+def _ordered_layer() -> ops.pebble.Layer:
+    """Four services where delta starts before bravo, and charlie after bravo."""
+    return ops.pebble.Layer({
+        'services': {
+            'alpha': {'override': 'replace', 'command': '/bin/sleep 1000', 'startup': 'disabled'},
+            'bravo': {'override': 'replace', 'command': '/bin/sleep 1000', 'startup': 'disabled'},
+            'charlie': {
+                'override': 'replace',
+                'command': '/bin/sleep 1000',
+                'startup': 'disabled',
+                'after': ['bravo'],
+            },
+            'delta': {
+                'override': 'replace',
+                'command': '/bin/sleep 1000',
+                'startup': 'disabled',
+                'before': ['bravo'],
+            },
+        }
+    })
+
+
+def test_service_start_order_follows_before_and_after():
+    """Start tasks follow before/after, with the alphabetical tie-break for the rest."""
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': _ordered_layer()},
+        # The failing service in the middle of the chain is what makes the
+        # change carry a task per service.
+        service_behaviours={ServiceBehaviour('bravo', start=ServiceStart.FAILS)},
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        with pytest.raises(ops.pebble.ChangeError) as exc_info:
+            workload.start('charlie', 'delta', 'alpha', 'bravo')
+        tasks = exc_info.value.change.tasks
+        assert [t.summary for t in tasks] == [
+            'Start service "alpha"',
+            'Start service "delta"',
+            'Start service "bravo"',
+            'Start service "charlie"',
+        ]
+        assert [t.status for t in tasks] == ['Done', 'Done', 'Error', 'Done']
+        assert workload.get_service('alpha').current == ops.pebble.ServiceStatus.ACTIVE
+        # Pebble doesn't hold a service that's only ordered after one that
+        # failed, so charlie still starts.
+        assert workload.get_service('charlie').current == ops.pebble.ServiceStatus.ACTIVE
+
+
+def test_service_restart_stops_in_stop_order_then_starts_in_start_order():
+    """A restart's stop tasks use the stop order, and its start tasks the start order."""
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': _ordered_layer()},
+        service_behaviours={ServiceBehaviour('bravo', start=ServiceStart.FAILS)},
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        with pytest.raises(ops.pebble.ChangeError) as exc_info:
+            workload.restart('charlie', 'delta', 'alpha', 'bravo')
+        tasks = exc_info.value.change.tasks
+        assert [t.summary for t in tasks if t.kind == 'stop'] == [
+            'Stop service "alpha"',
+            'Stop service "charlie"',
+            'Stop service "bravo"',
+            'Stop service "delta"',
+        ]
+        assert [t.summary for t in tasks if t.kind == 'start'] == [
+            'Start service "alpha"',
+            'Start service "delta"',
+            'Start service "bravo"',
+            'Start service "charlie"',
+        ]
+
+
+def test_service_stop_has_a_task_per_service_in_stop_order():
+    """Stopping reverses each before/after edge; it isn't the start order reversed.
+
+    The start order here is alpha, delta, bravo, charlie. Reversing that list
+    would give charlie, bravo, delta, alpha, but the alphabetical tie-break
+    still puts alpha first.
+    """
+    container = Container('foo', can_connect=True, layers={'base': _ordered_layer()})
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        change_id = workload.pebble.stop_services(['charlie', 'delta', 'alpha', 'bravo'])
+        change = workload.pebble.get_change(change_id)
+        assert change.kind == 'stop'
+        assert [t.kind for t in change.tasks] == ['stop'] * 4
+        assert [t.summary for t in change.tasks] == [
+            'Stop service "alpha"',
+            'Stop service "charlie"',
+            'Stop service "bravo"',
+            'Stop service "delta"',
+        ]
+        # As with start, the summary leads with the first name asked for.
+        assert change.summary == 'Stop service "charlie" and 3 more'
+        for name in ('alpha', 'bravo', 'charlie', 'delta'):
+            assert workload.get_service(name).current == ops.pebble.ServiceStatus.INACTIVE
+
+
+def test_service_autostart_and_replan_summaries_lead_with_different_names():
+    """Autostart leads with the first task, and replan with the alphabetically first name."""
+    layer = ops.pebble.Layer({
+        'services': {
+            'alpha': {
+                'override': 'replace',
+                'command': '/bin/sleep 1000',
+                'startup': 'enabled',
+                'after': ['bravo'],
+            },
+            'bravo': {'override': 'replace', 'command': '/bin/sleep 1000', 'startup': 'enabled'},
+        }
+    })
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': layer},
+        service_behaviours={ServiceBehaviour('alpha', start=ServiceStart.FAILS)},
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    summaries: dict[str, str] = {}
+    for op in ('autostart', 'replan'):
+        with ctx(ctx.on.start(), State(containers={container})) as mgr:
+            workload = mgr.charm.unit.get_container('foo')
+            with pytest.raises(ops.pebble.ChangeError) as exc_info:
+                getattr(workload, op)()
+            change = exc_info.value.change
+            assert [t.summary for t in change.tasks] == [
+                'Start service "bravo"',
+                'Start service "alpha"',
+            ]
+            summaries[op] = change.summary
+    assert summaries == {
+        'autostart': 'Autostart service "bravo" and 1 more',
+        'replan': 'Replan service "alpha" and 1 more',
+    }
+
+
 def test_service_fails_running_service_still_gets_a_task():
     container = Container(
         'foo',
