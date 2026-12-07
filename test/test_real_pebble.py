@@ -698,7 +698,7 @@ _CHECK_NAMES = (
     "and the error isn't Pebble's 400"
 )
 _EMPTY_CHECK_NAMES = 'start_checks and stop_checks accept an empty list of names'
-_NO_CONNECTION = 'works with can_connect=False'
+_NO_CONNECTION = 'does not check the connection'
 
 _PEBBLE_XFAILS = {
     'layer-same-label-without-combine': _LAYER_ERRORS,
