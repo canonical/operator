@@ -1578,7 +1578,7 @@ unit = [
 
 [[package]]
 name = "ops-tracing"
-version = "2.23.7"
+version = "2.23.8.dev0"
 source = { editable = "tracing" }
 dependencies = [
     { name = "opentelemetry-sdk", version = "1.33.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.9'" },
