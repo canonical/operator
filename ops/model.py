@@ -1612,6 +1612,11 @@ class Secret:
             relation: The relation used to scope the life of this secret.
             unit: If specified, grant access to only this unit, rather than
                 all units in the application.
+
+        Raises:
+            RelationNotFoundError: if the relation no longer exists.
+            SecretNotFoundError: if the secret no longer exists, or if the charm
+                does not have permission to manage the secret.
         """
         self._backend.secret_grant(
             self._ensure_id(), relation.id, unit=unit.name if unit is not None else None
@@ -1627,6 +1632,11 @@ class Secret:
             relation: The relation used to scope the life of this secret.
             unit: If specified, revoke access to only this unit, rather than
                 all units in the application.
+
+        Raises:
+            RelationNotFoundError: if the relation no longer exists.
+            SecretNotFoundError: if the secret was fetched by label only, and it no
+                longer exists or the charm does not have permission to manage it.
         """
         self._backend.secret_revoke(
             self._ensure_id(), relation.id, unit=unit.name if unit is not None else None
@@ -3842,7 +3852,7 @@ class _ModelBackend:
         # secret. Only that check's "relation not found" counts for them, so a
         # real authorisation failure from them is never taken for a gone relation.
         if cmd in ('secret-grant', 'secret-revoke'):
-            return 'relation not found' in stderr
+            return re.search(r'relation (\d+ )?not found', stderr) is not None
         if cmd not in (
             'relation-ids',
             'relation-list',
