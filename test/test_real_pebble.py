@@ -691,7 +691,6 @@ _PEBBLE_CASES: dict[str, _PebbleCase] = {
 # What each known difference is. A case that differs is marked
 # xfail(strict=True) with one of these, so the PR that fixes a difference
 # has to remove its cases from _PEBBLE_XFAILS.
-_LAYER_ERRORS = 'layer errors are RuntimeError rather than APIError'
 _PLAN_NOT_VALIDATED = 'the combined plan is not validated when a layer is added'
 _REQUIRES = 'starting and stopping services does not follow requires'
 _SERVICE_ERRORS = 'an unknown service name is not quoted in the error message'
@@ -705,11 +704,6 @@ _EMPTY_CHECK_NAMES = 'start_checks and stop_checks accept an empty list of names
 _NO_CONNECTION = 'does not check the connection'
 
 _PEBBLE_XFAILS = {
-    'layer-same-label-without-combine': _LAYER_ERRORS,
-    'layer-service-without-override': _LAYER_ERRORS,
-    'layer-check-without-override': _LAYER_ERRORS,
-    'layer-log-target-without-override': _LAYER_ERRORS,
-    'layer-invalid-override': _LAYER_ERRORS,
     'layer-service-without-command': _PLAN_NOT_VALIDATED,
     'layer-merge-into-a-service-that-does-not-exist': _PLAN_NOT_VALIDATED,
     'layer-service-requires-a-service-that-does-not-exist': _PLAN_NOT_VALIDATED,
@@ -806,6 +800,12 @@ def _pebble_outcome(case: _PebbleCase, client: pebble.Client) -> tuple[object, .
     except pebble.APIError as error:
         return ('APIError', error.code, error.message, _pebble_state(client))
     except Exception as error:
+        # ops.testing raises its layer errors as RuntimeError('400 Bad Request:
+        # ...') rather than APIError, and that's staying (see #2923), so compare
+        # them as Pebble's 400.
+        prefix = '400 Bad Request: '
+        if isinstance(error, RuntimeError) and str(error).startswith(prefix):
+            return ('APIError', 400, str(error).removeprefix(prefix), _pebble_state(client))
         return (type(error).__name__, str(error), _pebble_state(client))
     return ('ok', _comparable(result), _pebble_state(client))
 
