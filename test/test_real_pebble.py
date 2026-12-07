@@ -524,21 +524,23 @@ def _add_services(client: pebble.Client, startup: str = 'disabled') -> None:
     )
 
 
-# A running check, a disabled one, and one with a threshold of 0. This is YAML
+# A disabled check, a running one, and one with a threshold of 0. This is YAML
 # rather than a dict, because the client drops a threshold of 0 from a dict
 # layer, so the 0 would never reach Pebble ('off' is quoted because PyYAML
 # reads it as false). The period is in Pebble's own format, because
 # ops.testing returns the layers as they were added, without normalising them.
+# The checks are in name order, which is the order Pebble returns them in, so
+# that the checks-*-order cases are the only ones that compare the order.
 _CHECKS_LAYER = """
 checks:
-  up:
-    override: replace
-    period: 1h0m0s
-    exec: {command: 'true'}
   'off':
     override: replace
     period: 1h0m0s
     startup: disabled
+    exec: {command: 'true'}
+  up:
+    override: replace
+    period: 1h0m0s
     exec: {command: 'true'}
   zero:
     override: replace
@@ -710,7 +712,7 @@ _PEBBLE_CASES: dict[str, _PebbleCase] = {
         _add_checks, lambda c: [info.name for info in c.get_checks(names=['up', 'x'])]
     ),
     'checks-get-with-empty-names': _steps(
-        _add_checks, lambda c: sorted(info.name for info in c.get_checks(names=[]))
+        _add_checks, lambda c: [info.name for info in c.get_checks(names=[])]
     ),
     'checks-get-alive': _steps(
         _add_levelled_checks,
@@ -720,6 +722,24 @@ _PEBBLE_CASES: dict[str, _PebbleCase] = {
         _add_levelled_checks,
         lambda c: [info.name for info in c.get_checks(level=pebble.CheckLevel.READY)],
     ),
+    'checks-get-order': _steps(
+        lambda c: c.add_layer(
+            'l',
+            {
+                'checks': {
+                    'b': {'override': 'replace', 'period': '1h0m0s', 'exec': {'command': 'true'}},
+                    'a': {'override': 'replace', 'period': '1h0m0s', 'exec': {'command': 'true'}},
+                }
+            },
+        ),
+        lambda c: [info.name for info in c.get_checks()],
+    ),
+    'checks-start-order': _steps(
+        _add_checks,
+        lambda c: c.stop_checks(['up', 'zero']),
+        lambda c: c.start_checks(['zero', 'up']),
+    ),
+    'checks-stop-order': _steps(_add_checks, lambda c: c.stop_checks(['zero', 'up'])),
     'checks-start-a-disabled-check': _steps(_add_checks, lambda c: c.start_checks(['off'])),
     'checks-start-a-running-check': _steps(_add_checks, lambda c: c.start_checks(['up'])),
     'checks-stop-a-running-check': _steps(_add_checks, lambda c: c.stop_checks(['up'])),
@@ -742,6 +762,7 @@ _DURATIONS = "the plan has durations as they were added, rather than in Pebble's
 _REQUIRES = 'starting and stopping services does not follow requires'
 _SERVICE_ERRORS = 'an unknown service name is not quoted in the error message'
 _REPLAN_RESULT = 'replan_services and autostart_services return None rather than a change ID'
+_CHECK_ORDER = 'checks are returned in layer or request order rather than by name'
 _CHECK_STARTUP = "a check's info has startup unset rather than enabled"
 _CHECK_SUCCESSES = "a check's info has successes None rather than 0"
 _CHECK_CHANGE_ID = "a check without a change has a change_id of ChangeID('') rather than None"
@@ -765,6 +786,9 @@ _PEBBLE_XFAILS = {
     'services-stop-an-unknown-service': _SERVICE_ERRORS,
     'services-replan': _REPLAN_RESULT,
     'services-autostart': _REPLAN_RESULT,
+    'checks-get-order': _CHECK_ORDER,
+    'checks-start-order': _CHECK_ORDER,
+    'checks-stop-order': _CHECK_ORDER,
     'checks-get-startup': _CHECK_STARTUP,
     'checks-get-successes': _CHECK_SUCCESSES,
     'checks-get-change-id': _CHECK_CHANGE_ID,
@@ -812,7 +836,7 @@ def _comparable(value: object) -> object:
         )
     if isinstance(value, list):
         items = typing.cast('list[object]', value)
-        return sorted((_comparable(item) for item in items), key=repr)
+        return [_comparable(item) for item in items]
     return value
 
 
@@ -823,15 +847,15 @@ def _pebble_state(client: pebble.Client) -> tuple[object, ...]:
     # compare the plan with their own layers (see #2923).
     for check in plan.get('checks', {}).values():
         check.pop('threshold', None)
-    services = sorted(
+    services = [
         (info.name, _enum_value(info.startup), _enum_value(info.current))
         for info in client.get_services()
-    )
+    ]
     # The startup and successes fields, and whether change_id is None or
     # ChangeID(''), are compared by the checks-get-startup, checks-get-successes
     # and checks-get-change-id cases only, so that their differences don't hide
     # the others.
-    checks = sorted(
+    checks = [
         (
             info.name,
             _enum_value(info.level),
@@ -841,7 +865,7 @@ def _pebble_state(client: pebble.Client) -> tuple[object, ...]:
             bool(info.change_id),
         )
         for info in client.get_checks()
-    )
+    ]
     return plan, services, checks
 
 
