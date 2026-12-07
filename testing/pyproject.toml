@@ -20,7 +20,7 @@ license.text = "Apache-2.0"
 keywords = ["juju", "test"]
 
 dependencies = [
-    "ops==2.23.7.dev0",
+    "ops==2.23.7",
     "PyYAML>=6.0.1",
 ]
 readme = "README.md"

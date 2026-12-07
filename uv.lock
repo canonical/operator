@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.8"
 resolution-markers = [
     "python_full_version >= '3.11'",
@@ -1578,7 +1578,7 @@ unit = [
 
 [[package]]
 name = "ops-tracing"
-version = "2.23.7.dev0"
+version = "2.23.7"
 source = { editable = "tracing" }
 dependencies = [
     { name = "opentelemetry-sdk", version = "1.33.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.9'" },
