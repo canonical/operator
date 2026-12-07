@@ -32,8 +32,11 @@ mocked subprocess return values) is deliberately not duplicated here.
 from __future__ import annotations
 
 import json
+import os
 import pathlib
+import time
 from collections.abc import Callable
+from typing import Any
 
 import jubilant
 import pytest
@@ -643,7 +646,7 @@ def test_ports_endpoint_scoped(juju: jubilant.Juju, any_unit: str):
     assert r['closed-after'] == 'true'
 
 
-# Reboot (juju_reboot) — placed last because it reboots the unit
+# Reboot (juju_reboot) — placed after the tests above because it reboots the unit
 
 
 def test_juju_reboot_queues_reboot(juju: jubilant.Juju, any_unit: str):
@@ -689,6 +692,76 @@ def test_juju_reboot_queues_reboot(juju: jubilant.Juju, any_unit: str):
         f'boot time unchanged (before={boot_time_before}, after={boot_time_after}); '
         'the config-changed path ran but juju-reboot did not actually reboot the unit.'
     )
+
+
+# Behaviour that is also checked against ops.testing
+#
+# What Juju does in these tests is recorded in hookcmds_juju_results.json, and
+# testing/tests/test_juju_results.py runs the same charm code under ops.testing
+# and expects the same results. If Juju's behaviour changes, run these tests
+# with UPDATE_JUJU_RESULTS=1 to update the file.
+
+_JUJU_RESULTS = pathlib.Path(__file__).parent / 'hookcmds_juju_results.json'
+
+
+def _check_juju_result(name: str, result: Any) -> None:
+    """Check a result from Juju against the recorded one (or record it)."""
+    results = json.loads(_JUJU_RESULTS.read_text())
+    if os.environ.get('UPDATE_JUJU_RESULTS'):
+        results[name] = result
+        _JUJU_RESULTS.write_text(json.dumps(results, indent=4, sort_keys=True) + '\n')
+    assert result == results[name]
+
+
+def _wait_for_relation_hooks(juju: jubilant.Juju, unit: str, count: int) -> list[dict[str, Any]]:
+    """Return the relation hooks the unit has recorded, once there are `count` of them."""
+    hooks: list[dict[str, Any]] = []
+    deadline = time.monotonic() + 300
+    while time.monotonic() < deadline:
+        hooks = json.loads(juju.run(unit, 'get-relation-hooks').results['hooks'])
+        if len(hooks) >= count:
+            return hooks
+        time.sleep(5)
+    raise TimeoutError(f'{unit} recorded {len(hooks)} relation hooks, expected {count}: {hooks}')
+
+
+def test_add_app_secrets_as_leader(juju: jubilant.Juju, leader: str):
+    """The leader can add an application secret, but not a second one with the same label."""
+    try:
+        task = juju.run(leader, 'add-app-secrets')
+    except (jubilant.TaskError, TimeoutError) as exc:
+        _xfail_juju4_commit_bug(juju, exc)
+    _xfail_juju4_commit_bug(juju, None)
+    _check_juju_result('add-app-secrets-leader', task.results)
+    owned = [s for s in juju.secrets() if s.owner == 'test-hookcmds']
+    assert not owned, f'Expected no secrets owned by test-hookcmds, found: {owned}'
+
+
+def test_add_app_secrets_as_nonleader(juju: jubilant.Juju, nonleader: str):
+    """A unit that isn't the leader can't add an application secret."""
+    task = juju.run(nonleader, 'add-app-secrets')
+    _check_juju_result('add-app-secrets-nonleader', task.results)
+
+
+def test_set_reserved_results(juju: jubilant.Juju, any_unit: str):
+    """Juju refuses action results under the keys that it reserves."""
+    task = juju.run(any_unit, 'set-reserved-results')
+    _check_juju_result('set-reserved-results', task.results)
+
+
+# Placed last because it removes a unit and the relation to any-charm.
+
+
+def test_relation_units_when_scaling_down(juju: jubilant.Juju):
+    """The units a relation lists while a unit departs and when the relation is broken."""
+    if _is_k8s(juju):
+        juju.remove_unit('test-hookcmds', num_units=1)
+    else:
+        juju.remove_unit('test-hookcmds/1', destroy_storage=True)
+    _wait_for_relation_hooks(juju, 'test-hookcmds/0', 1)
+    juju.remove_relation('test-hookcmds:anycharm', 'any-charm')
+    hooks = _wait_for_relation_hooks(juju, 'test-hookcmds/0', 3)
+    _check_juju_result('relation-hooks', hooks)
 
 
 # Fixtures

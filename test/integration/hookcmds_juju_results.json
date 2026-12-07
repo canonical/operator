@@ -1,0 +1,36 @@
+{
+    "add-app-secrets-leader": {
+        "first": "added",
+        "same-label": "ModelError"
+    },
+    "add-app-secrets-nonleader": {
+        "first": "ModelError",
+        "same-label": "ModelError"
+    },
+    "relation-hooks": [
+        {
+            "departing-unit": "test-hookcmds/1",
+            "hook": "peer-relation-departed",
+            "units": []
+        },
+        {
+            "departing-unit": "any-charm/0",
+            "hook": "anycharm-relation-departed",
+            "units": []
+        },
+        {
+            "hook": "anycharm-relation-broken",
+            "units": []
+        }
+    ],
+    "set-reserved-results": {
+        "set-nested-stderr": "ModelError",
+        "set-nested-stderr-encoding": "ModelError",
+        "set-nested-stdout": "ModelError",
+        "set-nested-stdout-encoding": "ModelError",
+        "set-stderr": "ModelError",
+        "set-stderr-encoding": "ModelError",
+        "set-stdout": "ModelError",
+        "set-stdout-encoding": "ModelError"
+    }
+}

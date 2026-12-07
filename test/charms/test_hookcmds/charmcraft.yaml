@@ -220,3 +220,16 @@ actions:
                 type: integer
                 description: Port number to open/close, scoped to the peer and anycharm endpoints.
                 default: 7766
+    get-relation-hooks:
+        description: |
+            Return, as JSON, what the relation-departed and relation-broken
+            hooks on the peer and anycharm endpoints have recorded so far:
+            the units that the relation listed during each hook.
+    add-app-secrets:
+        description: |
+            Add two application secrets with the same label, report whether
+            each attempt worked or which error it raised, then remove them.
+    set-reserved-results:
+        description: |
+            Set action results under each of the keys that Juju reserves, and
+            report whether each attempt worked or which error it raised.
