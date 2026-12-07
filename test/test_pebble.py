@@ -4763,8 +4763,53 @@ class TestExec:
                 raise OSError(28, 'No space left on device')
 
         process = client.exec(['foo'], stdout=FullDisk(), encoding=None)
-        with pytest.raises(pebble.ChangeError):
+        with pytest.raises(pebble.ChangeError) as excinfo:
             process.wait()
+        assert isinstance(excinfo.value.__cause__, OSError)
+
+    def test_wait_timeout_keeps_writer_error(self, client: MockClient, time: MockTime):
+        stdio, _, _ = self.add_blocking_responses(client, '123')
+        written = threading.Event()
+
+        def timeout_response():
+            assert written.wait(timeout=5)
+            time.sleep(3)  # simulate passing of time due to wait_change call
+            raise pebble.APIError({}, 504, 'Gateway Timeout', 'timed out')
+
+        client.responses.append(timeout_response)
+
+        class FullDisk(io.BytesIO):
+            def write(self, b: typing.Any) -> int:
+                written.set()
+                raise OSError(28, 'No space left on device')
+
+        process = client.exec(['foo'], stdout=FullDisk(), encoding=None, timeout=1)
+        stdio._peer.sendall(b'foo')
+        with pytest.raises(pebble.TimeoutError) as excinfo:
+            process.wait()
+        assert isinstance(excinfo.value.__cause__, OSError)
+
+    def test_wait_stdin_read_blocks(self, client: MockClient, caplog: pytest.LogCaptureFixture):
+        stdio, stderr, _ = self.add_responses(client, '123', 0)
+        stdio.receives.append('{"command":"end"}')
+        stderr.receives.append('{"command":"end"}')
+        release = threading.Event()
+
+        class Blocked:
+            def read(self, n: int = -1) -> bytes:
+                release.wait()
+                return b''
+
+        process = client.exec(['true'], stdin=typing.cast('typing.Any', Blocked()), encoding=None)
+        try:
+            with caplog.at_level('WARNING', logger='ops.pebble'):
+                process.wait()
+            assert 'stdin thread did not finish' in caplog.text
+        finally:
+            release.set()
+        assert process._stdin_thread is not None
+        process._stdin_thread.join(timeout=5)
+        assert not process._stdin_thread.is_alive()
 
     @pytest.mark.parametrize('stdin_kind', ['bytes', 'file'])
     @pytest.mark.parametrize('method', ['wait', 'wait_output'])

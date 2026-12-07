@@ -1961,9 +1961,12 @@ class ExecProcess(Generic[AnyStr]):
             ChangeError: if there was an error starting or running the process.
             ExecError: if the process exits with a non-zero exit code.
             Exception: whatever writing to the ``stdout`` or ``stderr`` passed to
-                :meth:`Client.exec` raised. The rest of that output is discarded,
-                and the exception is raised once the process has finished,
-                instead of :class:`ExecError`.
+                :meth:`Client.exec` raised. The process isn't stopped: it keeps
+                running, the rest of that output is discarded, and the exception
+                is raised once the process has finished, instead of
+                :class:`ExecError`. If :class:`ChangeError` or
+                :class:`TimeoutError` is raised instead, the exception is its
+                ``__cause__``.
         """
         with self._client._start_span('pebble wait'):
             exit_code = self._wait()
@@ -1978,7 +1981,7 @@ class ExecProcess(Generic[AnyStr]):
             timeout += 1
         try:
             change = self._client.wait_change(self._change_id, timeout=timeout)
-        except BaseException:
+        except BaseException as e:
             # The wait failed or was interrupted, for example because the
             # change didn't finish before the client-side timeout above. The
             # I/O threads may still be blocked on their websockets, so tear
@@ -1987,6 +1990,8 @@ class ExecProcess(Generic[AnyStr]):
             # and at interpreter shutdown block the join of non-daemon
             # threads (#2556).
             self._teardown_after_error()
+            if self._output_errors and e.__cause__ is None:
+                e.__cause__ = self._output_errors[0]
             raise
 
         # If stdin reader thread is running, stop it
@@ -1994,7 +1999,7 @@ class ExecProcess(Generic[AnyStr]):
             self._cancel_stdin()
             self._cancel_stdin = None
 
-        # Wait for the output threads to finish (e.g., message barrier sent).
+        # Wait for the output threads to finish (for example, message barrier sent).
         for thread in self._threads:
             if thread is not self._stdin_thread:
                 thread.join()
@@ -2017,6 +2022,8 @@ class ExecProcess(Generic[AnyStr]):
             self._stderr_ws.shutdown()
 
         if change.err:
+            if self._output_errors:
+                raise ChangeError(change.err, change) from self._output_errors[0]
             raise ChangeError(change.err, change)
 
         if self._output_errors:
@@ -2034,12 +2041,12 @@ class ExecProcess(Generic[AnyStr]):
         # the websocket, and once the socket buffers are full the thread is
         # blocked sending, so close the websocket to unblock it. The output
         # threads have finished by now, so no output is lost.
+        if not self._stdin_thread.is_alive():
+            return
+        _force_close_websocket(self._stdio_ws)
         self._stdin_thread.join(timeout=1.0)
         if self._stdin_thread.is_alive():
-            _force_close_websocket(self._stdio_ws)
-            self._stdin_thread.join(timeout=1.0)
-            if self._stdin_thread.is_alive():
-                logger.warning('exec stdin thread did not finish after the process exited')
+            logger.warning('exec stdin thread did not finish after the process exited')
 
     def _teardown_after_error(self) -> None:
         # If stdin reader thread is running, stop it.
@@ -2082,9 +2089,12 @@ class ExecProcess(Generic[AnyStr]):
             ExecError: if the process exits with a non-zero exit code.
             TypeError: if :meth:`Client.exec` was called with the ``stdout`` argument.
             Exception: whatever writing to the ``stderr`` passed to
-                :meth:`Client.exec` raised. The rest of that output is discarded,
-                and the exception is raised once the process has finished,
-                instead of :class:`ExecError`.
+                :meth:`Client.exec` raised. The process isn't stopped: it keeps
+                running, the rest of that output is discarded, and the exception
+                is raised once the process has finished, instead of
+                :class:`ExecError`. If :class:`ChangeError` or
+                :class:`TimeoutError` is raised instead, the exception is its
+                ``__cause__``.
         """
         with self._client._start_span('pebble wait_output'):
             if self.stdout is None:
@@ -2237,6 +2247,8 @@ def _websocket_to_writer(
             # Received "end" command (EOF signal), stop thread
             break
 
+        if failed:
+            continue
         if decoder is not None:
             chunk = decoder.decode(chunk)
             if not chunk:
