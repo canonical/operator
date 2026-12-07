@@ -4048,15 +4048,15 @@ class _MultipartParser:
 
         while True:
             if self._in_body:
-                # parse the part body, which continues up to the next boundary
+                # Parse the part body, which continues up to the next boundary.
                 i, _, self._done = _next_part_boundary(self._buf, self._marker)
                 if i != -1:
-                    # part body is finished
+                    # Part body is finished.
                     self._handle_body(self._buf[:i], done=True)
                     del self._buf[:i]
                     self._in_body = False
                     if self._done:
-                        return  # terminal boundary reached
+                        return  # Terminal boundary reached.
                     continue
 
                 # Write the data that can't be part of a boundary and drop it
@@ -4065,22 +4065,22 @@ class _MultipartParser:
                 if safe_bound > 0:
                     self._handle_body(self._buf[:safe_bound])
                     del self._buf[:safe_bound]
-                return  # waiting for more data
+                return  # Waiting for more data.
 
-            # seek to a boundary
+            # Seek to a boundary.
             i, n, self._done = _next_part_boundary(self._buf, self._marker)
             if i == -1 or self._done:
                 return  # waiting for more data or terminal boundary reached
 
-            # parse the part header
+            # Parse the part header.
             if self._max_lookahead and len(self._buf) > self._max_lookahead:
                 raise ProtocolError('header terminator not found')
             term_index = self._buf.find(self._header_terminator)
             if term_index == -1:
-                return  # waiting for more data
+                return  # Waiting for more data.
 
             start = i + n
-            # data includes the double CRLF at the end of the header.
+            # Data includes the double CRLF at the end of the header.
             end = term_index + len(self._header_terminator)
 
             self._handle_header(self._buf[start:end])
@@ -4088,8 +4088,8 @@ class _MultipartParser:
             self._in_body = True
 
 
-def _next_part_boundary(buf: bytearray, marker: bytes, start: int = 0) -> tuple[int, int, bool]:
-    """Returns the index of the next boundary marker in buf beginning at start.
+def _next_part_boundary(buf: bytearray, marker: bytes) -> tuple[int, int, bool]:
+    """Returns the index of the next boundary marker in buf.
 
     Returns:
         (index, length, is_terminal) or (-1, -1, False) if no boundary is found.
@@ -4098,7 +4098,7 @@ def _next_part_boundary(buf: bytearray, marker: bytes, start: int = 0) -> tuple[
     suffix = b'\r\n'
     terminal_midfix = b'--'
 
-    i = buf.find(prefix, start)
+    i = buf.find(prefix)
     if i == -1:
         return -1, -1, False
 
