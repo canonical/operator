@@ -7,6 +7,7 @@ import dataclasses
 import datetime
 import io
 import pathlib
+import re
 from typing import TYPE_CHECKING
 
 import pytest
@@ -1492,10 +1493,12 @@ def test_service_fails_change_error_shape():
         assert task.progress.label == ''
         assert task.progress.done == 1
         assert task.progress.total == 1
-        assert len(task.log) == 2
-        assert task.log[0].endswith('INFO Most recent service output:')
-        assert task.log[1].endswith(
-            'ERROR service start attempt: exited quickly with code 1, will ignore'
+        assert len(task.log) == 1
+        # Pebble's task log timestamps are RFC 3339 in whole seconds.
+        assert re.fullmatch(
+            r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ ERROR service start attempt: '
+            r'exited quickly with code 1, will ignore',
+            task.log[0],
         )
 
 

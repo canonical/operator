@@ -84,9 +84,7 @@ logger = scenario_logger.getChild('mocking')
 
 def _rfc3339_now() -> str:
     """An RFC3339 timestamp for the current time, for synthesised Pebble task logs."""
-    return (
-        datetime.datetime.now(tz=datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%f')[:-3] + 'Z'
-    )
+    return datetime.datetime.now(tz=datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
 class _MockExecProcess:
@@ -1300,10 +1298,9 @@ class _MockPebbleClient(_TestingPebbleClient):
         status: pebble.ServiceStatus | str = (
             pebble.ServiceStatus.ERROR if verb == 'ignore' else 'backoff'
         )
-        log = [
-            f'{_rfc3339_now()} INFO Most recent service output:',
-            f'{_rfc3339_now()} ERROR {reason}',
-        ]
+        # Pebble only adds the service's recent output when there is some, and
+        # a declared failure has none.
+        log = [f'{_rfc3339_now()} ERROR {reason}']
         return reason, status, log
 
     @staticmethod
