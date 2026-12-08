@@ -1217,6 +1217,7 @@ class _MockPebbleClient(_TestingPebbleClient):
         combine_stderr: bool = False,
         **kwargs: Any,
     ):
+        self._check_connection()
         handler = self._find_exec_handler(command)
         if not handler:
             raise ExecError(
