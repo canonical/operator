@@ -1298,7 +1298,9 @@ class ServiceStart(Enum):
     """The service never comes up. :meth:`ops.Container.start`,
     :meth:`ops.Container.restart`, :meth:`ops.Container.replan`, and
     :meth:`ops.Container.autostart` all raise :class:`ops.pebble.ChangeError`
-    when asked to start this service, matching what real Pebble raises."""
+    when asked to start this service, matching what real Pebble raises. As in
+    Pebble, ``start``, ``replan`` and ``autostart`` leave a service that's
+    already running alone, so only ``restart`` fails it then."""
 
 
 class ServiceFailureMode(Enum):
@@ -1333,8 +1335,8 @@ class ServiceBehaviour:
 
     Mirrors :class:`Exec`: the test declares the outcome, and Scenario does
     not derive it from the plan. A service with no declared
-    ``ServiceBehaviour`` defaults to :attr:`ServiceStart.RUNS`, today's
-    behaviour, so this does not affect any existing test.
+    ``ServiceBehaviour`` comes up when started, as it did before, so existing
+    tests are unaffected.
 
     For example, to simulate a service that fails to start::
 
@@ -1390,9 +1392,9 @@ class Container:
     """The current status of each Pebble service running in the container.
 
     Usually one of the :class:`ops.pebble.ServiceStatus` members. Real Pebble
-    can also report statuses that aren't in that enum -- for example,
-    ``'backoff'`` for a service in restart-backoff -- in which case this is
-    the raw string, matching :class:`ops.pebble.ServiceInfo`'s ``current``.
+    can also report statuses that aren't in that enum, such as ``'backoff'``
+    for a service waiting to restart. In that case, this is the raw string,
+    matching :class:`ops.pebble.ServiceInfo`'s ``current``.
     """
 
     mounts: Mapping[str, Mount]
