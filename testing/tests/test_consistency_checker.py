@@ -7,7 +7,11 @@ import dataclasses
 from typing import Any
 
 import pytest
-from scenario._consistency_checker import _config_value_has_type, check_consistency
+from scenario._consistency_checker import (
+    _config_value_has_type,
+    check_consistency,
+    check_relation_consistency,
+)
 from scenario.context import Context
 from scenario.errors import InconsistentScenarioError
 from scenario.state import (
@@ -22,6 +26,7 @@ from scenario.state import (
     Notice,
     PeerRelation,
     Relation,
+    RelationBase,
     Resource,
     Secret,
     State,
@@ -625,6 +630,39 @@ def test_relation_changed_without_available_remote_unit_is_inconsistent():
     )
 
 
+def _departed_relation_results(relation: RelationBase, departing_unit: int):
+    event = Event(
+        f'{relation.endpoint}_relation_departed',
+        _relation=relation,
+        _relation_departed_unit_id=departing_unit,
+    )
+    meta = {'requires': {'foo': {'interface': 'bar'}}, 'peers': {'peers': {'interface': 'p'}}}
+    return check_relation_consistency(
+        state=State(relations={relation}),
+        event=event,
+        charm_spec=_CharmSpec(MyCharm, meta),
+        juju_version=ops.JujuVersion('3.6.0'),
+        unit_id=0,
+    )
+
+
+@pytest.mark.parametrize('remote_units', [{}, {0: {}, 1: {}}])
+def test_relation_departed_uses_the_departing_unit_as_the_remote_unit(
+    remote_units: dict[int, dict[str, str]],
+):
+    # No error for a missing remote unit, and no warning about picking one.
+    results = _departed_relation_results(Relation('foo', remote_units_data=remote_units), 2)
+    assert results.errors == []
+    assert results.warnings == []
+
+
+def test_peer_relation_departed_by_this_unit_still_needs_a_remote_unit():
+    results = _departed_relation_results(PeerRelation('peers'), 0)
+    assert results.errors == [
+        "'peers_relation_departed' must provide a remote unit. Pass in `remote_unit`."
+    ]
+
+
 def test_action_not_in_meta_inconsistent():
     ctx = Context(MyCharm, meta={'name': 'foo'}, actions={'foo': {}})
     assert_inconsistent(
@@ -1086,6 +1124,20 @@ def test_networks_consistency():
                 'name': 'pinky',
                 'extra-bindings': {'foo': {}},
                 'requires': {'bar': {'interface': 'bar'}},
+            },
+        ),
+    )
+
+    # Juju binds every relation endpoint, including container-scoped ones.
+    assert_consistent(
+        State(networks={Network('foo')}),
+        Event('start'),
+        _CharmSpec(
+            MyCharm,
+            meta={
+                'name': 'sub',
+                'subordinate': True,
+                'requires': {'foo': {'interface': 'bar', 'scope': 'container'}},
             },
         ),
     )

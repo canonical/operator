@@ -5,13 +5,14 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import inspect
 import logging
 import marshal
 import re
 import sys
 import warnings
-from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any, Generic, cast
+from collections.abc import Iterator, Sequence
+from typing import TYPE_CHECKING, Any, Generic, TypeVar, cast
 
 import ops
 import ops.storage
@@ -43,6 +44,8 @@ STORED_STATE_REGEX = re.compile(
 )
 
 logger = scenario_logger.getChild('ops_main_mock')
+
+_T = TypeVar('_T')
 
 # pyright: reportPrivateUsage=false
 
@@ -108,6 +111,29 @@ class UnitStateDB:
 
         for stored_state in state.stored_states:
             db.save_snapshot(stored_state._handle_path, stored_state.content)
+
+
+def _stored_attrs_of_type(obj: object, attr_type: type[_T]) -> Iterator[_T]:
+    """Yield the attributes of obj whose stored value is of attr_type, without running getters."""
+    for name in dir(obj):
+        if isinstance(inspect.getattr_static(obj, name, None), attr_type):
+            # Use getattr so that descriptors such as ObjectEvents bind to obj.
+            yield getattr(obj, name)
+
+
+def _computed_attrs_of_type(obj: object, attr_type: type[_T]) -> Iterator[_T]:
+    """Yield the attributes of obj of attr_type that are only reachable by running a getter."""
+    for name in dir(obj):
+        if isinstance(inspect.getattr_static(obj, name, None), attr_type):
+            continue
+        try:
+            attr = getattr(obj, name)
+        except Exception:  # ruff: ignore[try-except-continue]
+            # A getter that raises can't be the event source, so it shouldn't
+            # stop the search from reaching one that is.
+            continue
+        if isinstance(attr, attr_type):
+            yield attr
 
 
 class Ops(_Manager, Generic[CharmType]):
@@ -207,17 +233,29 @@ class Ops(_Manager, Generic[CharmType]):
             emitter_type = type(self.event._custom_event.emitter)
             # We require the event source to be an attribute on the charm object.
             # Essentially, we are replacing the unbound event with a bound one.
-            for attr_name in dir(self.charm):
-                attr = getattr(self.charm, attr_name)
-                if not isinstance(attr, ops.Object):
-                    continue
-                for sub_attr_name in dir(attr):
-                    sub_attr = getattr(attr, sub_attr_name)
-                    if not isinstance(sub_attr, ops.ObjectEvents):
-                        continue
-                    if type(sub_attr) is not emitter_type:
-                        continue
-                    return getattr(sub_attr, self.event._custom_event.event_kind)
+            event_kind = self.event._custom_event.event_kind
+            # Real ops doesn't run properties on the charm and its objects at
+            # this point, and a getter can have side effects that leak into the
+            # output state (for example, logging or Pebble calls). Try the
+            # attributes that need no getter first. Either level can be behind
+            # a getter, so the fallback covers each combination. A computed
+            # object is searched for both kinds of events in one pass, so that
+            # its getter only runs once.
+            stored, computed = _stored_attrs_of_type, _computed_attrs_of_type
+
+            def any_(obj: object, attr_type: type[_T]) -> Iterator[_T]:
+                yield from stored(obj, attr_type)
+                yield from computed(obj, attr_type)
+
+            for find_obj, find_events in (
+                (stored, stored),
+                (stored, computed),
+                (computed, any_),
+            ):
+                for obj in find_obj(self.charm, ops.Object):
+                    for events in find_events(obj, ops.ObjectEvents):
+                        if type(events) is emitter_type:
+                            return getattr(events, event_kind)
 
         owner = (
             self._get_owner(self.charm, self.event._owner_path) if self.event else self.charm.on

@@ -751,6 +751,16 @@ def test_action_events(request: pytest.FixtureRequest, fake_script: FakeScript):
         {'a': {(1, 2): 'c'}},
         {'a': {None: 'c'}},
         {'aBc': 'd'},
+        # Juju checks each dot-separated part of the key.
+        {'a..b': 'c'},
+        {'a-.c': 'd'},
+        {'x.-y': 'z'},
+        {'a.': 'b'},
+        {'.a': 'b'},
+        {'a': {'b..c': 'd'}},
+        # Python's $ would match before this trailing newline, but Juju's doesn't.
+        {'a\n': 'b'},
+        {'a': {'b\n': 'c'}},
     ],
 )
 def test_invalid_action_results(
@@ -773,6 +783,21 @@ def test_invalid_action_results(
     charm.res = bad_res
     with pytest.raises(ValueError):
         charm.on.foo_bar_action.emit(id='1')
+
+
+def test_invalid_action_result_key_names_part():
+    with pytest.raises(ValueError, match=r"key 'a\.b-\.c' is invalid: part 'b-'"):
+        ops.model._format_action_result_dict({'a.b-.c': 'd'})
+
+
+@pytest.mark.parametrize('key', ['stdout', 'stderr', 'stdout-encoding', 'stderr-encoding'])
+def test_reserved_action_result_keys_left_to_juju(key: str):
+    # Juju rejects the reserved names with an error, which reaches the charm
+    # as a ModelError, so ops doesn't check them itself.
+    assert ops.model._format_action_result_dict({key: 'x', 'a': {key: 'y'}}) == {
+        key: 'x',
+        f'a.{key}': 'y',
+    }
 
 
 @pytest.mark.parametrize(
@@ -1608,6 +1633,20 @@ def test_config_with_secret(charm_class: type[ops.CharmBase], request: pytest.Fi
     assert secret is not None
     assert secret.id == secret_id
     assert secret.get_content() == content
+
+
+@pytest.mark.parametrize('charm_class', _test_config_classes)
+def test_config_with_empty_secret(
+    charm_class: type[ops.CharmBase], request: pytest.FixtureRequest
+):
+    # `juju config app my-secret=""` is accepted, and the charm gets the empty string.
+    harness = testing.Harness(charm_class, config=_config)
+    request.addfinalizer(harness.cleanup)
+    harness.update_config({'my-secret': ''})
+    harness.begin()
+    typed_config = harness.charm.typed_config  # type: ignore
+    typed_config = typing.cast('_ConfigProtocol', typed_config)
+    assert typed_config.my_secret is None
 
 
 def test_config_extra_args(request: pytest.FixtureRequest):
