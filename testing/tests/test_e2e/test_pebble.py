@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from scenario import Context
+from scenario.errors import UncaughtCharmError
 from scenario.state import CheckInfo, Container, Exec, Mount, Notice, State
 
 import ops
@@ -283,14 +284,14 @@ class PlanCharm(ops.CharmBase):
             {
                 'summary': 'bla',
                 'description': 'deadbeef',
-                'services': {'barserv': {'startup': 'disabled'}},
+                'services': {'barserv': {'override': 'replace', 'startup': 'disabled'}},
             },
         )
 
         foo.replan()
         assert foo.get_plan().to_dict() == {
             'services': {
-                'barserv': {'startup': 'disabled'},
+                'barserv': {'override': 'replace', 'startup': 'disabled'},
                 'fooserv': {'startup': 'enabled'},
             }
         }
@@ -338,7 +339,7 @@ def test_pebble_plan(
 
     container = out.get_container(container.name)
     assert container.plan.services == {
-        'barserv': serv('barserv', {'startup': 'disabled'}),
+        'barserv': serv('barserv', {'override': 'replace', 'startup': 'disabled'}),
         'fooserv': serv('fooserv', {'startup': 'enabled'}),
     }
     assert container.services['fooserv'].current == ops.pebble.ServiceStatus.ACTIVE
@@ -346,6 +347,30 @@ def test_pebble_plan(
 
     assert container.services['barserv'].current == ops.pebble.ServiceStatus.ACTIVE
     assert container.services['barserv'].startup == ops.pebble.ServiceStartup.DISABLED
+
+
+class AddLayerWithoutOverrideCharm(ops.CharmBase):
+    def __init__(self, framework: ops.Framework):
+        super().__init__(framework)
+        framework.observe(self.on['foo'].pebble_ready, self._on_pebble_ready)
+
+    def _on_pebble_ready(self, event: ops.PebbleReadyEvent):
+        event.workload.add_layer('charm', {'services': {'srv': {'command': 'sleep 1000'}}})
+
+
+def test_add_layer_without_override(monkeypatch: pytest.MonkeyPatch):
+    # Pebble rejects a layer without an override, even with nothing to combine it with. A layer
+    # that is already in the State isn't checked, so the one here is accepted.
+    monkeypatch.setenv('SCENARIO_BARE_CHARM_ERRORS', 'false')
+    ctx = Context(AddLayerWithoutOverrideCharm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    state_layer = ops.pebble.Layer({'services': {'base': {'command': 'sleep 1000'}}})
+    container = Container('foo', can_connect=True, layers={'base': state_layer})
+    with pytest.raises(UncaughtCharmError) as excinfo:
+        ctx.run(ctx.on.pebble_ready(container), State(containers={container}))
+    assert isinstance(excinfo.value.__cause__, RuntimeError)
+    assert str(excinfo.value.__cause__) == (
+        '400 Bad Request: layer "charm" must define "override" for service "srv"'
+    )
 
 
 def test_exec_wait_error():
@@ -426,6 +451,46 @@ def test_pebble_custom_notice():
     with ctx(ctx.on.pebble_custom_notice(container=container, notice=notices[-1]), state) as mgr:
         container = mgr.charm.unit.get_container('foo')
         assert container.get_notices() == [n._to_ops() for n in notices]
+
+
+class NotifyingCharm(ops.CharmBase):
+    def __init__(self, framework: ops.Framework):
+        super().__init__(framework)
+        framework.observe(self.on.start, self._on_start)
+
+    def _on_start(self, _: ops.StartEvent):
+        container = self.unit.get_container('foo')
+        self.notice_id = container.pebble.notify(
+            ops.pebble.NoticeType.CUSTOM, 'example.com/new', data={'k': 'v'}
+        )
+
+
+def test_pebble_notify_ids_and_state():
+    existing = Notice(key='example.com/old', id='1')
+    container = Container(name='foo', can_connect=True, notices=[existing])
+    ctx = Context(NotifyingCharm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        state_out = mgr.run()
+        # The new notice continues from the IDs already in the state.
+        assert mgr.charm.notice_id == '2'
+    notices = state_out.get_container('foo').notices
+    assert [notice.id for notice in notices] == ['1', '2']
+    assert notices[1].key == 'example.com/new'
+    assert notices[1].last_data == {'k': 'v'}
+    assert notices[1].occurrences == 1
+
+
+def test_mount_relative_source(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch):
+    (tmp_path / 'src').mkdir()
+    (tmp_path / 'src' / 'file.txt').write_text('hello')
+    monkeypatch.chdir(tmp_path)
+    container = Container(
+        name='foo', can_connect=True, mounts={'foo': Mount(location='/foo', source='src')}
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        with mgr.charm.unit.get_container('foo').pull('/foo/file.txt') as f:
+            assert f.read() == 'hello'
 
 
 class CustomNoticeCharm(ops.CharmBase):
@@ -789,6 +854,52 @@ def test_pebble_replan_checks():
     state_out = ctx.run(ctx.on.config_changed(), state=State(containers={container}))
     info_out = state_out.get_container('foo').get_check_info('chk1')
     assert info_out.status == ops.pebble.CheckStatus.UP
+
+
+class PlanReaderCharm(ops.CharmBase):
+    plan: dict[str, object] | None = None
+
+    def __init__(self, framework: ops.Framework):
+        super().__init__(framework)
+        framework.observe(self.on['foo'].pebble_ready, self._on_pebble_ready)
+
+    def _on_pebble_ready(self, event: ops.PebbleReadyEvent):
+        PlanReaderCharm.plan = dict(event.workload.get_plan().to_dict())
+
+
+def test_unknown_layer_fields_reach_the_plan():
+    # Pebble fields that aren't modelled, here made-up ones, are kept in the
+    # plan the charm sees, with the entries of each layer merged. A later layer's
+    # entry replaces an earlier one with the same name.
+    layer = ops.pebble.Layer(
+        """
+services:
+  svc:
+    override: replace
+    command: echo
+    foo: wl
+foos:
+  wl: {override: replace, user: alice}
+  wl2: {override: replace, user: bob}
+"""
+    )
+    other = ops.pebble.Layer(
+        """
+foos:
+  wl: {override: replace, user: carol}
+"""
+    )
+    container = Container('foo', can_connect=True, layers={'base': layer, 'other': other})
+    ctx = Context(PlanReaderCharm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    ctx.run(ctx.on.pebble_ready(container), State(containers={container}))
+    assert PlanReaderCharm.plan == {
+        'services': {'svc': {'override': 'replace', 'command': 'echo', 'foo': 'wl'}},
+        'foos': {
+            'wl': {'override': 'replace', 'user': 'carol'},
+            'wl2': {'override': 'replace', 'user': 'bob'},
+        },
+    }
+    assert container.plan.to_dict() == PlanReaderCharm.plan
 
 
 class ZeroThresholdCharm(ops.CharmBase):

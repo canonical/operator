@@ -26,7 +26,7 @@ VERSION = _version.version
 
 def _secret_at_revision_2(*, track_latest: bool) -> testing.Secret:
     secret = testing.Secret({'password': 'hunter2'})
-    secret._update_metadata(content={'password': 'hunter3'})
+    secret._update_metadata(content={'password': 'hunter3'}, new_revision=True)
     if track_latest:
         secret._track_latest_revision()
     return secret
