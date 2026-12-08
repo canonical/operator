@@ -710,7 +710,7 @@ class Unit:
         """Create a :class:`Secret` owned by this unit.
 
         Only this unit can change the secret. Other units, including other
-        units of this application, can only read it if it's granted to them.
+        units of this application, can read it only if it's granted to them.
 
         See :meth:`Application.add_secret` for parameter details.
 
