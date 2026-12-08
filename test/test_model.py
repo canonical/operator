@@ -865,10 +865,10 @@ class TestModel:
             assert repr(databag) == '<n/a>'
 
     @staticmethod
-    def _inactive_databags(
+    def _inactive_app_data(
         gone: bool,
     ) -> tuple[ops.model.RelationDataContent, ops.model.RelationDataContent]:
-        """Return the local and remote app databags of an inactive relation, read by a follower."""
+        """Return the local and remote app data of an inactive relation, read by a follower."""
 
         class Backend:
             app_name = 'myapp'
@@ -903,39 +903,39 @@ class TestModel:
         )
 
     def test_relation_broken_app_data_for_a_follower(self):
-        """A follower can't read its own app databag on a broken relation.
+        """A follower can't read its own app data on a broken relation.
 
         Juju refuses the read in relation-broken just as it does in any other
         hook, so ops raises its own error rather than passing the read on to
-        Juju. The remote app databag stays readable, even when the relation
+        Juju. The remote app data stays readable, even when the relation
         has no remote app.
         """
-        local_databag, remote_databag = self._inactive_databags(gone=False)
+        local_data, remote_data = self._inactive_app_data(gone=False)
         with pytest.raises(ops.RelationDataAccessError, match='cannot read its own'):
-            _ = 'local' in local_databag
+            _ = 'local' in local_data
         with pytest.raises(ops.RelationDataAccessError, match='cannot read its own'):
-            len(local_databag)
+            len(local_data)
         with pytest.raises(ops.RelationDataAccessError, match='cannot read its own'):
-            list(local_databag)
+            list(local_data)
         with pytest.raises(ops.RelationDataAccessError, match='cannot read its own'):
-            local_databag['local']
+            local_data['local']
 
-        assert 'remote' not in remote_databag
-        assert len(remote_databag) == 0
-        assert list(remote_databag) == []
+        assert 'remote' not in remote_data
+        assert len(remote_data) == 0
+        assert list(remote_data) == []
 
     def test_gone_relation_app_data_reads_as_empty_for_a_follower(self):
-        """Every databag of a relation that Juju no longer knows about is empty.
+        """All the data of a relation that Juju no longer knows about is empty.
 
         Juju answers "relation not found" for these reads whether or not the
-        unit is the leader, so a follower's own app databag reads as empty too.
+        unit is the leader, so a follower's own app data reads as empty too.
         """
-        local_databag, remote_databag = self._inactive_databags(gone=True)
-        for databag in (local_databag, remote_databag):
-            assert 'k' not in databag
-            assert len(databag) == 0
-            assert list(databag) == []
-            assert databag.get('k') is None
+        local_data, remote_data = self._inactive_app_data(gone=True)
+        for data in (local_data, remote_data):
+            assert 'k' not in data
+            assert len(data) == 0
+            assert list(data) == []
+            assert data.get('k') is None
 
     def test_relation_update_follower_app_data_reports_write_error(
         self,

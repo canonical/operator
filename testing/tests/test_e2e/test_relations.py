@@ -157,7 +157,7 @@ def test_relation_validates_access(is_leader: bool, test_context: str):
 
 @pytest.mark.parametrize('is_leader', [True, False])
 def test_relation_broken_validates_access(is_leader: bool):
-    """Test that relation-broken has the same databag read access as other relation events."""
+    """Test that relation-broken has the same relation data access as other relation events."""
     validated = False
 
     class ValidateCharm(ops.CharmBase):
@@ -199,7 +199,7 @@ def test_relation_broken_validates_access(is_leader: bool):
 
 
 def test_peer_relation_broken_allows_app_data_read():
-    """Test that a non-leader can read its peer app databag in relation-broken."""
+    """Test that a non-leader can read its peer app data in relation-broken."""
     peer_data: dict[str, str] | None = None
 
     class PeerCharm(ops.CharmBase):
@@ -220,7 +220,7 @@ def test_peer_relation_broken_allows_app_data_read():
 
 
 def test_gone_relation_app_data_reads_as_empty():
-    """Test that a non-leader's own app databag on a removed relation is empty."""
+    """Test that a non-leader's own app data on a removed relation is empty."""
     app_data: dict[str, str] | None = None
 
     class GoneCharm(ops.CharmBase):

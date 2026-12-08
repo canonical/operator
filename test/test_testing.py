@@ -7683,7 +7683,7 @@ my-act:
 
 @pytest.mark.parametrize('is_leader', [True, False])
 def test_relation_broken_validates_access(request: pytest.FixtureRequest, is_leader: bool):
-    """Test that relation-broken has the same databag read access as other relation events."""
+    """Test that relation-broken has the same relation data access as other relation events."""
 
     class Charm(ops.CharmBase):
         def __init__(self, framework: ops.Framework):
@@ -7726,7 +7726,7 @@ requires:
 
 
 def test_peer_relation_broken_allows_app_data_read(request: pytest.FixtureRequest):
-    """Test that a non-leader can read its peer app databag in relation-broken."""
+    """Test that a non-leader can read its peer app data in relation-broken."""
 
     class Charm(ops.CharmBase):
         def __init__(self, framework: ops.Framework):
@@ -7755,7 +7755,7 @@ peers:
 
 
 def test_gone_relation_app_data_reads_as_empty(request: pytest.FixtureRequest):
-    """Test that a non-leader's own app databag on a removed relation is empty."""
+    """Test that a non-leader's own app data on a removed relation is empty."""
 
     class Charm(ops.CharmBase):
         def __init__(self, framework: ops.Framework):

@@ -2064,8 +2064,8 @@ class RelationDataContent(LazyMapping, MutableMapping[str, str]):
     def _validate_read_unless_gone(self) -> None:
         """Validate a read, except on a relation that Juju no longer knows about.
 
-        Juju answers "relation not found" for every databag of a relation that's
-        gone, whether or not this unit could read the databag while the relation
+        Juju answers "relation not found" for all the data of a relation that's
+        gone, whether or not this unit could read that data while the relation
         existed, and `_load` turns that into `{}`. The relation in relation-broken
         isn't gone: Juju still refuses the reads it would refuse in other hooks.
         """
@@ -2108,7 +2108,7 @@ class RelationDataContent(LazyMapping, MutableMapping[str, str]):
                 f'application databag'
             )
 
-        # Reading a databag needs a known remote app, except on the relation in
+        # Reading relation data needs a known remote app, except on the relation in
         # relation-broken, where `relation.app` can be None.
         if app is None and self.relation.active:
             raise RelationDataAccessError(
