@@ -909,7 +909,13 @@ def _dispatch_key(
     app: App, unit: Unit, event: Event
 ) -> tuple[tuple[str, int, str], tuple[Event, State]]:
     """What identifies a dispatch for loop detection, and what's compared within that."""
-    return (app.name, unit.id, event.name), (event, unit._state)
+    state = unit._state
+    # The framework's own stored state (the one with no owner path) counts the
+    # events it has seen, so it's different on every dispatch. It's ops'
+    # bookkeeping, not the charm's, so leave it out of the comparison.
+    stored_states = frozenset(s for s in state.stored_states if s.owner_path is not None)
+    compared = dataclasses.replace(state, stored_states=stored_states)
+    return (app.name, unit.id, event.name), (event, compared)
 
 
 @contextlib.contextmanager
