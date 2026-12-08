@@ -1771,3 +1771,19 @@ def test_service_fails_change_can_be_looked_up():
         change = workload.pebble.get_change(exc_info.value.change.id)
         assert change.status == 'Error'
         assert change.err == exc_info.value.err
+
+
+def test_service_fails_autostart_raises_and_records_backoff():
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': _crash_layer()},
+        service_behaviours={ServiceBehaviour('svc', start=ServiceStart.FAILS)},
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        with pytest.raises(ops.pebble.ChangeError):
+            workload.autostart()
+        state_out = mgr.run()
+    assert state_out.get_container('foo').service_statuses == {'svc': 'backoff'}
