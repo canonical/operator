@@ -1201,8 +1201,9 @@ class _MockPebbleClient(_TestingPebbleClient):
         Only called when at least one requested service is declared
         ``ServiceStart.FAILS``, so this always raises ``pebble.ChangeError``,
         matching what real Pebble raises. Services with no declared FAILS
-        behaviour still reach ACTIVE before the error is raised -- Pebble
-        tracks each service's start attempt independently.
+        behaviour reach ACTIVE before the error is raised. This doesn't follow
+        ``requires`` yet: Pebble holds a service that requires a failing one,
+        but here it reaches ACTIVE too.
         """
         self._check_connection()
         if not services:
