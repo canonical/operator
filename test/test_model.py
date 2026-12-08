@@ -907,10 +907,9 @@ class TestModel:
 
         Juju refuses the read in relation-broken just as it does in any other
         hook, so ops raises its own error rather than passing the read on to
-        Juju. The remote app data stays readable, even when the relation
-        has no remote app.
+        Juju.
         """
-        local_data, remote_data = self._inactive_app_data(gone=False)
+        local_data, _ = self._inactive_app_data(gone=False)
         with pytest.raises(ops.RelationDataAccessError, match='cannot read its own'):
             _ = 'local' in local_data
         with pytest.raises(ops.RelationDataAccessError, match='cannot read its own'):
@@ -919,10 +918,6 @@ class TestModel:
             list(local_data)
         with pytest.raises(ops.RelationDataAccessError, match='cannot read its own'):
             local_data['local']
-
-        assert 'remote' not in remote_data
-        assert len(remote_data) == 0
-        assert list(remote_data) == []
 
     def test_gone_relation_app_data_reads_as_empty_for_a_follower(self):
         """All the data of a relation that Juju no longer knows about is empty.

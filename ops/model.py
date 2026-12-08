@@ -2108,9 +2108,9 @@ class RelationDataContent(LazyMapping, MutableMapping[str, str]):
                 f'application databag'
             )
 
-        # Reading relation data needs a known remote app, except on the relation in
-        # relation-broken, where `relation.app` can be None.
-        if app is None and self.relation.active:
+        # type guard; we should not be accessing relation data
+        # if the remote app does not exist.
+        if app is None:
             raise RelationDataAccessError(
                 f'Remote application instance cannot be retrieved for {self.relation}.'
             )
