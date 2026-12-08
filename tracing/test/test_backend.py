@@ -180,6 +180,10 @@ def slow_collector(request: pytest.FixtureRequest) -> Generator[str]:
         pytest.param((b'HTTP/1.1 2', b'0'), id='status'),
         pytest.param((b'HTTP/1.1 200 OK\r\n', b'X-Slow: a\r\n'), id='headers'),
         pytest.param((b'HTTP/1.1 503 Busy\r\nContent-Length: 5000\r\n\r\n', b'x'), id='body'),
+        pytest.param(
+            (b'HTTP/1.1 503 Busy\r\nTransfer-Encoding: chunked\r\n\r\n1388\r\n', b'x'),
+            id='chunked-body',
+        ),
     ],
     indirect=True,
 )
@@ -190,9 +194,34 @@ def test_exporter_gives_up_on_a_slow_response(
     slow_collector: str,
 ):
     """Each socket read is quick enough, but the request as a whole takes too long."""
+    _assert_gives_up(tmp_path, monkeypatch, caplog, slow_collector)
+
+
+@pytest.mark.parametrize(
+    'slow_collector', [pytest.param((b'HTTP/1.1 2', b'0'), id='connect')], indirect=True
+)
+def test_exporter_gives_up_on_a_slow_proxy(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    slow_collector: str,
+):
+    """The proxy answers the CONNECT request for an HTTPS collector a little at a time."""
+    for name in ('no_proxy', 'NO_PROXY', 'HTTPS_PROXY'):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv('https_proxy', slow_collector.removesuffix('/v1/traces'))
+    _assert_gives_up(tmp_path, monkeypatch, caplog, 'https://collector.invalid/v1/traces')
+
+
+def _assert_gives_up(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    url: str,
+):
     monkeypatch.setattr(_export, 'REQUEST_TIMEOUT', 0.2)
     exporter = BufferingSpanExporter(tmp_path / 'buffer')
-    exporter.buffer.save_destination(Destination(slow_collector, None))
+    exporter.buffer.save_destination(Destination(url, None))
     rv = exporter.buffer.pushpop((b'{}', 'application/json'))
     assert rv
 
@@ -226,7 +255,9 @@ def test_exporter_sends_to_a_collector(tmp_path: pathlib.Path):
         connection, _ = listener.accept()
         with connection:
             while not received.endswith(b'{}'):
-                received += connection.recv(65536)
+                if not (chunk := connection.recv(65536)):
+                    break
+                received += chunk
             connection.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n')
 
     with socket.create_server(('127.0.0.1', 0)) as listener:

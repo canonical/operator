@@ -82,10 +82,18 @@ class _RequestLimit:
             sock.shutdown(socket.SHUT_RDWR)
 
 
+def _create_connection(*args: Any, limit: _RequestLimit, **kwargs: Any) -> socket.socket:
+    # Handing the socket over before connect() returns also limits a proxy's CONNECT reply.
+    sock = socket.create_connection(*args, **kwargs)
+    limit.connected(sock)
+    return sock
+
+
 class _HTTPConnection(http.client.HTTPConnection):
     def __init__(self, *args: Any, limit: _RequestLimit, **kwargs: Any):
         super().__init__(*args, **kwargs)
         self._limit = limit
+        self._create_connection = functools.partial(_create_connection, limit=limit)
 
     def connect(self) -> None:
         super().connect()
@@ -96,6 +104,7 @@ class _HTTPSConnection(http.client.HTTPSConnection):
     def __init__(self, *args: Any, limit: _RequestLimit, **kwargs: Any):
         super().__init__(*args, **kwargs)
         self._limit = limit
+        self._create_connection = functools.partial(_create_connection, limit=limit)
 
     def connect(self) -> None:
         super().connect()
@@ -184,8 +193,8 @@ class BufferingSpanExporter(SpanExporter):
             # We don't want the main thread to wait for longer than 10s.
             # Margins:
             # - 1s safety margin
-            # - 1s for buffered data time overhang
-            # - 2s for live data
+            # - 2s (REQUEST_TIMEOUT) for a request that starts just before the deadline
+            # - 1s spare
             # We don't distinguish between an export in background or due to shutdown.
             # We'll limit the running time of each export to (10 - 4) seconds.
             deadline = time.monotonic() + 6
@@ -258,12 +267,14 @@ class BufferingSpanExporter(SpanExporter):
         except urllib.error.HTTPError as e:
             resp = b''
             # The body may be cut short, for example when the request takes too long.
-            with contextlib.suppress(OSError), e.fp:
+            with contextlib.suppress(OSError, http.client.HTTPException), e.fp:
                 resp = e.fp.read(1000)
             logger.error(f'Tracing collector at {config.url} rejected our data, {e.code=} {resp=}')
         except OSError:
             # URLError, TimeoutError, SSLError, socket.error
             # We silence these errors, as a misconfigured system would produce too many.
+            # The chunk stays in the buffer even if the collector may already have it (the
+            # reply came too late): OTLP accepts duplicate data as the price of not losing it.
             pass
         except Exception:
             logger.exception('Failed to send trace data out')
