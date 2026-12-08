@@ -61,13 +61,14 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import warnings
-from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from typing import (
     IO,
     TYPE_CHECKING,
     Any,
     AnyStr,
     BinaryIO,
+    ClassVar,
     Generic,
     Literal,
     Protocol,
@@ -947,6 +948,16 @@ class Change:
         )
 
 
+def _get_unknown_fields(dct: Mapping[str, Any], known: Collection[str]) -> dict[str, Any]:
+    """Return a copy of the keys of a layer dict that aren't modelled.
+
+    Pebble adds layer fields over time. These are kept so that they are
+    passed back to Pebble (and out of ``to_dict``) rather than silently
+    dropped.
+    """
+    return {key: copy.deepcopy(value) for key, value in dct.items() if key not in known}
+
+
 class Plan:
     """Represents the effective Pebble configuration.
 
@@ -955,9 +966,13 @@ class Plan:
     https://ubuntu.com/docs/pebble/reference/layer-specification/
     """
 
+    # The fields that are modelled. Any others are kept as they are.
+    _FIELDS: ClassVar[frozenset[str]] = frozenset({'services', 'checks', 'log-targets'})
+
     _services: dict[str, Service]
     _checks: dict[str, Check]
     _log_targets: dict[str, LogTarget]
+    _unknown_fields: dict[str, Any]
 
     def __init__(self, raw: str | PlanDict | None = None):
         if isinstance(raw, str):  # ruff: ignore[if-else-block-instead-of-if-exp]
@@ -974,6 +989,7 @@ class Plan:
         self._log_targets = {
             name: LogTarget(name, target) for name, target in d.get('log-targets', {}).items()
         }
+        self._unknown_fields = _get_unknown_fields(d, self._FIELDS)
 
     @property
     def services(self) -> dict[str, Service]:
@@ -1009,7 +1025,8 @@ class Plan:
                 {name: target.to_dict() for name, target in self._log_targets.items()},
             ),
         ]
-        dct = {name: value for name, value in fields if value}
+        dct: dict[str, Any] = {name: value for name, value in fields if value}
+        dct.update(copy.deepcopy(self._unknown_fields))
         return typing.cast('PlanDict', dct)
 
     def to_yaml(self) -> str:
@@ -1036,6 +1053,15 @@ class Layer:
     https://ubuntu.com/docs/pebble/reference/layer-specification/
     """
 
+    # The fields that are modelled. Any others are kept as they are.
+    _FIELDS: ClassVar[frozenset[str]] = frozenset({
+        'summary',
+        'description',
+        'services',
+        'checks',
+        'log-targets',
+    })
+
     #: Summary of the purpose of this layer.
     summary: str
     #: Long-form description of this layer.
@@ -1046,6 +1072,8 @@ class Layer:
     checks: dict[str, Check]
     #: Mapping of target to :class:`LogTarget` defined by this layer.
     log_targets: dict[str, LogTarget]
+
+    _unknown_fields: dict[str, Any]
 
     def __init__(self, raw: str | LayerDict | None = None):
         if isinstance(raw, str):  # ruff: ignore[if-else-block-instead-of-if-exp]
@@ -1063,6 +1091,7 @@ class Layer:
         self.log_targets = {
             name: LogTarget(name, target) for name, target in d.get('log-targets', {}).items()
         }
+        self._unknown_fields = _get_unknown_fields(d, self._FIELDS)
 
     def to_yaml(self) -> str:
         """Convert this layer to its YAML representation."""
@@ -1077,7 +1106,8 @@ class Layer:
             ('checks', {name: check.to_dict() for name, check in self.checks.items()}),
             ('log-targets', {name: target.to_dict() for name, target in self.log_targets.items()}),
         ]
-        dct = {name: value for name, value in fields if value}
+        dct: dict[str, Any] = {name: value for name, value in fields if value}
+        dct.update(copy.deepcopy(self._unknown_fields))
         return typing.cast('LayerDict', dct)
 
     def __repr__(self) -> str:
@@ -1097,6 +1127,31 @@ class Layer:
 
 class Service:
     """Represents a service description in a Pebble configuration layer."""
+
+    # The fields that are modelled. Any others are kept as they are.
+    _FIELDS: ClassVar[frozenset[str]] = frozenset({
+        'summary',
+        'description',
+        'startup',
+        'override',
+        'command',
+        'after',
+        'before',
+        'requires',
+        'environment',
+        'user',
+        'user-id',
+        'group',
+        'group-id',
+        'working-dir',
+        'on-success',
+        'on-failure',
+        'on-check-failure',
+        'backoff-delay',
+        'backoff-factor',
+        'backoff-limit',
+        'kill-delay',
+    })
 
     name: str
     """Name of the service."""
@@ -1173,6 +1228,8 @@ class Service:
     kill_delay: str | None
     """Time to wait after sending SIGTERM before sending SIGKILL, for example ``'5s'``."""
 
+    _unknown_fields: dict[str, Any]
+
     def __init__(self, name: str, raw: ServiceDict | None = None):
         self.name = name
         dct: ServiceDict = raw or {}
@@ -1197,6 +1254,7 @@ class Service:
         self.backoff_factor = dct.get('backoff-factor')
         self.backoff_limit = dct.get('backoff-limit', '')
         self.kill_delay = dct.get('kill-delay', '')
+        self._unknown_fields = _get_unknown_fields(dct, self._FIELDS)
 
     def to_dict(self) -> ServiceDict:
         """Convert this service object to its dict representation."""
@@ -1228,27 +1286,8 @@ class Service:
             for name, value in fields
             if value or (name in ('user-id', 'group-id') and value is not None)
         }
+        dct.update(copy.deepcopy(self._unknown_fields))
         return typing.cast('ServiceDict', dct)
-
-    def _merge(self, other: Service) -> None:
-        """Merges this service object with another service definition.
-
-        For attributes present in both objects, the passed in service
-        attributes take precedence.
-        """
-        for name, value in other.__dict__.items():
-            if name in ('user_id', 'group_id') and value is not None:
-                setattr(self, name, value)
-                continue
-            # Pebble keeps the existing override when it merges a layer in.
-            if not value or name in ('name', 'override'):
-                continue
-            if name in ['after', 'before', 'requires']:
-                getattr(self, name).extend(value)
-            elif name in ['environment', 'on_check_failure']:
-                getattr(self, name).update(value)
-            else:
-                setattr(self, name, value)
 
     def __repr__(self) -> str:
         return f'Service({self.to_dict()!r})'
@@ -1328,6 +1367,19 @@ class ServiceInfo:
 class Check:
     """Represents a check in a Pebble configuration layer."""
 
+    # The fields that are modelled. Any others are kept as they are.
+    _FIELDS: ClassVar[frozenset[str]] = frozenset({
+        'override',
+        'level',
+        'startup',
+        'period',
+        'timeout',
+        'threshold',
+        'http',
+        'tcp',
+        'exec',
+    })
+
     name: str
     """Name of the check."""
 
@@ -1361,6 +1413,8 @@ class Check:
     exec: ExecDict | None
     """Configuration for an exec check, or ``None`` if this isn't an exec check."""
 
+    _unknown_fields: dict[str, Any]
+
     def __init__(self, name: str, raw: CheckDict | None = None):
         self.name = name
         dct: CheckDict = raw or {}
@@ -1389,6 +1443,7 @@ class Check:
         if exec_ is not None:
             exec_ = copy.deepcopy(exec_)
         self.exec = exec_
+        self._unknown_fields = _get_unknown_fields(dct, self._FIELDS)
 
     def to_dict(self) -> CheckDict:
         """Convert this check object to its dict representation."""
@@ -1404,7 +1459,8 @@ class Check:
             ('tcp', self.tcp),
             ('exec', self.exec),
         ]
-        dct = {name: value for name, value in fields if value}
+        dct: dict[str, Any] = {name: value for name, value in fields if value}
+        dct.update(copy.deepcopy(self._unknown_fields))
         return typing.cast('CheckDict', dct)
 
     def __repr__(self) -> str:
@@ -1418,92 +1474,6 @@ class Check:
             return self.to_dict() == other.to_dict()
         else:
             return NotImplemented
-
-    def _merge_exec(self, other: ExecDict) -> None:
-        """Merges this exec object with another exec definition.
-
-        For attributes present in both objects, the passed in exec
-        attributes take precedence.
-        """
-        if self.exec is None:
-            self.exec = {}
-        for name, value in other.items():
-            # A user or group ID of 0 (root) is an explicit value, so only None is unset.
-            if name in ('user-id', 'group-id') and value is not None:
-                # Pyright knows self.exec[name] should be an int because of name,
-                # but not that value must be an int here because it came from items().
-                self.exec[name] = value  # pyright: ignore[reportGeneralTypeIssues]
-                continue
-            if not value:
-                continue
-            if name == 'environment':
-                current = self.exec.get(name, {})
-                current.update(value)  # type: ignore
-                self.exec[name] = current
-            else:
-                self.exec[name] = value
-
-    def _merge_http(self, other: HttpDict) -> None:
-        """Merges this http object with another http definition.
-
-        For attributes present in both objects, the passed in http
-        attributes take precedence.
-        """
-        if self.http is None:
-            self.http = {}
-        for name, value in other.items():
-            if not value:
-                continue
-            if name == 'headers':
-                current = self.http.get(name, {})
-                current.update(value)  # type: ignore
-                self.http[name] = current
-            else:
-                self.http[name] = value
-
-    def _merge_tcp(self, other: TcpDict) -> None:
-        """Merges this tcp object with another tcp definition.
-
-        For attributes present in both objects, the passed in tcp
-        attributes take precedence.
-        """
-        if self.tcp is None:
-            self.tcp = {}
-        for name, value in other.items():
-            if not value:
-                continue
-            self.tcp[name] = value
-
-    def _merge(self, other: Check) -> None:
-        """Merges this check object with another check definition.
-
-        For attributes present in both objects, the passed in check
-        attributes take precedence.
-        """
-        for name, value in other.__dict__.items():
-            # 'not value' is safe here because a threshold of 0 is valid but
-            # inconsistently applied and not of any actual use, and the other
-            # fields are strings where the empty string means 'not in the layer'.
-            # Pebble keeps the existing override when it merges a layer in.
-            if not value or name in ('name', 'override'):
-                continue
-            if name == 'http':
-                self._merge_http(value)
-            elif name == 'tcp':
-                self._merge_tcp(value)
-            elif name == 'exec':
-                self._merge_exec(value)
-            elif name == 'startup' and value == CheckStartup.UNSET:
-                continue
-            elif name == 'level' and value == CheckLevel.UNSET:
-                # Like every other field, a level the other layer does not
-                # set leaves this layer's level alone (which is what Pebble
-                # does when it combines the layers). This is a separate case
-                # from startup because CheckLevel.UNSET means 'there is no
-                # level', while CheckStartup.UNSET means 'use the default'.
-                continue
-            else:
-                setattr(self, name, value)
 
 
 class CheckLevel(enum.Enum):
@@ -1533,6 +1503,15 @@ class CheckStartup(enum.Enum):
 class LogTarget:
     """Represents a log target in a Pebble configuration layer."""
 
+    # The fields that are modelled. Any others are kept as they are.
+    _FIELDS: ClassVar[frozenset[str]] = frozenset({
+        'override',
+        'type',
+        'location',
+        'services',
+        'labels',
+    })
+
     name: str
     """Name of the log target."""
 
@@ -1558,6 +1537,8 @@ class LogTarget:
     labels: dict[str, str]
     """Labels to add to the logs sent to this log target."""
 
+    _unknown_fields: dict[str, Any]
+
     def __init__(self, name: str, raw: LogTargetDict | None = None):
         self.name = name
         dct: LogTargetDict = raw or {}
@@ -1568,6 +1549,7 @@ class LogTarget:
         labels = dct.get('labels')
         labels = copy.deepcopy(labels) if labels is not None else {}
         self.labels = labels
+        self._unknown_fields = _get_unknown_fields(dct, self._FIELDS)
 
     def to_dict(self) -> LogTargetDict:
         """Convert this log target object to its dict representation."""
@@ -1578,7 +1560,8 @@ class LogTarget:
             ('services', self.services),
             ('labels', self.labels),
         ]
-        dct = {name: value for name, value in fields if value}
+        dct: dict[str, Any] = {name: value for name, value in fields if value}
+        dct.update(copy.deepcopy(self._unknown_fields))
         return typing.cast('LogTargetDict', dct)
 
     def __repr__(self):
@@ -1591,23 +1574,6 @@ class LogTarget:
             return self.to_dict() == other.to_dict()
         else:
             return NotImplemented
-
-    def _merge(self, other: LogTarget) -> None:
-        """Merges this log target object with another log target definition.
-
-        For attributes present in both objects, the passed in log target
-        attributes take precedence.
-        """
-        for name, value in other.__dict__.items():
-            # Pebble keeps the existing override when it merges a layer in.
-            if not value or name in ('name', 'override'):
-                continue
-            if name == 'labels':
-                getattr(self, name).update(value)
-            elif name == 'services':
-                getattr(self, name).extend(value)
-            else:
-                setattr(self, name, value)
 
 
 class FileType(enum.Enum):
@@ -3081,8 +3047,8 @@ class Client:
     def get_services(self, names: Iterable[str] | None = None) -> list[ServiceInfo]:
         """Get the service status for the configured services.
 
-        If names is specified, only fetch the service status for the services
-        named.
+        If names is specified and non-empty, only fetch the service status for
+        the services named.
         """
         with self._start_span('pebble get_services') as span:
             query = None
@@ -3810,8 +3776,8 @@ class Client:
         Args:
             level: Optional check level to query for (default is to fetch
                 checks with any level).
-            names: Optional list of check names to query for (default is to
-                fetch all checks).
+            names: Optional list of check names to query for. If not specified
+                or empty, fetch all checks.
 
         Returns:
             List of :class:`CheckInfo` objects.
@@ -3928,8 +3894,10 @@ class Client:
                 notices for the current user).
             user_id: Filter for notices for the specified user, including
                 public notices (only works for Pebble admins).
-            types: Filter for notices with any of the specified types.
-            keys: Filter for notices with any of the specified keys.
+            types: Filter for notices with any of the specified types. If
+                empty, do not filter by type.
+            keys: Filter for notices with any of the specified keys. If empty,
+                do not filter by key.
         """
         with self._start_span('pebble get_notices') as span:
             query: dict[str, str | list[str]] = {}

@@ -7,7 +7,7 @@ import dataclasses
 from typing import Any
 
 import pytest
-from scenario._consistency_checker import check_consistency
+from scenario._consistency_checker import check_consistency, check_relation_consistency
 from scenario.context import Context
 from scenario.errors import InconsistentScenarioError
 from scenario.state import (
@@ -22,6 +22,7 @@ from scenario.state import (
     Notice,
     PeerRelation,
     Relation,
+    RelationBase,
     Resource,
     Secret,
     State,
@@ -573,6 +574,39 @@ def test_relation_changed_without_available_remote_unit_is_inconsistent():
     )
 
 
+def _departed_relation_results(relation: RelationBase, departing_unit: int):
+    event = Event(
+        f'{relation.endpoint}_relation_departed',
+        _relation=relation,
+        _relation_departed_unit_id=departing_unit,
+    )
+    meta = {'requires': {'foo': {'interface': 'bar'}}, 'peers': {'peers': {'interface': 'p'}}}
+    return check_relation_consistency(
+        state=State(relations={relation}),
+        event=event,
+        charm_spec=_CharmSpec(MyCharm, meta),
+        juju_version=ops.JujuVersion('3.6.0'),
+        unit_id=0,
+    )
+
+
+@pytest.mark.parametrize('remote_units', [{}, {0: {}, 1: {}}])
+def test_relation_departed_uses_the_departing_unit_as_the_remote_unit(
+    remote_units: dict[int, dict[str, str]],
+):
+    # No error for a missing remote unit, and no warning about picking one.
+    results = _departed_relation_results(Relation('foo', remote_units_data=remote_units), 2)
+    assert results.errors == []
+    assert results.warnings == []
+
+
+def test_peer_relation_departed_by_this_unit_still_needs_a_remote_unit():
+    results = _departed_relation_results(PeerRelation('peers'), 0)
+    assert results.errors == [
+        "'peers_relation_departed' must provide a remote unit. Pass in `remote_unit`."
+    ]
+
+
 def test_action_not_in_meta_inconsistent():
     ctx = Context(MyCharm, meta={'name': 'foo'}, actions={'foo': {}})
     assert_inconsistent(
@@ -1004,6 +1038,20 @@ def test_networks_consistency():
         ),
     )
 
+    # Juju binds every relation endpoint, including container-scoped ones.
+    assert_consistent(
+        State(networks={Network('foo')}),
+        Event('start'),
+        _CharmSpec(
+            MyCharm,
+            meta={
+                'name': 'sub',
+                'subordinate': True,
+                'requires': {'foo': {'interface': 'bar', 'scope': 'container'}},
+            },
+        ),
+    )
+
 
 def test_cloudspec_consistency():
     cloud_spec = CloudSpec(
@@ -1056,7 +1104,7 @@ def test_storedstate_consistency():
     assert_consistent(
         State(
             stored_states={
-                StoredState(content={'foo': 'bar'}),
+                StoredState(content={'event_count': 1, 'foo': 'bar'}),
                 StoredState(name='my_stored_state', content={'foo': 1}),
                 StoredState(owner_path='MyCharmLib', content={'foo': None}),
                 StoredState(owner_path='OtherCharmLib', content={'foo': (1, 2, 3)}),
@@ -1083,6 +1131,22 @@ def test_storedstate_consistency():
                 'name': 'foo',
             },
         ),
+    )
+    # No owner_path means the framework's own stored state, which this isn't.
+    assert_inconsistent(
+        State(stored_states={StoredState(content={'foo': 'bar'})}),
+        Event('start'),
+        _CharmSpec(MyCharm, meta={'name': 'foo'}),
+    )
+
+
+@pytest.mark.parametrize('owner_path', [None, ''])
+@pytest.mark.parametrize('content', [{'foo': 'bar'}, {'event_count': None}, {'event_count': '1'}])
+def test_storedstate_framework_content(owner_path: str | None, content: dict[str, Any]):
+    assert_inconsistent(
+        State(stored_states={StoredState(owner_path=owner_path, content=content)}),
+        Event('start'),
+        _CharmSpec(MyCharm, meta={'name': 'foo'}),
     )
 
 
