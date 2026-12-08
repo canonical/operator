@@ -1719,3 +1719,35 @@ def test_service_fails_restart_fires_for_running_service():
             workload.restart('a')
         state_out = mgr.run()
     assert state_out.get_container('foo').service_statuses['a'] == 'backoff'
+
+
+@pytest.mark.parametrize(
+    ('command', 'reason'),
+    [
+        (
+            '"/opt/my app/run" --verbose',
+            'fork/exec /opt/my app/run: no such file or directory',
+        ),
+        ('myapp --verbose', 'exec: "myapp": executable file not found in $PATH'),
+    ],
+)
+def test_service_fails_exec_error_names_the_command(command: str, reason: str):
+    layer = ops.pebble.Layer({
+        'services': {'svc': {'override': 'replace', 'command': command, 'startup': 'enabled'}},
+    })
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': layer},
+        service_behaviours={
+            ServiceBehaviour(
+                'svc', start=ServiceStart.FAILS, failure_mode=ServiceFailureMode.EXEC_ERROR
+            )
+        },
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        with pytest.raises(ops.pebble.ChangeError) as exc_info:
+            workload.start('svc')
+        assert f'cannot start service: {reason}' in exc_info.value.err
