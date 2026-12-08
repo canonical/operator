@@ -1363,40 +1363,6 @@ class _MockPebbleClient(_TestingPebbleClient):
         # See _layers.
         return self._container.service_statuses  # pyright: ignore[reportReturnType]
 
-    def get_services(self, names: list[str] | None = None) -> list[pebble.ServiceInfo]:
-        # Overridden (rather than relying on the parent implementation)
-        # because the parent unconditionally does
-        # ``pebble.ServiceStatus(status)``, which raises ValueError for a
-        # status like ``'backoff'`` that real Pebble reports but that has no
-        # ServiceStatus member.
-        if isinstance(names, str):
-            raise TypeError(f'start_services should take a list of names, not just "{names}"')
-        self._check_connection()
-        services = self._render_services()
-        query = sorted(names) if names is not None else sorted(services.keys())
-        infos: list[pebble.ServiceInfo] = []
-        for name in query:
-            try:
-                service = services[name]
-            except KeyError:
-                # In pebble, it just returns "nothing matched" if there are 0 matches,
-                # but it ignores services it doesn't recognise.
-                continue
-            status = self._service_status.get(name, pebble.ServiceStatus.INACTIVE)
-            if service.startup == '':
-                startup = pebble.ServiceStartup.DISABLED
-            else:
-                startup = pebble.ServiceStartup(service.startup)
-            if isinstance(status, pebble.ServiceStatus):
-                current: pebble.ServiceStatus | str = status
-            else:
-                try:
-                    current = pebble.ServiceStatus(status)
-                except ValueError:
-                    current = status
-            infos.append(pebble.ServiceInfo(name, startup=startup, current=current))
-        return infos
-
     # Based on a method of the same name from Harness.
     def _find_exec_handler(self, command: list[str]) -> Exec | None:
         handlers = {exe.command_prefix: exe for exe in self._container.execs}
