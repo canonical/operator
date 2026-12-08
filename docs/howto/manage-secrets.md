@@ -498,6 +498,11 @@ state_in = testing.State(
 )
 ```
 
+If the charm revokes access to a secret that it can't manage, Juju accepts the
+`Secret.revoke()` call and then fails the hook when it commits the hook's
+changes. The testing framework raises an error from `revoke()` instead, so that
+the test fails where the hook would.
+
 When handling the `secret-expired` and `secret-remove` events, the charm must
 remove the specified revision of the secret. For `secret-remove`, the revision
 will no longer be in the `State`, because it's no longer in use (which is why
