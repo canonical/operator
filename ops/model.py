@@ -2703,11 +2703,27 @@ class Container:
         self._pebble.autostart_services()
 
     def replan(self) -> None:
-        """Replan all services: restart changed services and start startup-enabled services."""
+        """Replan all services: restart changed services and start startup-enabled services.
+
+        A service has changed if its definition in the plan is different from
+        what the service was last started with. Files that the service reads
+        aren't part of the plan. After pushing a new configuration file without
+        changing the layer, call :meth:`restart` instead.
+
+        Services marked ``startup: enabled`` that aren't running are started.
+        """
         self._pebble.replan_services()
 
     def start(self, *service_names: str) -> None:
-        """Start given service(s) by name."""
+        """Start given service(s) by name.
+
+        Starting a service that's already running does nothing and doesn't
+        raise an error, so changes to its definition or to files it reads
+        stay pending. Pebble still records the service's current definition
+        in the plan as the one it's running, so a later :meth:`replan`
+        won't restart it either. Use :meth:`restart` to apply the pending
+        changes to a running service.
+        """
         if not service_names:
             raise TypeError('start expected at least 1 argument, got 0')
 
@@ -2717,7 +2733,9 @@ class Container:
         """Restart the given service(s) by name.
 
         Listed running services will be stopped and restarted, and listed stopped
-        services will be started.
+        services will be started. The services start with their current
+        definition in the plan and read their files again, so use this after
+        pushing a configuration file that a running service reads.
         """
         if not service_names:
             raise TypeError('restart expected at least 1 argument, got 0')
