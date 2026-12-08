@@ -1647,3 +1647,75 @@ def test_service_fails_replan_still_records_checks():
             workload.replan()
         state_out = mgr.run()
     assert {info.name for info in state_out.get_container('foo').check_infos} == {'chk'}
+
+
+def _two_service_layer() -> ops.pebble.Layer:
+    return ops.pebble.Layer({
+        'services': {
+            'a': {'override': 'replace', 'command': '/bin/a', 'startup': 'enabled'},
+            'b': {'override': 'replace', 'command': '/bin/b', 'startup': 'enabled'},
+        },
+    })
+
+
+@pytest.mark.parametrize('method', ['start', 'replan', 'autostart'])
+def test_service_fails_does_not_fire_for_running_service(method: str):
+    active = ops.pebble.ServiceStatus.ACTIVE
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': _two_service_layer()},
+        service_statuses={'a': active, 'b': active},
+        service_behaviours={ServiceBehaviour('a', start=ServiceStart.FAILS)},
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        if method == 'start':
+            workload.start('a')
+        elif method == 'replan':
+            workload.replan()
+        else:
+            workload.autostart()
+        state_out = mgr.run()
+    assert state_out.get_container('foo').service_statuses == {'a': active, 'b': active}
+
+
+def test_service_fails_only_fires_for_services_not_running():
+    active = ops.pebble.ServiceStatus.ACTIVE
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': _two_service_layer()},
+        service_statuses={'a': active},
+        service_behaviours={
+            ServiceBehaviour('a', start=ServiceStart.FAILS),
+            ServiceBehaviour('b', start=ServiceStart.FAILS),
+        },
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        with pytest.raises(ops.pebble.ChangeError) as exc_info:
+            workload.replan()
+        assert '"b"' in exc_info.value.err
+        assert '"a"' not in exc_info.value.err
+        state_out = mgr.run()
+    assert state_out.get_container('foo').service_statuses == {'a': active, 'b': 'backoff'}
+
+
+def test_service_fails_restart_fires_for_running_service():
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': _two_service_layer()},
+        service_statuses={'a': ops.pebble.ServiceStatus.ACTIVE},
+        service_behaviours={ServiceBehaviour('a', start=ServiceStart.FAILS)},
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        with pytest.raises(ops.pebble.ChangeError):
+            workload.restart('a')
+        state_out = mgr.run()
+    assert state_out.get_container('foo').service_statuses['a'] == 'backoff'

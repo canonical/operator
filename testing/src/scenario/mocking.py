@@ -1151,8 +1151,8 @@ class _MockPebbleClient(_TestingPebbleClient):
     ) -> pebble.ChangeID:
         if isinstance(services, str):
             raise TypeError(f'start_services should take a list of names, not just "{services}"')
-        if self._has_failing_behaviour(services):
-            return self._start_with_behaviours(services)
+        if self._has_failing_behaviour(self._not_running(services)):
+            return self._start_with_behaviours(services, skip_running=True)
         return super().start_services(services, timeout=timeout, delay=delay)
 
     def restart_services(
@@ -1170,8 +1170,8 @@ class _MockPebbleClient(_TestingPebbleClient):
     def autostart_services(self, timeout: float = 30.0, delay: float = 0.1):
         self._check_connection()
         enabled = self._enabled_service_names()
-        if self._has_failing_behaviour(enabled):
-            return self._start_with_behaviours(enabled)
+        if self._has_failing_behaviour(self._not_running(enabled)):
+            return self._start_with_behaviours(enabled, skip_running=True)
         return super().autostart_services(timeout=timeout, delay=delay)
 
     def _enabled_service_names(self) -> list[str]:
@@ -1188,6 +1188,15 @@ class _MockPebbleClient(_TestingPebbleClient):
                 return behaviour
         return None
 
+    def _not_running(self, services: list[str]) -> list[str]:
+        # Pebble does nothing when asked to start a service that's already
+        # running, so a declared failure only applies to the others.
+        return [
+            name
+            for name in services
+            if self._service_status.get(name) != pebble.ServiceStatus.ACTIVE
+        ]
+
     def _has_failing_behaviour(self, services: list[str]) -> bool:
         for name in services:
             behaviour = self._find_service_behaviour(name)
@@ -1195,7 +1204,9 @@ class _MockPebbleClient(_TestingPebbleClient):
                 return True
         return False
 
-    def _start_with_behaviours(self, services: list[str]) -> NoReturn:
+    def _start_with_behaviours(
+        self, services: list[str], *, skip_running: bool = False
+    ) -> NoReturn:
         """Apply declared ``ServiceBehaviour``s for a start/restart/autostart request.
 
         Only called when at least one requested service is declared
@@ -1204,6 +1215,9 @@ class _MockPebbleClient(_TestingPebbleClient):
         behaviour reach ACTIVE before the error is raised. This doesn't follow
         ``requires`` yet: Pebble holds a service that requires a failing one,
         but here it reaches ACTIVE too.
+
+        With ``skip_running``, services that are already running are left
+        alone, as Pebble does for a start, autostart or replan.
         """
         self._check_connection()
         if not services:
@@ -1213,6 +1227,8 @@ class _MockPebbleClient(_TestingPebbleClient):
             if name not in known_services:
                 raise self._api_error(400, f'cannot start services: service {name} does not exist')
 
+        if skip_running:
+            services = self._not_running(services)
         failing: list[tuple[str, ServiceBehaviour]] = []
         for name in services:
             behaviour = self._find_service_behaviour(name)
