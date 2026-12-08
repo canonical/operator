@@ -536,6 +536,13 @@ def test_deploy_accepts_config_of_the_right_type(juju: Juju):
     assert app.leader.state.config == values
 
 
+def test_deploy_accepts_an_int_for_a_float_option(juju: Juju):
+    # As Juju does: juju/schema's float checker accepts an int.
+    app = deploy_mycharm(juju, config_schema=TYPED_CONFIG, config={'ratio': 1})
+    juju.settle()
+    assert app.leader.state.config['ratio'] == 1
+
+
 def test_deploy_rejects_an_unknown_config_option(juju: Juju):
     with pytest.raises(JujuError, match=r"no config option 'bogus'\. Its options are: log_level"):
         deploy_mycharm(juju, config={'bogus': 1})

@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any, Generic, Literal, NamedTuple
 from ops import JujuVersion
 
 from . import state as _state_module
+from ._consistency_checker import _config_value_has_type
 from ._juju_errors import JujuError
 from .context import _DEFAULT_JUJU_VERSION, Context
 from .errors import MetadataNotFoundError
@@ -69,15 +70,6 @@ _JUJU_OWNED_FIELDS = (
 
 # A storage ``multiple.range`` in charm metadata: 'm', 'm-n', 'm-' or 'm+'.
 _STORAGE_RANGE_RE = re.compile(r'^([0-9]+)([-+]|-[0-9]+)$')
-
-# The Python types each config option type accepts, as Context checks them.
-_CONFIG_TYPES: dict[str, type | tuple[type, ...]] = {
-    'string': str,
-    'int': int,
-    'float': float,
-    'boolean': bool,
-    'secret': str,
-}
 
 # The alphabet of a Juju secret ID: an xid, 20 characters of base32hex.
 _XID_ALPHABET = '0123456789abcdefghijklmnopqrstuv'
@@ -739,13 +731,12 @@ def _check_config(
                 f'Its options are: {", ".join(sorted(options)) or "none"}.'
             )
         option_type = options[name].get('type')
-        expected = _CONFIG_TYPES.get(option_type)
-        if expected is None:
+        try:
+            has_type = _config_value_has_type(value, option_type)
+        except ValueError:
+            # No type, or one Juju doesn't know: the consistency checker reports it.
             continue
-        # A bool is an int to isinstance(), but not to Juju.
-        if not isinstance(value, expected) or (
-            option_type != 'boolean' and isinstance(value, bool)
-        ):
+        if not has_type:
             raise JujuError(
                 f'{app_name} config option {name!r} is a {option_type}, '
                 f'not a {type(value).__name__}.'
