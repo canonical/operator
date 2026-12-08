@@ -665,6 +665,16 @@ def test_actions_additional_properties(
     assert action.additional_properties == additional_properties
 
 
+@pytest.mark.parametrize('juju_version,additional_properties', [('3.6', True), ('4.0', False)])
+def test_default_additional_properties_given_juju_version(
+    monkeypatch: pytest.MonkeyPatch, juju_version: str, additional_properties: bool
+):
+    # A version that is passed in wins over the environment's.
+    monkeypatch.setenv('JUJU_VERSION', '4.0' if additional_properties else '3.6')
+    default = ops.charm._default_additional_properties(ops.JujuVersion(juju_version))
+    assert default is additional_properties
+
+
 def _setup_test_action(fake_script: FakeScript):
     fake_script.write('action-get', """echo '{"foo-name": "name", "silent": true}'""")
     fake_script.write('action-set', '')
