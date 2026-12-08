@@ -94,6 +94,13 @@ _JUJU4_REBOOT_DROPPED_BUG = (
     'Juju 4 silently drops juju-reboot queued from config-changed (juju/juju#22639)'
 )
 
+# On Juju 4, removing a unit doesn't remove it from its application's peer
+# relation, so the remaining unit never runs relation-departed for it. Seen on
+# Kubernetes with Juju 4.0.17, and reported on LXD as well. See juju/juju#23326.
+_JUJU4_PEER_DEPARTED_BUG = (
+    'Juju 4 keeps a removed unit in the peer relation, with no departed hook (juju/juju#23326)'
+)
+
 
 def _xfail_juju4_commit_bug(juju: jubilant.Juju, error: Exception | None) -> None:
     """Apply xfail semantics for the Juju 4.0 commit-phase regression.
@@ -707,7 +714,7 @@ _JUJU_RESULTS = pathlib.Path(__file__).parent / 'hookcmds_juju_results.json'
 def _check_juju_result(name: str, result: Any) -> None:
     """Check a result from Juju against the recorded one (or record it)."""
     results = json.loads(_JUJU_RESULTS.read_text())
-    if os.environ.get('UPDATE_JUJU_RESULTS'):
+    if os.environ.get('UPDATE_JUJU_RESULTS') == '1':
         results[name] = result
         _JUJU_RESULTS.write_text(json.dumps(results, indent=4, sort_keys=True) + '\n')
     assert result == results[name]
@@ -733,8 +740,8 @@ def test_add_app_secrets_as_leader(juju: jubilant.Juju, leader: str):
         _xfail_juju4_commit_bug(juju, exc)
     _xfail_juju4_commit_bug(juju, None)
     _check_juju_result('add-app-secrets-leader', task.results)
-    owned = [s for s in juju.secrets() if s.owner == 'test-hookcmds']
-    assert not owned, f'Expected no secrets owned by test-hookcmds, found: {owned}'
+    owned = [s for s in juju.secrets() if s.label == 'hookcmds-label']
+    assert not owned, f'Expected no hookcmds-label secrets, found: {owned}'
 
 
 def test_add_app_secrets_as_nonleader(juju: jubilant.Juju, nonleader: str):
@@ -758,7 +765,12 @@ def test_relation_units_when_scaling_down(juju: jubilant.Juju):
         juju.remove_unit('test-hookcmds', num_units=1)
     else:
         juju.remove_unit('test-hookcmds/1', destroy_storage=True)
-    _wait_for_relation_hooks(juju, 'test-hookcmds/0', 1)
+    try:
+        _wait_for_relation_hooks(juju, 'test-hookcmds/0', 1)
+    except TimeoutError:
+        if _juju_major(juju) >= 4:
+            pytest.xfail(_JUJU4_PEER_DEPARTED_BUG)
+        raise
     juju.remove_relation('test-hookcmds:anycharm', 'any-charm')
     hooks = _wait_for_relation_hooks(juju, 'test-hookcmds/0', 3)
     _check_juju_result('relation-hooks', hooks)
