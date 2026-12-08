@@ -3485,7 +3485,16 @@ class _TestingPebbleClient:
                 startup = pebble.ServiceStartup.DISABLED
             else:
                 startup = pebble.ServiceStartup(service.startup)
-            info = pebble.ServiceInfo(name, startup=startup, current=pebble.ServiceStatus(status))
+            if isinstance(status, pebble.ServiceStatus):
+                current: pebble.ServiceStatus | str = status
+            else:
+                # Pebble reports some statuses, such as 'backoff', that have no
+                # ServiceStatus member, so keep those as the string.
+                try:
+                    current = pebble.ServiceStatus(status)
+                except ValueError:
+                    current = status
+            info = pebble.ServiceInfo(name, startup=startup, current=current)
             infos.append(info)
         return infos
 
