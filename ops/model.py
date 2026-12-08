@@ -997,8 +997,6 @@ class RelationMapping(Mapping[str, list['Relation']]):
                     self._cache,
                     active=False,
                     _remote_unit=self._remote_unit,
-                    # Juju still has the relation in its relation-broken hook.
-                    _gone=relation_id != self._broken_relation_id,
                 )
         relations = self[relation_name]
         num_related = len(relations)
