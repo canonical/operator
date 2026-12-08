@@ -1449,9 +1449,9 @@ class Container:
     """Simulate what happens when the charm asks Pebble to start a service.
 
     Specify a :class:`ServiceBehaviour` for each service whose start outcome
-    the test needs to control. A service with no declared behaviour, or with
-    :attr:`ServiceBehaviour.start` left at the default
-    :attr:`ServiceStart.RUNS`, behaves as it always has: it comes up.
+    the test needs to control, at most one per service. A service with no
+    declared behaviour, or with :attr:`ServiceBehaviour.start` left at the
+    default :attr:`ServiceStart.RUNS`, behaves as it always has: it comes up.
 
     For example::
 
