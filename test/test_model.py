@@ -1943,7 +1943,7 @@ def _context_and_state_with_mount(
 
 
 def test_pull_path_skips_symlink_to_directory(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
 ):
     # The layout Kubernetes uses for ConfigMap and Secret volumes: each key is a
     # link into "..data", which is a link to the real, timestamped directory.
@@ -1959,26 +1959,6 @@ def test_pull_path_skips_symlink_to_directory(
     ctx, state = _context_and_state_with_mount('/cm', cm)
     with ctx(ctx.on.update_status(), state) as mgr:
         container = mgr.charm.unit.get_container('foo')
-        real_list_files = container.list_files
-
-        def list_files(
-            path: str | pathlib.PurePath, *, pattern: str | None = None, itself: bool = False
-        ):
-            infos = real_list_files(path, pattern=pattern, itself=itself)
-            if itself:
-                # Like Pebble, report what a link points to when listing the path itself.
-                # The ops.testing filesystem doesn't do this yet (see #2931).
-                for info in infos:
-                    target = cm / pathlib.PurePosixPath(info.path).relative_to('/cm')
-                    if target.is_dir():
-                        info.type = pebble.FileType.DIRECTORY
-                    elif target.is_file():
-                        info.type = pebble.FileType.FILE
-                    elif target.is_symlink():
-                        raise pebble.APIError({}, 404, 'Not Found', f'stat {path}: no such file')
-            return infos
-
-        monkeypatch.setattr(container, 'list_files', list_files)
 
         with caplog.at_level(logging.INFO, logger='ops.model'):
             container.pull_path('/cm', dst)

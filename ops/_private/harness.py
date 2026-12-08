@@ -3588,7 +3588,9 @@ class _TestingPebbleClient:
         if pattern is not None:
             files = [file for file in files if fnmatch.fnmatch(file.name, pattern)]
 
-        file_infos = [Container._build_fileinfo(file) for file in files]
+        # Like Pebble, report what a link points to when the path itself is listed, but
+        # keep the SYMLINK type for links listed inside a directory.
+        file_infos = [Container._build_fileinfo(file, follow_symlinks=itself) for file in files]
         for file_info in file_infos:
             rel_path = os.path.relpath(file_info.path, start=self._root)
             rel_path = '/' if rel_path == '.' else '/' + rel_path
