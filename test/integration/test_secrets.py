@@ -187,8 +187,9 @@ def test_relabel_then_read(
 ):
     params = {'secretlabel': 'thelabel', 'newlabel': 'newlabel', 'read': read, 'fail': fail}
     if fail:
-        with pytest.raises(jubilant.TaskError):
+        with pytest.raises(jubilant.TaskError) as exc_info:
             juju.run(leader, 'relabel-and-read', params=params)
+        assert 'failing the hook after the relabel' in exc_info.value.task.stderr
     else:
         juju.run(leader, 'relabel-and-read', params=params)
 

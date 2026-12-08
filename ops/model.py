@@ -1455,8 +1455,8 @@ class Secret:
         This label is effectively a name for the secret that's local to the
         charm, for example "db-password" or "tls-cert". The secret owner sets
         a label with :meth:`Application.add_secret` or :meth:`Unit.add_secret`,
-        or changes it with :meth:`set_info`, and the secret observer sets a label with a call to
-        :meth:`Model.get_secret`.
+        or changes it with :meth:`set_info`, and the secret observer sets a
+        label with a call to :meth:`Model.get_secret`.
 
         The label property can be used distinguish between multiple secrets
         in event handlers like :class:`ops.SecretChangedEvent <ops.charm.SecretChangedEvent>`.
