@@ -1625,3 +1625,25 @@ def test_service_fails_raises_connection_error_when_container_cannot_connect(met
                 workload.start('svc')
             else:
                 workload.restart('svc')
+
+
+def test_service_fails_replan_still_records_checks():
+    layer = ops.pebble.Layer({
+        'services': {
+            'svc': {'override': 'replace', 'command': '/bin/false', 'startup': 'enabled'},
+        },
+        'checks': {'chk': {'override': 'replace', 'exec': {'command': 'true'}}},
+    })
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': layer},
+        service_behaviours={ServiceBehaviour('svc', start=ServiceStart.FAILS)},
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        with pytest.raises(ops.pebble.ChangeError):
+            workload.replan()
+        state_out = mgr.run()
+    assert {info.name for info in state_out.get_container('foo').check_infos} == {'chk'}
