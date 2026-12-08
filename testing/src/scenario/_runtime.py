@@ -56,6 +56,15 @@ def _departing_unit_is_remote(event: Event, unit_id: int) -> bool:
 RUNTIME_MODULE = Path(__file__).parent
 
 
+class _CharmRaisedError(Exception):
+    """The charm raised while handling the event; the charm's exception is the cause.
+
+    Raised instead of the charm's exception when the context's
+    ``_mark_charm_errors`` is set, so that the isolated worker can tell the
+    charm's exceptions from Scenario's own.
+    """
+
+
 class Runtime(Generic[CharmType]):
     """Charm runtime wrapper.
 
@@ -381,7 +390,11 @@ class Runtime(Generic[CharmType]):
 
             except (NoObserverError, ActionFailed):
                 raise  # propagate along
-            except Exception as e:
+            except (Exception, SystemExit) as e:
+                if context._mark_charm_errors:
+                    raise _CharmRaisedError from e
+                if isinstance(e, SystemExit):
+                    raise
                 bare = os.getenv('SCENARIO_BARE_CHARM_ERRORS', 'false')
                 if bare.lower() == 'true' or (bare.isdigit() and int(bare)):
                     raise
