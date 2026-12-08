@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Generic, NoReturn, TypeVar
 
-from typing_extensions import deprecated
+from typing_extensions import Self, deprecated
 
 import ops
 from ops._private.harness import ActionFailed
@@ -61,7 +61,7 @@ if TYPE_CHECKING:  # pragma: no cover
         _EntityStatus,
     )
 
-_CharmTypeCo = TypeVar('_CharmTypeCo', bound=ops.CharmBase, covariant=True)
+CharmType_co = TypeVar('CharmType_co', bound=ops.CharmBase, covariant=True)
 
 logger = scenario_logger.getChild('runtime')
 
@@ -119,7 +119,7 @@ def _check_event(event: Event) -> None:
         )
 
 
-class Manager(Generic[_CharmTypeCo]):
+class Manager(Generic[CharmType_co]):
     """Context manager to offer test code some runtime charm object introspection.
 
     This class should not be instantiated directly: use a :class:`Context`
@@ -133,7 +133,7 @@ class Manager(Generic[_CharmTypeCo]):
 
     def __init__(
         self,
-        ctx: Context[_CharmTypeCo],
+        ctx: Context[CharmType_co],
         arg: Event,
         state_in: State,
     ):
@@ -145,32 +145,40 @@ class Manager(Generic[_CharmTypeCo]):
         self._emitted: bool = False
         self._wrapped_ctx_exited: bool = False
 
-        self.ops: Ops[_CharmTypeCo] | None = None
+        self._ops: Ops[CharmType_co] | None = None
 
     @property
-    def charm(self) -> _CharmTypeCo:
+    def ops(self) -> Ops[CharmType_co] | None:
+        """The ops runtime that handles the event, set when the context manager is entered.
+
+        :meta private:
+        """
+        return self._ops
+
+    @property
+    def charm(self) -> CharmType_co:
         """The charm object instantiated by ops to handle the event.
 
         The charm is only available during the context manager scope.
         """
-        if self.ops is None:
+        if self._ops is None:
             raise RuntimeError(
                 'you should __enter__ this context manager before accessing this',
             )
-        if self.ops._aborted_in_init:
+        if self._ops._aborted_in_init:
             raise RuntimeError(
                 "the charm's __init__ exited early (for example, load_config(errors='blocked') "
                 'found invalid config), so there is no charm object',
             )
-        return self.ops.charm
+        return self._ops.charm
 
     @property
     def _runner(self):
         return self._ctx._run
 
-    def __enter__(self) -> Manager[_CharmTypeCo]:
+    def __enter__(self) -> Self:
         self._wrapped_ctx = wrapped_ctx = self._runner(self._arg, self._state_in)
-        self.ops = wrapped_ctx.__enter__()
+        self._ops = wrapped_ctx.__enter__()
         return self
 
     def run(self) -> State:
@@ -180,13 +188,13 @@ class Manager(Generic[_CharmTypeCo]):
         """
         if self._emitted:
             raise AlreadyEmittedError('Can only run once.')
-        if not self.ops:
+        if not self._ops:
             raise RuntimeError(
                 'you should __enter__ this context manager before running it',
             )
         self._emitted = True
         try:
-            self.ops.run()
+            self._ops.run()
         except BaseException:
             # Hand the exception to Runtime.exec()'s __exit__ to tear down the env.
             # That __exit__ suppresses a clean early exit (_Abort(0)), which we shouldn't raise.
@@ -513,7 +521,7 @@ class CharmEvents:
         )
 
 
-class Context(Generic[_CharmTypeCo]):
+class Context(Generic[CharmType_co]):
     """Testing context in which events are emitted.
 
     The ``Context`` represents a charm's execution context, simulated for the
@@ -734,7 +742,7 @@ class Context(Generic[_CharmTypeCo]):
 
     def __init__(
         self,
-        charm_type: type[_CharmTypeCo],
+        charm_type: type[CharmType_co],
         meta: dict[str, Any] | None = None,
         *,
         actions: dict[str, Any] | None = None,
@@ -800,7 +808,7 @@ class Context(Generic[_CharmTypeCo]):
         if not any((meta, actions, config)):
             logger.debug('Autoloading charmspec...')
             try:
-                spec: _CharmSpec[_CharmTypeCo] = _CharmSpec.autoload(charm_type)
+                spec: _CharmSpec[CharmType_co] = _CharmSpec.autoload(charm_type)
             except MetadataNotFoundError as e:
                 raise ContextSetupError(
                     f'Cannot setup scenario with `charm_type`={charm_type}. '
@@ -877,7 +885,7 @@ class Context(Generic[_CharmTypeCo]):
 
     @property
     @deprecated('Use State.from_context to generate a State from charm metadata.', stacklevel=2)
-    def charm_spec(self) -> _CharmSpec[_CharmTypeCo]:
+    def charm_spec(self) -> _CharmSpec[CharmType_co]:
         """Deprecated property for accessing the Context's charm specification.
 
         The ``_CharmSpec`` class is private and intended for internal use only.
@@ -922,13 +930,13 @@ class Context(Generic[_CharmTypeCo]):
         if self._tmp_finalizer.alive:
             self._tmp_finalizer()
 
-    def __enter__(self) -> Context[_CharmTypeCo]:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
         self.close()
 
-    def __call__(self, event: Event, state: State) -> Manager[_CharmTypeCo]:
+    def __call__(self, event: Event, state: State) -> Manager[CharmType_co]:
         """Context manager to introspect live charm object before and after the event is emitted.
 
         Usage::
