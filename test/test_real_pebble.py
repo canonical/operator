@@ -687,7 +687,13 @@ _PEBBLE_CASES: dict[str, _PebbleCase] = {
     'services-start-an-active-service': _steps(
         _add_services, lambda c: c.start_services(['c']), lambda c: c.start_services(['c'])
     ),
+    'services-stop-a-running-service': _steps(
+        _add_services, lambda c: c.start_services(['c']), lambda c: c.stop_services(['c'])
+    ),
     'services-stop-an-inactive-service': _steps(_add_services, lambda c: c.stop_services(['c'])),
+    'services-restart-a-running-service': _steps(
+        _add_services, lambda c: c.start_services(['c']), lambda c: c.restart_services(['c'])
+    ),
     'services-restart-an-inactive-service': _steps(
         _add_services, lambda c: c.restart_services(['c'])
     ),
