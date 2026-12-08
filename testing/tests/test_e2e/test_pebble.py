@@ -434,8 +434,12 @@ def test_exec_wait_output_error():
             proc.wait_output()
 
 
-@pytest.mark.parametrize('stream', ['stdout', 'stderr'])
-@pytest.mark.parametrize('method', ['wait', 'wait_output'])
+# Real Pebble doesn't allow wait_output() when stdout was passed to exec(), so the
+# wait_output() case only passes the failing stderr writer.
+@pytest.mark.parametrize(
+    ('stream', 'method'),
+    [('stdout', 'wait'), ('stderr', 'wait'), ('stderr', 'wait_output')],
+)
 @pytest.mark.parametrize('return_code', [0, 7])
 def test_exec_writer_error(stream: str, method: str, return_code: int):
     error = OSError('disk full')
@@ -445,8 +449,11 @@ def test_exec_writer_error(stream: str, method: str, return_code: int):
             raise error
 
     healthy = io.StringIO()
-    writers = {'stdout': healthy, 'stderr': healthy}
+    writers: dict[str, io.StringIO | None] = {'stdout': healthy, 'stderr': healthy}
     writers[stream] = FailingWriter()
+    if method == 'wait_output':
+        writers['stdout'] = None
+    expected_healthy = 'err' if stream == 'stdout' else ('out' if method == 'wait' else '')
     state = State(
         containers=[
             Container(
@@ -460,7 +467,7 @@ def test_exec_writer_error(stream: str, method: str, return_code: int):
     with ctx(ctx.on.start(), state) as mgr:
         container = mgr.charm.unit.get_container('foo')
         proc = container.exec(['foo'], stdout=writers['stdout'], stderr=writers['stderr'])
-        assert healthy.getvalue() == ('err' if stream == 'stdout' else 'out')
+        assert healthy.getvalue() == expected_healthy
         assert len(ctx.exec_history['foo']) == 1
         assert ctx.exec_history['foo'][0].command == ['foo']
         assert proc.stdin is not None
@@ -470,11 +477,12 @@ def test_exec_writer_error(stream: str, method: str, return_code: int):
         assert exc_info.value is error
         assert ctx.exec_history['foo'][0].stdin == 'input'
         assert len(ctx.exec_history['foo']) == 1
-        assert healthy.getvalue() == ('err' if stream == 'stdout' else 'out')
+        assert healthy.getvalue() == expected_healthy
 
 
-@pytest.mark.parametrize('method', ['wait', 'wait_output'])
-def test_exec_writer_errors_preserve_first(method: str):
+def test_exec_writer_errors_preserve_first():
+    # Real Pebble writes each stream in its own thread, so which error it raises when
+    # both writers fail depends on timing. Failing stdout first is only what the mock does.
     calls: list[str] = []
     first = RuntimeError('stdout failed')
     second = OSError('stderr failed')
@@ -506,7 +514,7 @@ def test_exec_writer_errors_preserve_first(method: str):
         assert calls == ['stdout', 'stderr']
         assert len(ctx.exec_history['foo']) == 1
         with pytest.raises(RuntimeError) as exc_info:
-            getattr(proc, method)()
+            proc.wait()
         assert exc_info.value is first
         assert calls == ['stdout', 'stderr']
 
