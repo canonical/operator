@@ -1136,8 +1136,12 @@ class _MockPebbleClient(_TestingPebbleClient):
         object.__setattr__(self._container, 'check_infos', frozenset(infos))
 
     def replan_services(self, timeout: float = 30.0, delay: float = 0.1):
-        super().replan_services(timeout=timeout, delay=delay)
-        self._update_state_check_infos()
+        # A service declared to fail makes the replan raise after the checks
+        # have been set up, and Pebble keeps those checks, so record them anyway.
+        try:
+            super().replan_services(timeout=timeout, delay=delay)
+        finally:
+            self._update_state_check_infos()
 
     def start_services(
         self,
