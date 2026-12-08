@@ -22,9 +22,25 @@ from __future__ import annotations
 
 import copy
 import typing
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any
 
 from .. import pebble
+
+
+def merge_unknown_sections(target: dict[str, Any], other: Mapping[str, Any]) -> None:
+    """Merge the unknown top-level sections of a layer into another.
+
+    We don't know how to merge the entries of a section we don't model, so
+    each entry replaces the entry with the same name, and any other value
+    replaces the existing one.
+    """
+    for key, value in other.items():
+        existing = target.get(key)
+        if isinstance(existing, dict) and isinstance(value, dict):
+            existing.update(copy.deepcopy(value))  # type: ignore
+        else:
+            target[key] = copy.deepcopy(value)
 
 
 def merge_service(service: pebble.Service, other: pebble.Service) -> None:
@@ -33,6 +49,11 @@ def merge_service(service: pebble.Service, other: pebble.Service) -> None:
     For attributes present in both objects, the attributes of ``other`` take precedence.
     """
     for name, value in other.__dict__.items():
+        if name == '_unknown_fields':
+            # We don't know how to merge these, so each one replaces
+            # the existing value, and the others are kept.
+            service._unknown_fields.update(copy.deepcopy(value))
+            continue
         if name in ('user_id', 'group_id') and value is not None:
             setattr(service, name, value)
             continue
@@ -108,6 +129,11 @@ def merge_check(check: pebble.Check, other: pebble.Check) -> None:
     For attributes present in both objects, the attributes of ``other`` take precedence.
     """
     for name, value in other.__dict__.items():
+        if name == '_unknown_fields':
+            # We don't know how to merge these, so each one replaces
+            # the existing value, and the others are kept.
+            check._unknown_fields.update(copy.deepcopy(value))
+            continue
         # 'not value' is safe here because a threshold of 0 is valid but
         # inconsistently applied and not of any actual use, and the other
         # fields are strings where the empty string means 'not in the layer'.
@@ -139,6 +165,11 @@ def merge_log_target(target: pebble.LogTarget, other: pebble.LogTarget) -> None:
     For attributes present in both objects, the attributes of ``other`` take precedence.
     """
     for name, value in other.__dict__.items():
+        if name == '_unknown_fields':
+            # We don't know how to merge these, so each one replaces
+            # the existing value, and the others are kept.
+            target._unknown_fields.update(copy.deepcopy(value))
+            continue
         # Pebble keeps the existing override when it merges a layer in.
         if not value or name in ('name', 'override'):
             continue
@@ -196,6 +227,7 @@ def combine_layers(
         combine(label, 'service', combined.services, layer.services, merge_service)
         combine(label, 'check', combined.checks, layer.checks, merge_check)
         combine(label, 'log target', combined.log_targets, layer.log_targets, merge_log_target)
+        merge_unknown_sections(combined._unknown_fields, layer._unknown_fields)
 
     # Pebble then fills in defaults, including a check threshold of 3, which appears in the plan:
     # https://github.com/canonical/pebble/blob/4765ef090d78ec23da69cff63a0bbf44ba207c22/internals/plan/plan.go#L806-L839
