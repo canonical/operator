@@ -500,6 +500,10 @@ class Application:
     ) -> Secret:
         """Create a :class:`Secret` owned by this application.
 
+        Every unit of the application can read the secret without a grant, but
+        only the leader unit can call this method or change the secret (for
+        example, add a revision, grant or revoke access, or remove it).
+
         .. jujuadded:: 3.0
 
         Args:
@@ -704,6 +708,9 @@ class Unit:
         rotate: SecretRotate | None = None,
     ) -> Secret:
         """Create a :class:`Secret` owned by this unit.
+
+        Only this unit can change the secret. Other units, including other
+        units of this application, can read it only if it's granted to them.
 
         See :meth:`Application.add_secret` for parameter details.
 
