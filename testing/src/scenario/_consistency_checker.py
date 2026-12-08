@@ -456,6 +456,18 @@ def _is_secret_identifier(value: str | int | float | bool) -> bool:
     return bool(re.match(r'secret:[0-9a-z]{20}$', str(value)))
 
 
+# The config option types, each with a check for the values a charm can get
+# from Juju for an option of that type.
+# https://github.com/juju/schema/blob/v1.2.0/numeric.go
+_CONFIG_TYPE_CHECKS: dict[str, Callable[[object], bool]] = {
+    'boolean': lambda value: isinstance(value, bool),
+    'string': lambda value: isinstance(value, str),
+    'secret': lambda value: isinstance(value, str),
+    'int': lambda value: isinstance(value, int) and not isinstance(value, bool),
+    'float': lambda value: isinstance(value, (int, float)) and not isinstance(value, bool),
+}
+
+
 def _config_value_has_type(value: object, type_name: str) -> bool:
     """Report whether a charm can get this value for a config option of this type.
 
@@ -467,16 +479,11 @@ def _config_value_has_type(value: object, type_name: str) -> bool:
     Raises:
         ValueError: if ``type_name`` is not a Juju config option type.
     """
-    # https://github.com/juju/schema/blob/v1.2.0/numeric.go
-    if type_name == 'boolean':
-        return isinstance(value, bool)
-    if type_name in ('string', 'secret'):
-        return isinstance(value, str)
-    if type_name == 'int':
-        return isinstance(value, int) and not isinstance(value, bool)
-    if type_name == 'float':
-        return isinstance(value, (int, float)) and not isinstance(value, bool)
-    raise ValueError(f'unknown config option type {type_name!r}')
+    try:
+        check = _CONFIG_TYPE_CHECKS[type_name]
+    except KeyError:
+        raise ValueError(f'unknown config option type {type_name!r}') from None
+    return check(value)
 
 
 def check_config_consistency(
@@ -504,9 +511,9 @@ def check_config_consistency(
             errors.append(f"config.yaml invalid; option {key!r} has no 'type'.")
             continue
 
-        known_types = {'string', 'int', 'float', 'boolean'}
-        if juju_version >= '3.4':
-            known_types.add('secret')
+        known_types = set(_CONFIG_TYPE_CHECKS)
+        if juju_version < '3.4':
+            known_types.discard('secret')
         if expected_type_name not in known_types:
             errors.append(
                 f"config invalid for option {key!r}: 'type' {expected_type_name} unknown",
