@@ -87,6 +87,7 @@ class _MockExecProcess:
         stdin: TextIO | io.BytesIO | None,
         stdout: TextIO | io.BytesIO | None,
         stderr: TextIO | io.BytesIO | None,
+        writer_error: Exception | None,
     ):
         self._change_id = change_id
         self._args = args
@@ -95,6 +96,7 @@ class _MockExecProcess:
         self.stdin = stdin
         self.stdout = stdout
         self.stderr = stderr
+        self._writer_error = writer_error
 
     def __del__(self):
         if not self._waited:
@@ -109,6 +111,8 @@ class _MockExecProcess:
         """Wait for the (mock) process to finish."""
         self._close_stdin()
         self._waited = True
+        if self._writer_error is not None:
+            raise self._writer_error
         if self._return_code != 0:
             raise ExecError(list(self._args.command), self._return_code, None, None)
 
@@ -116,6 +120,8 @@ class _MockExecProcess:
         """Wait for the (mock) process to finish and return tuple of (stdout, stderr)."""
         self._close_stdin()
         self._waited = True
+        if self._writer_error is not None:
+            raise self._writer_error
         stdout = self.stdout.read() if self.stdout is not None else None
         stderr = self.stderr.read() if self.stderr is not None else None
         if self._return_code != 0:
@@ -133,6 +139,20 @@ class _MockExecProcess:
 
 
 _NOT_GIVEN = object()  # non-None default value sentinel
+
+
+def _copy_results(results: Mapping[str, Any]) -> dict[str, Any]:
+    # Juju only receives the structure of the results: nested mappings are
+    # flattened and every other value is formatted into a string. Copying the
+    # nested mappings is enough, and avoids copying ops objects such as
+    # relation data, which cannot be deep-copied.
+    return {
+        key: _copy_results(cast('Mapping[str, Any]', value))
+        if isinstance(value, Mapping)
+        else value
+        for key, value in results.items()
+    }
+
 
 _F = TypeVar('_F', bound=Callable[..., Any])
 
@@ -424,13 +444,34 @@ class _MockModelBackend(_ModelBackend):
             # consistency check to enforce that, but in case something has gone
             # wrong, filter it out to match Juju's behaviour.
             this_unit = int(self.unit_name.split('/')[-1])
-            return tuple(
+            units = tuple(
                 f'{self.app_name}/{unit_id}'
                 for unit_id in relation.peers_data
                 if unit_id != this_unit
             )
-        remote_name = self.relation_remote_app_name(relation_id, relation_name=relation_name)
-        return tuple(f'{remote_name}/{unit_id}' for unit_id in relation._remote_unit_ids)
+        else:
+            remote_name = self.relation_remote_app_name(relation_id, relation_name=relation_name)
+            units = tuple(f'{remote_name}/{unit_id}' for unit_id in relation._remote_unit_ids)
+        return self._without_departed_units(relation, units)
+
+    def _without_departed_units(
+        self, relation: RelationBase, units: tuple[str, ...]
+    ) -> tuple[str, ...]:
+        """Leave out the units that Juju no longer lists during this hook.
+
+        Juju removes the remote unit from the relation's members before it runs
+        relation-departed, and departs every remaining unit before it runs
+        relation-broken. The departing unit's data is still readable.
+        """
+        event = self._event
+        if event._relation is None or event._relation.id != relation.id:
+            return units
+        if event.name.endswith('_relation_broken'):
+            return ()
+        if event.name.endswith('_relation_departed'):
+            departed = self._juju_context.remote_unit_name
+            return tuple(unit for unit in units if unit != departed)
+        return units
 
     def config_get(self) -> dict[str, str | int | float | bool]:
         state_config = dict(self._state.config)  # dedup or we'll mutate the state!
@@ -795,9 +836,11 @@ class _MockModelBackend(_ModelBackend):
         # but then we will store it in its unformatted,
         # original form for testing ease
         if self._context.action_results:
-            self._context.action_results.update(results)
+            self._context.action_results.update(_copy_results(results))
         else:
-            self._context.action_results = results
+            # Store a copy so that later changes to the charm's dict do not
+            # leak into the recorded results.
+            self._context.action_results = _copy_results(results)
 
     def action_fail(self, message: str = ''):
         if not self._event._action:
@@ -1191,16 +1234,26 @@ class _MockPebbleClient(_TestingPebbleClient):
         else:
             proc_stdin = None
             stdin = stdin.read() if hasattr(stdin, 'read') else stdin  # type: ignore
+        # Pebble raises a writer's exception once the process has finished, not
+        # from exec(), so keep the first one and raise it from wait().
+        writer_error: Exception | None = None
         if stdout is None:
             proc_stdout = self._transform_exec_handler_output(handler.stdout, encoding)
         else:
             proc_stdout = None
-            stdout.write(handler.stdout)
+            try:
+                stdout.write(handler.stdout)
+            except Exception as exc:
+                writer_error = exc
         if stderr is None:
             proc_stderr = self._transform_exec_handler_output(handler.stderr, encoding)
         else:
             proc_stderr = None
-            stderr.write(handler.stderr)
+            try:
+                stderr.write(handler.stderr)
+            except Exception as exc:
+                if writer_error is None:
+                    writer_error = exc
 
         args = ExecArgs(
             command=command,
@@ -1230,6 +1283,7 @@ class _MockPebbleClient(_TestingPebbleClient):
                 stdin=proc_stdin,
                 stdout=proc_stdout,
                 stderr=proc_stderr,
+                writer_error=writer_error,
             ),
         )
 

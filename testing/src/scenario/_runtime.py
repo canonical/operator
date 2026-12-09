@@ -37,7 +37,32 @@ if TYPE_CHECKING:  # pragma: no cover
 
 logger = scenario_logger.getChild('runtime')
 
+
+def _departing_unit_is_remote(event: Event, unit_id: int) -> bool:
+    """Report whether the departing unit stands in for the remote unit when none is given.
+
+    When a remote unit departs, Juju sets JUJU_REMOTE_UNIT and JUJU_DEPARTING_UNIT to the
+    same unit, so the remote unit defaults to the departing one. On a peer relation the
+    departing unit can be this unit, which is never a remote unit.
+    """
+    departed_unit_id = event._relation_departed_unit_id
+    return (
+        departed_unit_id is not None
+        and event.name.endswith('_relation_departed')
+        and not (isinstance(event._relation, PeerRelation) and departed_unit_id == unit_id)
+    )
+
+
 RUNTIME_MODULE = Path(__file__).parent
+
+
+class _CharmRaisedError(Exception):
+    """The charm raised while handling the event; the charm's exception is the cause.
+
+    Raised instead of the charm's exception when the context's
+    ``_mark_charm_errors`` is set, so that the isolated worker can tell the
+    charm's exceptions from Scenario's own.
+    """
 
 
 class Runtime(Generic[CharmType]):
@@ -129,6 +154,10 @@ class Runtime(Generic[CharmType]):
 
             remote_unit_id = event._relation_remote_unit_id
 
+            departed_unit_id = event._relation_departed_unit_id
+            if remote_unit_id is None and _departing_unit_is_remote(event, self._unit_id):
+                remote_unit_id = departed_unit_id
+
             # don't check truthiness because remote_unit_id could be 0
             if remote_unit_id is None and not event.name.endswith(
                 ('_relation_created', 'relation_broken'),
@@ -159,10 +188,8 @@ class Runtime(Generic[CharmType]):
                 remote_unit = f'{remote_app_name}/{remote_unit_id}'
                 env['JUJU_REMOTE_UNIT'] = remote_unit
                 if event.name.endswith('_relation_departed'):
-                    if event._relation_departed_unit_id is not None:
-                        env['JUJU_DEPARTING_UNIT'] = (
-                            f'{remote_app_name}/{event._relation_departed_unit_id}'
-                        )
+                    if departed_unit_id is not None:
+                        env['JUJU_DEPARTING_UNIT'] = f'{remote_app_name}/{departed_unit_id}'
                     else:
                         env['JUJU_DEPARTING_UNIT'] = remote_unit
 
@@ -363,7 +390,11 @@ class Runtime(Generic[CharmType]):
 
             except (NoObserverError, ActionFailed):
                 raise  # propagate along
-            except Exception as e:
+            except (Exception, SystemExit) as e:
+                if context._mark_charm_errors:
+                    raise _CharmRaisedError from e
+                if isinstance(e, SystemExit):
+                    raise
                 bare = os.getenv('SCENARIO_BARE_CHARM_ERRORS', 'false')
                 if bare.lower() == 'true' or (bare.isdigit() and int(bare)):
                     raise
