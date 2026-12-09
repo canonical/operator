@@ -2257,3 +2257,33 @@ def test_connection_error_after_shutdown_names_the_service(on_failure: str):
         f'Cannot connect to Pebble: it shut down after service "svc" '
         f'failed to start (on-failure: {on_failure})'
     )
+
+
+def test_service_shutdown_stops_the_running_services():
+    layer = ops.pebble.Layer({
+        'services': {
+            'ok': {'override': 'replace', 'command': '/bin/sleep 1000', 'startup': 'enabled'},
+            'svc': {
+                'override': 'replace',
+                'command': '/bin/false',
+                'startup': 'enabled',
+                'on-failure': 'shutdown',
+            },
+        }
+    })
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': layer},
+        service_behaviours={ServiceBehaviour('svc', start=ServiceStart.FAILS)},
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        with pytest.raises(ops.pebble.ChangeError):
+            workload.start('ok', 'svc')
+        state_out = mgr.run()
+    assert state_out.get_container('foo').service_statuses == {
+        'ok': ops.pebble.ServiceStatus.INACTIVE,
+        'svc': ops.pebble.ServiceStatus.ERROR,
+    }

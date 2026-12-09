@@ -1411,9 +1411,13 @@ class _MockPebbleClient(_TestingPebbleClient):
         itself down. The charm may get one more call in before the daemon is
         gone; this models the usual outcome, where it doesn't: the container
         gets ``can_connect=False``, so later Pebble calls behave as they do
-        for any container that can't connect. Restarting the container happens
-        between hooks, so it isn't modelled.
+        for any container that can't connect. Pebble stops the running services
+        on its way down, so they end up inactive. Restarting the container
+        happens between hooks, so it isn't modelled.
         """
+        for name, status in list(self._service_status.items()):
+            if status == pebble.ServiceStatus.ACTIVE:
+                self._service_status[name] = pebble.ServiceStatus.INACTIVE
         object.__setattr__(self._container, 'can_connect', False)
         self._shutdown_cause = (service_name, action)
 
