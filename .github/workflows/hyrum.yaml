@@ -132,8 +132,9 @@ jobs:
     needs: check
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    permissions:
-      pull-requests: write  # To comment on the release pull request.
+    # hyrum and its dependencies run here, so this job has no token
+    # permissions: the comment job posts what it writes.
+    permissions: {}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
@@ -191,8 +192,24 @@ jobs:
           sed -i -E 's/(^|[^[:alnum:]_.`/-])@([[:alnum:]])/\1@\xE2\x80\x8B\2/g' comparison.md
           cat comparison.md >> "$GITHUB_STEP_SUMMARY"
 
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: comparison
+          path: comparison.md
+
+  comment:
+    name: Comment on the pull request
+    needs: compare
+    if: ${{ !cancelled() && inputs.pr != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write  # To comment on the release pull request.
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: comparison
+
       - name: Comment on the pull request
-        if: ${{ inputs.pr != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ inputs.pr }}
