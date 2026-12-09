@@ -1609,7 +1609,7 @@ def test_service_fails_unsupported_on_failure_policy_raises():
     ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
     with ctx(ctx.on.start(), State(containers={container})) as mgr:
         workload = mgr.charm.unit.get_container('foo')
-        with pytest.raises(NotImplementedError):
+        with pytest.raises(NotImplementedError, match='not a valid Pebble on-failure action'):
             workload.start('svc')
 
 
