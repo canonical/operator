@@ -1138,10 +1138,18 @@ class _MockPebbleClient(_TestingPebbleClient):
         # Harness sets up the checks before it checks the connection, so check it
         # first to leave the state alone when Pebble can't be reached.
         self._check_connection()
-        # A service declared to fail makes the replan raise after the checks
-        # have been set up, and Pebble keeps those checks, so record them anyway.
+        enabled = self._enabled_service_names()
+        if not self._has_failing_behaviour(self._not_running(enabled)):
+            try:
+                super().replan_services(timeout=timeout, delay=delay)
+            finally:
+                self._update_state_check_infos()
+            return
+        # Pebble sets up the checks before it starts the services, and keeps
+        # them when a declared failure makes the replan fail.
         try:
-            super().replan_services(timeout=timeout, delay=delay)
+            self._replan_checks()
+            self._start_with_behaviours(enabled, kind='replan', skip_running=True)
         finally:
             self._update_state_check_infos()
 
