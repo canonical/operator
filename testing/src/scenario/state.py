@@ -1326,7 +1326,8 @@ class ServiceFailureMode(Enum):
     ``can_connect=False``, and later Pebble calls in the run behave as they do
     for any container with ``can_connect=False``: most raise
     :class:`ops.pebble.ConnectionError`, but getting checks or notices, and
-    recording a notice, still work."""
+    recording a notice, still work. Juju restarts the container afterwards, so
+    to test the next hook, set ``can_connect=True`` again in its input state."""
 
     EXEC_ERROR = 'exec-error'
     """The configured command can't be exec'd at all (for example, the
