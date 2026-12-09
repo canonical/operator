@@ -1785,7 +1785,7 @@ def test_container_services_keeps_an_unknown_status():
     assert container.services['svc'].current == 'backoff'
 
 
-@pytest.mark.parametrize('method', ['start', 'restart'])
+@pytest.mark.parametrize('method', ['start', 'restart', 'replan'])
 def test_service_fails_raises_connection_error_when_container_cannot_connect(method: str):
     container = Container(
         'foo',
@@ -1799,8 +1799,10 @@ def test_service_fails_raises_connection_error_when_container_cannot_connect(met
         with pytest.raises(ops.pebble.ConnectionError, match='can_connect=True'):
             if method == 'start':
                 workload.start('svc')
-            else:
+            elif method == 'restart':
                 workload.restart('svc')
+            else:
+                workload.replan()
 
 
 def test_service_fails_replan_still_records_checks():
