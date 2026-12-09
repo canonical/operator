@@ -191,11 +191,23 @@ jobs:
           # notify someone.
           sed -i -E 's/(^|[^[:alnum:]_.`/-])@([[:alnum:]])/\1@\xE2\x80\x8B\2/g' comparison.md
           cat comparison.md >> "$GITHUB_STEP_SUMMARY"
+          # A comment can be at most 65,536 characters. A release that breaks
+          # most charms gives a table longer than that, so then the comment
+          # keeps what comes before the table (the pass rates and the lists of
+          # charms that changed) and points at the run for the rest.
+          if (( $(wc -c < comparison.md) > 60000 )); then
+            {
+              awk '/^\| Charm \|/ || /^<details>/ { exit } { print }' comparison.md
+              echo "_The table is too long for a comment: see [the run's summary]($RUN_URL)._"
+            } > comment.md
+          else
+            cp comparison.md comment.md
+          fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: comparison
-          path: comparison.md
+          path: comment.md
 
   comment:
     name: Comment on the pull request
@@ -213,4 +225,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ inputs.pr }}
-        run: gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file comparison.md
+        run: gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file comment.md
