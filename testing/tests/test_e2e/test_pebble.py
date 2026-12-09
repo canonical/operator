@@ -2071,3 +2071,17 @@ def test_service_fails_running_service_still_gets_a_task():
             ('Start service "fail"', 'Error'),
             ('Start service "ok1"', 'Done'),
         ]
+
+
+def test_service_fails_repeated_name_gets_one_task():
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={_mixed_container()})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        with pytest.raises(ops.pebble.ChangeError) as exc_info:
+            workload.start('ok1', 'fail', 'fail')
+        change = exc_info.value.change
+        assert change.summary == 'Start service "ok1" and 1 more'
+        assert [(t.summary, t.status) for t in change.tasks] == [
+            ('Start service "fail"', 'Error'),
+            ('Start service "ok1"', 'Done'),
+        ]
