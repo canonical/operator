@@ -55,10 +55,6 @@ jobs:
             echo -e "\n${ops_wheel}" >> requirements.txt
             echo -e "\n${ops_scenario_wheel}" >> requirements.txt
           elif [ -e "pyproject.toml" ]; then
-            # Charmcraft 4.5 and later leave making uv.lock to the author.
-            if [ ! -e "uv.lock" ]; then
-              uv lock
-            fi
             uv remove ops[testing] --group unit --frozen
             uv remove ops --frozen
             uv add "${ops_wheel}" --raw-sources --prerelease=if-necessary-or-explicit
