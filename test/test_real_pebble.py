@@ -29,6 +29,7 @@ $ deactivate
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import pathlib
@@ -36,6 +37,7 @@ import shutil
 import tempfile
 import threading
 import time
+import typing
 import urllib.error
 import urllib.request
 import uuid
@@ -315,6 +317,41 @@ class TestRealPebble:
         for thread in process._threads:
             thread.join(timeout=2)
         assert [t.name for t in process._threads if t.is_alive()] == []
+
+    def test_exec_stdin_not_read(self, client: pebble.Client):
+        # Regression test for canonical/operator#3006.
+        process = client.exec(['true'], stdin=b'x' * 10_000_000, encoding=None)
+        process.wait()
+        assert process._stdin_thread is not None
+        assert not process._stdin_thread.is_alive()
+
+    def test_exec_stdout_writer_raises(self, client: pebble.Client):
+        # Regression test for canonical/operator#3008.
+        class FullDisk(io.BytesIO):
+            def write(self, b: typing.Any) -> int:
+                raise OSError(28, 'No space left on device')
+
+        process = client.exec(
+            ['head', '-c', '5000000', '/dev/zero'], stdout=FullDisk(), encoding=None
+        )
+        with pytest.raises(OSError, match='No space left on device'):
+            process.wait()
+
+    def test_exec_timeout_keeps_writer_error(self, client: pebble.Client):
+        class FullDisk(io.BytesIO):
+            def write(self, b: typing.Any) -> int:
+                raise OSError(28, 'No space left on device')
+
+        process = client.exec(
+            ['/bin/sh', '-c', 'echo hi; exec sleep 10'],
+            stdout=FullDisk(),
+            encoding=None,
+            timeout=1,
+        )
+        with pytest.raises(pebble.ChangeError) as excinfo:
+            process.wait()
+        assert 'timed out' in excinfo.value.err
+        assert isinstance(excinfo.value.__cause__, OSError)
 
     def test_exec_working_dir(self, client: pebble.Client):
         with tempfile.TemporaryDirectory() as temp_dir:
