@@ -1322,9 +1322,11 @@ class ServiceFailureMode(Enum):
     With ``on-failure: shutdown`` or ``on-failure: success-shutdown``, the
     status is :attr:`ops.pebble.ServiceStatus.ERROR`, the start still raises
     :class:`ops.pebble.ChangeError` (its text names the action), and then
-    Pebble shuts itself down: every later Pebble call in the run raises
-    :class:`ops.pebble.ConnectionError`, and the output state's container has
-    ``can_connect=False``."""
+    Pebble shuts itself down. The output state's container has
+    ``can_connect=False``, and later Pebble calls in the run behave as they do
+    for any container with ``can_connect=False``: most raise
+    :class:`ops.pebble.ConnectionError`, but getting checks or notices, and
+    recording a notice, still work."""
 
     EXEC_ERROR = 'exec-error'
     """The configured command can't be exec'd at all (for example, the
