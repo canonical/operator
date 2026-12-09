@@ -2236,3 +2236,24 @@ def test_get_plan_raises_connection_error_after_shutdown():
             workload.start('svc')
         with pytest.raises(ops.pebble.ConnectionError):
             workload.get_plan()
+
+
+@pytest.mark.parametrize('on_failure', ['shutdown', 'success-shutdown'])
+def test_connection_error_after_shutdown_names_the_service(on_failure: str):
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': _crash_layer(on_failure=on_failure)},
+        service_behaviours={ServiceBehaviour('svc', start=ServiceStart.FAILS)},
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        with pytest.raises(ops.pebble.ChangeError):
+            workload.start('svc')
+        with pytest.raises(ops.pebble.ConnectionError) as exc_info:
+            workload.get_services()
+    assert str(exc_info.value) == (
+        f'Cannot connect to Pebble: it shut down after service "svc" '
+        f'failed to start (on-failure: {on_failure})'
+    )

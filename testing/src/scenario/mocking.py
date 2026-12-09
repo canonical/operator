@@ -1037,6 +1037,8 @@ class _MockPebbleClient(_TestingPebbleClient):
         self._root = container_root
 
         self._changes: dict[str, pebble.Change] = {}
+        # The service and on-failure action that shut Pebble down, if any.
+        self._shutdown_cause: tuple[str, str] | None = None
 
         # load any existing notices and check information from the state
         self._notices: dict[tuple[str, str], pebble.Notice] = {}
@@ -1278,7 +1280,7 @@ class _MockPebbleClient(_TestingPebbleClient):
 
         tasks: list[pebble.Task] = []
         bullets: list[str] = []
-        shuts_down = False
+        shutdown_cause: tuple[str, str] | None = None
         spawn_time = datetime.datetime.now(tz=datetime.timezone.utc)
         ready_time = spawn_time + datetime.timedelta(milliseconds=10)
 
@@ -1316,8 +1318,8 @@ class _MockPebbleClient(_TestingPebbleClient):
                 continue
             reason, status, log = self._service_failure_detail(known_services[name], behaviour)
             self._service_status[name] = status
-            if self._triggers_shutdown(known_services[name], behaviour):
-                shuts_down = True
+            if shutdown_cause is None and self._triggers_shutdown(known_services[name], behaviour):
+                shutdown_cause = (name, known_services[name].on_failure)
             bullets.append(f'- Start service "{name}" ({reason})')
             tasks.append(_task(name, 'start', 'Error', log))
 
@@ -1340,10 +1342,10 @@ class _MockPebbleClient(_TestingPebbleClient):
             ready_time=ready_time,
         )
         self._changes[change.id] = change
-        if shuts_down:
+        if shutdown_cause is not None:
             # The charm still gets the error for the start, and then finds
             # Pebble gone on its next call.
-            self._shut_down()
+            self._shut_down(*shutdown_cause)
         raise pebble.ChangeError(err, change)
 
     def _service_failure_detail(
@@ -1402,7 +1404,7 @@ class _MockPebbleClient(_TestingPebbleClient):
             return False
         return service.on_failure in _SHUTDOWN_ACTIONS
 
-    def _shut_down(self) -> None:
+    def _shut_down(self, service_name: str, action: str) -> None:
         """Make the container unreachable for the rest of the run.
 
         When a service's ``on-failure`` action is a shutdown, Pebble shuts
@@ -1413,6 +1415,7 @@ class _MockPebbleClient(_TestingPebbleClient):
         between hooks, so it isn't modelled.
         """
         object.__setattr__(self._container, 'can_connect', False)
+        self._shutdown_cause = (service_name, action)
 
     def add_layer(
         self,
@@ -1575,8 +1578,15 @@ class _MockPebbleClient(_TestingPebbleClient):
 
     def _check_connection(self):
         if not self._container.can_connect:
-            msg = (
-                f'Cannot connect to Pebble; did you forget to set '
-                f'can_connect=True for container {self._container.name}?'
-            )
+            if self._shutdown_cause is not None:
+                name, action = self._shutdown_cause
+                msg = (
+                    f'Cannot connect to Pebble: it shut down after service "{name}" '
+                    f'failed to start (on-failure: {action})'
+                )
+            else:
+                msg = (
+                    f'Cannot connect to Pebble; did you forget to set '
+                    f'can_connect=True for container {self._container.name}?'
+                )
             raise pebble.ConnectionError(msg)
