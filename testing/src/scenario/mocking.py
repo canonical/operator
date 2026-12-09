@@ -1385,12 +1385,11 @@ class _MockPebbleClient(_TestingPebbleClient):
             return 'restart'
         if on_failure in ('ignore', 'shutdown', 'success-shutdown'):
             return on_failure
-        # Pebble doesn't accept failure-shutdown for on-failure, so it ends up
-        # here too.
+        # Pebble rejects any other on-failure action when it loads the layer.
         raise NotImplementedError(
-            f'on-failure: {on_failure!r} is not modelled; only '
-            "'' (Pebble's default, equivalent to 'restart'), 'restart', 'ignore', "
-            "'shutdown' and 'success-shutdown' are."
+            f'on-failure: {on_failure!r} is not a valid Pebble on-failure action; '
+            "Pebble accepts '' (its default, equivalent to 'restart'), 'restart', "
+            "'ignore', 'shutdown' and 'success-shutdown'."
         )
 
     @staticmethod
