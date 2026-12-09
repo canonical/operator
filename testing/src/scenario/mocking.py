@@ -1257,6 +1257,8 @@ class _MockPebbleClient(_TestingPebbleClient):
                 raise self._api_error(
                     400, f'cannot {kind} services: service {name} does not exist'
                 )
+        # Pebble starts a service once, however many times it's named.
+        services = list(dict.fromkeys(services))
 
         # A running service still gets a start task and counts in the summary,
         # but Pebble leaves it running rather than failing it.
