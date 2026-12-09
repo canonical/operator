@@ -124,9 +124,7 @@ See more:
 
 ### Check leadership if the action changes the application
 
-An action runs only on the unit or units that the Juju user names in `juju run`, such as `myapp/0` or `myapp/leader`. It doesn't run on every unit of the application, so most action handlers don't need to check leadership.
-
-If the handler changes something that only the leader can change, such as application relation data, an application-owned secret, or the application status, check `self.unit.is_leader()` and fail the action on other units. Keep the check even if you tell users to run the action on `myapp/leader`. Juju resolves `myapp/leader` to a unit when the action is queued, not when it runs, so if leadership changes in between, the action runs on a unit that's no longer the leader. For example:
+An action runs only on the unit or units that a Juju user specifies in `juju run`, such as `your-app/0` or `your-app/leader`. If the action handler changes something that only the leader can change, such as application relation data, an application-owned secret, or the application status, check `self.unit.is_leader()` and fail the action on non-leader units. For example:
 
 ```python
 def _on_rotate_password_action(self, event: ops.ActionEvent):
@@ -136,9 +134,11 @@ def _on_rotate_password_action(self, event: ops.ActionEvent):
             f'Run this action on the leader unit: juju run {self.app.name}/leader rotate-password'
         )
         return
-    secret = self.model.get_secret(label='admin-password')
+    secret = self.model.get_secret(label='admin-password')  # An application-owned secret.
     secret.set_content({'password': self._generate_password()})
 ```
+
+Keep the check even if you tell Juju users to run the action on `your-app/leader`. Juju resolves `your-app/leader` to a unit when the action is queued, not when it runs. If leadership changes in that time, the action runs on a unit that's no longer the leader.
 
 See more: [](ops.Unit.is_leader)
 
