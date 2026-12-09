@@ -1222,7 +1222,9 @@ class _MockPebbleClient(_TestingPebbleClient):
         matching what real Pebble raises. Services with no declared FAILS
         behaviour reach ACTIVE before the error is raised. This doesn't follow
         ``requires`` yet: Pebble holds a service that requires a failing one,
-        but here it reaches ACTIVE too.
+        but here it reaches ACTIVE too. It also doesn't follow ``after`` or
+        ``before``: the tasks are in name order, where Pebble would start a
+        service after the ones it's declared to come after.
 
         ``kind`` is the change kind Pebble uses for whichever entry point got
         us here (``start``/``restart``/``autostart``/``replan``), and the
@@ -1244,9 +1246,8 @@ class _MockPebbleClient(_TestingPebbleClient):
         running: set[str] = set()
         if skip_running:
             running = set(services) - set(self._not_running(services))
-        # Pebble's task list is always alphabetical, regardless of entry
-        # point -- plan.go's tarjanSort stabilises Go's randomised map
-        # iteration with sort.Strings.
+        # Pebble orders by after/before, and by name otherwise. Only the name
+        # order is modelled here.
         ordered = sorted(services)
 
         failing: list[tuple[str, ServiceBehaviour]] = []
@@ -1300,14 +1301,8 @@ class _MockPebbleClient(_TestingPebbleClient):
             tasks.append(_task(name, 'start', 'Error', log))
 
         err = 'cannot perform the following tasks:\n' + '\n'.join(bullets)
-        # The summary counts every *requested* service, not only the failing
-        # ones, and quotes the name. Its leading name, though,
-        # depends on the entry point: real Pebble's start/restart handler
-        # uses the client's request order verbatim (payload.Services[0] in
-        # api_services.go), while autostart/replan reassign payload.Services
-        # to an alphabetically-sorted list before building the summary. So
-        # start/restart lead with the caller's first-requested name and
-        # autostart/replan lead with the alphabetically first affected name.
+        # Pebble's summary leads with the first requested name for start and
+        # restart, and with the first in start order for autostart and replan.
         leading = services[0] if kind in ('start', 'restart') else ordered[0]
         summary = f'{kind.capitalize()} service "{leading}"'
         if len(ordered) > 1:
