@@ -757,11 +757,12 @@ def test_grant_revoke_follower_app_secret(method: str, error: type[ops.ModelErro
         mgr.run()
 
 
-def test_grant_unit_not_in_relation():
+@pytest.mark.parametrize('leader', [True, False])
+def test_grant_unit_not_in_relation(leader: bool):
     ctx = Context(Charm, meta={'name': 'local', 'provides': {'foo': {'interface': 'bar'}}})
     relation = Relation('foo', remote_app_name='remote')
     secret = Secret({'a': 'b'}, owner='app')
-    state = State(leader=True, relations={relation}, secrets={secret})
+    state = State(leader=leader, relations={relation}, secrets={secret})
     with ctx(ctx.on.update_status(), state) as mgr:
         foo = mgr.charm.model.get_relation('foo')
         assert foo is not None
