@@ -59,7 +59,8 @@ jobs:
     name: Hyrum (${{ matrix.side }})
     runs-on: ubuntu-latest
     # A job can run for six hours. If a side comes close, split the charm
-    # list across more jobs with hyrum's --repo filter.
+    # list across more jobs with hyrum's --repo filter. In a trial run, the
+    # slower side took about 75 minutes.
     timeout-minutes: 350
     permissions:
       contents: read
