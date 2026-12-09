@@ -1239,8 +1239,11 @@ class _MockPebbleClient(_TestingPebbleClient):
             if name not in known_services:
                 raise self._api_error(400, f'cannot start services: service {name} does not exist')
 
+        # A running service still gets a start task and counts in the summary,
+        # but Pebble leaves it running rather than failing it.
+        running: set[str] = set()
         if skip_running:
-            services = self._not_running(services)
+            running = set(services) - set(self._not_running(services))
         # Pebble's task list is always alphabetical, regardless of entry
         # point -- plan.go's tarjanSort stabilises Go's randomised map
         # iteration with sort.Strings.
@@ -1248,6 +1251,8 @@ class _MockPebbleClient(_TestingPebbleClient):
 
         failing: list[tuple[str, ServiceBehaviour]] = []
         for name in ordered:
+            if name in running:
+                continue
             behaviour = self._find_service_behaviour(name)
             if behaviour is not None and behaviour.start is ServiceStart.FAILS:
                 failing.append((name, behaviour))

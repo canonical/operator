@@ -2062,3 +2062,24 @@ def test_service_fails_autostart_multiple_failures():
         assert workload.get_service('bravo').current == ops.pebble.ServiceStatus.ERROR
         assert workload.get_service('charlie').current == ops.pebble.ServiceStatus.ACTIVE
         assert workload.get_service('delta').current == ops.pebble.ServiceStatus.ERROR
+
+
+def test_service_fails_running_service_still_gets_a_task():
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': _mixed_layer()},
+        service_statuses={'ok1': ops.pebble.ServiceStatus.ACTIVE},
+        service_behaviours={ServiceBehaviour('fail', start=ServiceStart.FAILS)},
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        with pytest.raises(ops.pebble.ChangeError) as exc_info:
+            workload.start('ok1', 'fail')
+        change = exc_info.value.change
+        assert change.summary == 'Start service "ok1" and 1 more'
+        assert [(t.summary, t.status) for t in change.tasks] == [
+            ('Start service "fail"', 'Error'),
+            ('Start service "ok1"', 'Done'),
+        ]
