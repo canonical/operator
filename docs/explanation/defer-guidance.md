@@ -3,11 +3,13 @@
 
 Deferring an event is a common pattern, and when used appropriately is a convenient tool for charmers. However, there are limitations to `defer()` - in particular, that the charm has no way to specify when the handler will be re-run, and that event ordering and context move away from the expected pattern. Our advice is that `defer()` is a good solution for some problems, but is best avoided for others.
 
-## When a deferred handler runs again
+```{admonition} When a deferred handler runs again
+Calling `defer()` puts the handler and its event into a queue. The queue runs the next time the charm runs, whether that's for a Juju event or an action. Each deferred handler runs before the handlers for that new event, and starts again from the top of the handler method, not from where `defer()` was called. Only the handlers that called `defer()` run again, not every handler that observes the event. For the details, see [](ops.EventBase.defer).
 
-Calling `defer()` puts the handler and its event into a queue. The queue runs the next time the charm runs, whether that's for a Juju event (other than metric events) or an action. Each deferred handler runs before the handlers for that new event, and starts again from the top of the handler method, not from where `defer()` was called. Only the handlers that called `defer()` run again, not every handler that observes the event.
+The event that triggered the handler doesn't need to happen again. If the handler calls `defer()` again, it stays in the queue until the next time the charm runs, rather than running again straight away.
 
-The event that triggered the handler doesn't need to happen again, and custom events emitted by a charm library are deferred and re-emitted in the same way as Juju events, as long as the charm creates the library object every time it runs. If the handler calls `defer()` again, it stays in the queue until the next time the charm runs, rather than running again straight away. For the details, see [](ops.EventBase.defer).
+Custom events emitted by a charm library are deferred and re-emitted in the same way as Juju events, as long as the charm creates the library object every time it runs.
+```
 
 ## Good: retrying on temporary failure
 
