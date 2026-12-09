@@ -279,9 +279,10 @@ jobs:
           set -uo pipefail
           head_branch="release-prep-$VERSION"
           # The integration and charmcraft profile tests run from the release
-          # branch itself, so only the ones that branch has: 2.23-maintenance
-          # has no example charm integration tests, and runs its profile tests
-          # as part of its broad compatibility tests.
+          # branch itself, so only the ones that branch has. Maintenance
+          # branches have no example charm integration tests before 3.8, and
+          # run their profile tests only inside the broad compatibility tests,
+          # which aren't started here: start those by hand if you want them.
           for workflow in integration.yaml example-charm-integration-tests.yaml \
               charmcraft-profile-tests.yaml; do
             if [[ ! -f ".github/workflows/$workflow" ]]; then
