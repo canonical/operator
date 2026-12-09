@@ -1383,7 +1383,7 @@ class _MockPebbleClient(_TestingPebbleClient):
     def _on_failure_verb(on_failure: str) -> str:
         if on_failure in ('', 'restart'):
             return 'restart'
-        if on_failure in ('ignore', 'shutdown', 'success-shutdown'):
+        if on_failure == 'ignore' or on_failure in _SHUTDOWN_ACTIONS:
             return on_failure
         # Pebble rejects any other on-failure action when it loads the layer.
         raise NotImplementedError(
