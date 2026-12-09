@@ -1213,7 +1213,11 @@ class _MockPebbleClient(_TestingPebbleClient):
         return False
 
     def _start_with_behaviours(
-        self, services: list[str], kind: str = 'start', *, skip_running: bool = False
+        self,
+        services: list[str],
+        kind: Literal['start', 'restart', 'autostart', 'replan'] = 'start',
+        *,
+        skip_running: bool = False,
     ) -> NoReturn:
         """Apply declared ``ServiceBehaviour``s for a start/restart/autostart request.
 
@@ -1265,7 +1269,9 @@ class _MockPebbleClient(_TestingPebbleClient):
         spawn_time = datetime.datetime.now(tz=datetime.timezone.utc)
         ready_time = spawn_time + datetime.timedelta(milliseconds=10)
 
-        def _task(name: str, task_kind: str, status: str, log: list[str] | None = None):
+        def _task(
+            name: str, task_kind: str, status: str, log: list[str] | None = None
+        ) -> pebble.Task:
             verb = task_kind.capitalize()
             return pebble.Task(
                 id=pebble.TaskID(str(uuid.uuid4())),
