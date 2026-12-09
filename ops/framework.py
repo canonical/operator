@@ -117,7 +117,9 @@ class Handle:
     def __hash__(self):
         return hash((self.parent, self.kind, self.key))
 
-    def __eq__(self, other: Handle) -> bool:
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Handle):
+            return NotImplemented
         return (self.parent, self.kind, self.key) == (other.parent, other.kind, other.key)
 
     def __str__(self):
@@ -574,7 +576,7 @@ https://documentation.ubuntu.com/juju/3.6/reference/juju-cli/list-of-juju-cli-co
 
 """
 
-_event_regex = r'^(|.*/)on/[a-zA-Z_]+\[\d+\]$'
+_event_regex = r'^(|.*/)on/\w+\[\d+\]$'
 
 
 class Framework(Object):
@@ -976,6 +978,8 @@ class Framework(Object):
         last_event_path = None
         deferred = True
         notices = tuple(self._storage.notices(single_event_path))
+        # An event has a notice per observer that deferred it; warn once per event.
+        warned_unknown: set[str] = set()
         for i, (event_path, observer_path, method_name) in enumerate(notices):
             event_handle = Handle.from_path(event_path)
 
@@ -988,6 +992,14 @@ class Framework(Object):
             try:
                 event = self.load_snapshot(event_handle)
             except NoTypeError:
+                if event_path not in warned_unknown:
+                    warned_unknown.add(event_path)
+                    logger.warning(
+                        'Dropping the deferred event %s: its type is no longer registered. '
+                        'For deferred events to be re-emitted, create the object that '
+                        'defines the event on every dispatch.',
+                        event_path,
+                    )
                 self._storage.drop_notice(event_path, observer_path, method_name)
                 continue
 
@@ -1222,7 +1234,7 @@ class BoundStoredState:
         """Set the value of any given key if it has not already been set."""
         for k, v in kwargs.items():
             if k not in self._data:
-                self._data[k] = v
+                self._data[k] = _unwrap_stored(self._data, v)
 
 
 class StoredState:
@@ -1397,8 +1409,11 @@ class StoredList(typing.MutableSequence[Any]):
     def __getitem__(self, index: int) -> Any:
         return _wrap_stored(self._stored_data, self._under[index])
 
-    def __setitem__(self, index: int, value: Any):
-        self._under[index] = _unwrap_stored(self._stored_data, value)
+    def __setitem__(self, index: int | slice, value: Any):
+        if isinstance(index, slice):
+            self._under[index] = [_unwrap_stored(self._stored_data, v) for v in value]
+        else:
+            self._under[index] = _unwrap_stored(self._stored_data, value)
         self._stored_data.dirty = True
 
     def __delitem__(self, index: int):
@@ -1410,12 +1425,12 @@ class StoredList(typing.MutableSequence[Any]):
 
     def insert(self, index: int, value: Any) -> None:
         """Insert value before index."""
-        self._under.insert(index, value)
+        self._under.insert(index, _unwrap_stored(self._stored_data, value))
         self._stored_data.dirty = True
 
     def append(self, value: Any) -> None:
         """Append value to the end of the list."""
-        self._under.append(value)
+        self._under.append(_unwrap_stored(self._stored_data, value))
         self._stored_data.dirty = True
 
     def __eq__(self, other: object) -> bool:
