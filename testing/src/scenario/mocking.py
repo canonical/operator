@@ -1234,7 +1234,8 @@ class _MockPebbleClient(_TestingPebbleClient):
         matching what real Pebble raises. Services with no declared FAILS
         behaviour reach ACTIVE before the error is raised. This doesn't follow
         ``requires`` yet: Pebble holds a service that requires a failing one,
-        but here it reaches ACTIVE too. It also doesn't follow ``after`` or
+        but here it reaches ACTIVE too, and a required service's
+        ``on-failure`` shutdown doesn't happen. It also doesn't follow ``after`` or
         ``before``: the tasks are in name order, where Pebble would start a
         service after the ones it's declared to come after.
 
