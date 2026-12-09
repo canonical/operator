@@ -1383,9 +1383,10 @@ class _MockPebbleClient(_TestingPebbleClient):
     def _on_failure_verb(on_failure: str) -> str:
         if on_failure in ('', 'restart'):
             return 'restart'
-        # Pebble doesn't accept failure-shutdown for on-failure.
         if on_failure in ('ignore', 'shutdown', 'success-shutdown'):
             return on_failure
+        # Pebble doesn't accept failure-shutdown for on-failure, so it ends up
+        # here too.
         raise NotImplementedError(
             f'on-failure: {on_failure!r} is not modelled; only '
             "'' (Pebble's default, equivalent to 'restart'), 'restart', 'ignore', "
