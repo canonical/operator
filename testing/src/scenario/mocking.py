@@ -165,7 +165,7 @@ def _copy_results(results: Mapping[str, Any]) -> dict[str, Any]:
 
 # The on-failure actions that make Pebble shut itself down rather than act on
 # the service. Which kind of shutdown each one is (success or failure) makes
-# no difference to a charm: either way the daemon goes away.
+# no difference within a hook: either way the daemon goes away.
 _SHUTDOWN_ACTIONS = frozenset({'shutdown', 'success-shutdown'})
 
 _F = TypeVar('_F', bound=Callable[..., Any])
