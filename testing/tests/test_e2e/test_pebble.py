@@ -1905,15 +1905,7 @@ def test_service_fails_replan_uses_replan_kind():
 
 
 def test_service_fails_multi_service_summary_counts_all_requested():
-    """The summary counts every requested service and quotes the name.
-
-    The task list is alphabetical regardless of request order. The summary's
-    leading name, for start/restart, is the *first-requested* service, not
-    the alphabetically-first one -- see
-    test_service_fails_summary_leading_name_by_entry_point for the case that
-    tells these two apart. Here "ok1" was requested first and is also
-    alphabetically first, so this case alone doesn't disambiguate them.
-    """
+    """The summary counts every requested service, and the tasks are in name order."""
     ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
     with ctx(ctx.on.start(), State(containers={_mixed_container()})) as mgr:
         workload = mgr.charm.unit.get_container('foo')
@@ -1931,14 +1923,10 @@ def test_service_fails_multi_service_summary_counts_all_requested():
 
 
 def test_service_fails_summary_leading_name_by_entry_point():
-    """start/restart lead with request order; autostart/replan lead alphabetically.
+    """The summary's leading name depends on the entry point.
 
-    Real Pebble's start/restart handler uses the client's request order
-    verbatim for the summary's leading name (``payload.Services[0]`` in
-    ``api_services.go``); autostart/replan resolve to an
-    alphabetically-sorted service list server-side before building the
-    summary. Three services, declared and requested in different orders, so
-    each ordering gives a different answer if it were the one in force.
+    start and restart lead with the first requested name, autostart and replan
+    with the first in start order.
     """
     layer = ops.pebble.Layer({
         'services': {
