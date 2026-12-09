@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Final
 
 import opentelemetry.trace
 import ops
@@ -88,18 +89,18 @@ class Tracing(ops.Object):
     as read-only.
     """
 
-    charm: ops.CharmBase
+    charm: Final[ops.CharmBase]
     """The charm instance that this object configures tracing for."""
 
-    tracing_relation_name: str
+    tracing_relation_name: Final[str]
     """The name of the relation that provides the destination to send trace data to."""
 
-    ca_relation_name: str | None
+    ca_relation_name: Final[str | None]
     """The name of the relation that provides the CA list to validate the tracing
     destination against, or ``None`` if no such relation is used.
     """
 
-    ca_data: str | None
+    ca_data: Final[str | None]
     """A fixed CA list (PEM bundle, a multi-line string), or ``None`` if not provided.
 
     If this and :attr:`ca_relation_name` are both ``None``, the system CA list is used.
