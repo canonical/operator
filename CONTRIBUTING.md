@@ -334,6 +334,8 @@ Review both halves of it, because they are different jobs:
 
 > The PR is opened with the workflow's own token, so GitHub won't start the usual checks on it. Close and reopen the PR to get them to run.
 
+The workflow also starts the integration tests, and the charmcraft profile tests where the branch has them, on the `release-prep-X.Y.Z` branch, and a Hyrum run that tests the charms in Hyrum's list with this branch and with the previous release. Hyrum comments on the PR with the charms whose result changed. These runs don't block the merge, but look at them first: a charm under "New failures" is the most likely sign of a regression. The PR description links the runs. A maintenance branch runs its profile tests inside the broad compatibility tests, so start ["Broad Charm Compatibility Tests"](https://github.com/canonical/operator/actions/workflows/published-charms-tests.yaml) by hand if you want them.
+
 Wait for the checks to pass, then merge. If they don't pass at the tip of the branch, don't continue.
 
 ### 2. Merge the PR, then create the draft release
