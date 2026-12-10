@@ -122,6 +122,27 @@ See more:
 - [](ops.ActionEvent.set_results)
 - [](ops.ActionEvent.log)
 
+### Check leadership if the action changes the application
+
+An action runs only on the unit or units that a Juju user specifies in `juju run`, such as `your-app/0` or `your-app/leader`. If the action handler changes something that only the leader can change, such as application relation data, an application-owned secret, or the application status, check `self.unit.is_leader()` and fail the action on non-leader units. For example:
+
+```python
+def _on_rotate_password_action(self, event: ops.ActionEvent):
+    """Handle the rotate-password action."""
+    if not self.unit.is_leader():
+        event.fail(
+            f'Run this action on the leader unit: juju run {self.app.name}/leader rotate-password'
+        )
+        return
+    # Update an application-owned secret.
+    secret = self.model.get_secret(label='admin-password')
+    secret.set_content({'password': self._generate_password()})
+```
+
+Keep the check even if you tell Juju users to run the action on `your-app/leader`. Juju resolves `your-app/leader` to a unit when the action is queued, not when it runs. If leadership changes in that time, the action runs on a unit that's no longer the leader.
+
+See more: [](ops.Unit.is_leader)
+
 ### Know what happens if the handler raises an exception
 
 If the action handler raises an exception that it doesn't catch, or the charm exits with a non-zero exit code, Juju marks the action as failed. This happens whether or not the handler called `event.fail()` or `event.set_results()`:

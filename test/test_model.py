@@ -1930,6 +1930,81 @@ def test_push_path_continues_after_error(
     assert pushed == {'a.txt', 'c.txt'}
 
 
+def _context_and_state_with_mount(
+    location: str, source: pathlib.Path
+) -> tuple[ops.testing.Context[ops.CharmBase], ops.testing.State]:
+    ctx = ops.testing.Context(
+        ops.CharmBase,
+        meta={'name': 'test-app', 'containers': {'foo': {'resource': 'foo-image'}}},
+    )
+    mount = ops.testing.Mount(location=location, source=source)
+    container = ops.testing.Container('foo', can_connect=True, mounts={'src': mount})
+    return ctx, ops.testing.State(containers={container})
+
+
+def test_pull_path_skips_symlink_to_directory(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+):
+    # The layout Kubernetes uses for ConfigMap and Secret volumes: each key is a
+    # link into "..data", which is a link to the real, timestamped directory.
+    cm = tmp_path / 'cm'
+    (cm / '..2026_12_06').mkdir(parents=True)
+    (cm / '..2026_12_06' / 'config.yaml').write_text('k: v')
+    (cm / '..data').symlink_to('..2026_12_06')
+    (cm / 'config.yaml').symlink_to('..data/config.yaml')
+    (cm / 'dangling').symlink_to('missing')
+    dst = tmp_path / 'dst'
+    dst.mkdir()
+
+    ctx, state = _context_and_state_with_mount('/cm', cm)
+    with ctx(ctx.on.update_status(), state) as mgr:
+        container = mgr.charm.unit.get_container('foo')
+
+        with caplog.at_level(logging.INFO, logger='ops.model'):
+            container.pull_path('/cm', dst)
+
+        assert 'skipped 2 symbolic link(s) under /cm' in caplog.messages[-1]
+        mgr.run()
+
+    assert (dst / 'cm' / 'config.yaml').read_text() == 'k: v'
+    assert (dst / 'cm' / '..2026_12_06' / 'config.yaml').read_text() == 'k: v'
+    assert not (dst / 'cm' / '..data').exists()
+    assert not (dst / 'cm' / 'dangling').exists()
+
+
+def test_pull_path_reports_symlink_it_cannot_check(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+):
+    src = tmp_path / 'src'
+    src.mkdir()
+    (src / 'a.txt').write_text('a')
+    (src / 'link').symlink_to('a.txt')
+    dst = tmp_path / 'dst'
+    dst.mkdir()
+
+    ctx, state = _context_and_state_with_mount('/src', src)
+    with ctx(ctx.on.update_status(), state) as mgr:
+        container = mgr.charm.unit.get_container('foo')
+        real_list_files = container.list_files
+
+        def list_files(
+            path: str | pathlib.PurePath, *, pattern: str | None = None, itself: bool = False
+        ):
+            if itself and str(path) == '/src/link':
+                raise pebble.APIError({}, 403, 'Forbidden', f'stat {path}: permission denied')
+            return real_list_files(path, pattern=pattern, itself=itself)
+
+        monkeypatch.setattr(container, 'list_files', list_files)
+
+        # Only a dangling link (404) is skipped: other errors are reported.
+        with pytest.raises(ops.MultiPushPullError) as excinfo:
+            container.pull_path('/src', dst)
+        mgr.run()
+
+    assert [(p, type(e)) for p, e in excinfo.value.errors] == [('/src/link', pebble.APIError)]
+    assert (dst / 'src' / 'a.txt').read_text() == 'a'
+
+
 def test_pull_path_continues_after_error(
     push_pull_container: ops.Container, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ):
