@@ -1678,14 +1678,17 @@ def _two_service_layer() -> ops.pebble.Layer:
     })
 
 
+@pytest.mark.parametrize('status', [ops.pebble.ServiceStatus.ACTIVE, 'active'])
 @pytest.mark.parametrize('method', ['start', 'replan', 'autostart'])
-def test_service_fails_does_not_fire_for_running_service(method: str):
+def test_service_fails_does_not_fire_for_running_service(
+    method: str, status: ops.pebble.ServiceStatus | str
+):
     active = ops.pebble.ServiceStatus.ACTIVE
     container = Container(
         'foo',
         can_connect=True,
         layers={'base': _two_service_layer()},
-        service_statuses={'a': active, 'b': active},
+        service_statuses={'a': status, 'b': active},
         service_behaviours={ServiceBehaviour('a', start=ServiceStart.FAILS)},
     )
     ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})

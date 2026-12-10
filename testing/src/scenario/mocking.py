@@ -1192,12 +1192,10 @@ class _MockPebbleClient(_TestingPebbleClient):
 
     def _not_running(self, services: list[str]) -> list[str]:
         # Pebble does nothing when asked to start a service that's already
-        # running, so a declared failure only applies to the others.
-        return [
-            name
-            for name in services
-            if self._service_status.get(name) != pebble.ServiceStatus.ACTIVE
-        ]
+        # running, so a declared failure only applies to the others. The state
+        # can have the status as a string rather than a ServiceStatus.
+        active = (pebble.ServiceStatus.ACTIVE, pebble.ServiceStatus.ACTIVE.value)
+        return [name for name in services if self._service_status.get(name) not in active]
 
     def _has_failing_behaviour(self, services: list[str]) -> bool:
         for name in services:
