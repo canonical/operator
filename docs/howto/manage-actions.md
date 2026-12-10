@@ -134,7 +134,8 @@ def _on_rotate_password_action(self, event: ops.ActionEvent):
             f'Run this action on the leader unit: juju run {self.app.name}/leader rotate-password'
         )
         return
-    secret = self.model.get_secret(label='admin-password')  # An application-owned secret.
+    # Update an application-owned secret.
+    secret = self.model.get_secret(label='admin-password')
     secret.set_content({'password': self._generate_password()})
 ```
 
