@@ -199,9 +199,9 @@ llms_txt_description = textwrap.dedent(
     """
 )
 
-# The base URL for references built by sphinx-markdown-builder.
+# The base URL for references built by sphinx-markdown-builder. The builder adds a slash after it.
 if os.environ.get("READTHEDOCS"):
-    markdown_http_base = html_baseurl
+    markdown_http_base = html_baseurl.rstrip("/")
 
 ###########################
 # Link checker exceptions #

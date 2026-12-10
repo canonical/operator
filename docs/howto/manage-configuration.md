@@ -39,9 +39,16 @@ config:
 In the `src/charm.py` file of the charm, add a class that mirrors the
 configuration from `charmcraft.yaml`. This lets your static type checker and
 IDE know what Python type the options should be, and provides a place to do
-additional validation. Using the example from above:
+additional validation.
+
+The following example uses [Pydantic](https://docs.pydantic.dev) to validate the
+options from above. Add `pydantic` to your charm's dependencies. For example, run
+`uv add pydantic`.
 
 ```python
+import pydantic
+
+
 class WikiConfig(pydantic.BaseModel):
     name: str = pydantic.Field('Wiki')
     skin: str = pydantic.Field('vector')
@@ -87,6 +94,8 @@ def _on_config_changed(self, event: ops.ConfigChangedEvent):
     self.set_wiki_name(name)
 ```
 
+In this example, `get_wiki_name` and `set_wiki_name` are methods that you write to read and change the name in your workload.
+
 See more: [](ops.CharmBase.load_config), [](ops.CharmBase.config)
 
 ```{caution}
@@ -102,10 +111,12 @@ See more: [](ops.CharmBase.load_config), [](ops.CharmBase.config)
 
 See first: {ref}`write-unit-tests-for-a-charm`
 
-To verify that the `config-changed` event validates the port, pass the new config to the `State`, and, after running the event, check the unit status. For example, in your `tests/unit/test_charm.py` file, add the following test function:
+To verify that the `config-changed` event validates the name, pass the new config to the `State`, and, after running the event, check the unit status. For example, in your `tests/unit/test_charm.py` file, add the following test function:
 
 ```python
 from ops import testing
+
+from charm import MyCharm
 
 
 def test_short_wiki_name():

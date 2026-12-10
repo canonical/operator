@@ -98,7 +98,7 @@ This first installs Concierge, then uses Concierge to install and configure the 
 This step should take less than 15 minutes, but the time depends on your computer and network. When the tools have been installed, you'll see a message that ends with:
 
 ```text
-msg="Bootstrapped Juju" provider=lxd
+msg="Bootstrapped Juju" provider=lxd controller=concierge-lxd
 ```
 
 To install tox, run:
