@@ -166,16 +166,15 @@ class Ops(_Manager, Generic[CharmType]):
             self._tracing_mock = None
             self._tracing_exporter = None
 
-        model_backend = _MockModelBackend(
-            state=state,
-            event=event,
-            context=context,
-            charm_spec=charm_spec,
-            juju_context=juju_context,
-        )
-
         self._aborted_in_init = False
         try:
+            model_backend = _MockModelBackend(
+                state=state,
+                event=event,
+                context=context,
+                charm_spec=charm_spec,
+                juju_context=juju_context,
+            )
             super().__init__(self.charm_spec.charm_type, model_backend, juju_context=juju_context)
         except _Abort as e:
             # ops.main() treats _Abort(0) from the charm's __init__ (for example, from
@@ -184,8 +183,21 @@ class Ops(_Manager, Generic[CharmType]):
             # the framework exists comes from the dispatcher, not the charm, so propagate
             # that as before.
             if e.exit_code != 0 or not hasattr(self, 'framework'):
+                self._exit_tracing_mock()
                 raise
             self._aborted_in_init = True
+        except BaseException:
+            # The runtime never calls destroy() if construction fails, so exit
+            # the tracing patch here. Otherwise it stays suspended until the
+            # garbage collector finalises it, and then restores stale globals
+            # over the patch of a later run.
+            self._exit_tracing_mock()
+            raise
+
+    def _exit_tracing_mock(self) -> None:
+        if self._tracing_mock:
+            self._tracing_mock.__exit__(None, None, None)
+            self._tracing_mock = None
 
     def run(self):
         if self._aborted_in_init:
@@ -340,7 +352,7 @@ class Ops(_Manager, Generic[CharmType]):
         if self._tracing_mock:
             assert self._tracing_exporter
             self.trace_data = self._tracing_exporter.get_finished_spans()
-            self._tracing_mock.__exit__(None, None, None)
+            self._exit_tracing_mock()
 
         # Clean up logging handlers to avoid test pollution.
         logger = logging.getLogger()

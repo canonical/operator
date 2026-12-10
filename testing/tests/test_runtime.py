@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import dataclasses
+import gc
 import os
 import pathlib
 from tempfile import TemporaryDirectory
@@ -315,6 +316,35 @@ def test_ops_raises_nonzero_abort_in_init(exit_code: int, monkeypatch: pytest.Mo
         ctx.run(ctx.on.start(), State())
     assert isinstance(exc.value.__cause__, _Abort)
     assert exc.value.__cause__.exit_code == exit_code
+
+
+@pytest.mark.parametrize('exc_type', (_Abort, RuntimeError))
+def test_failed_init_restores_tracing_patch(
+    exc_type: type[BaseException], monkeypatch: pytest.MonkeyPatch
+):
+    ops_tracing = pytest.importorskip('ops_tracing')
+    real_create_provider = ops_tracing._backend._create_provider
+    real_exporter = ops_tracing._backend._exporter
+
+    class MyCharm(ops.CharmBase):
+        def __init__(self, framework: ops.Framework):
+            super().__init__(framework)
+            raise _Abort(1) if exc_type is _Abort else exc_type('boom')
+
+    monkeypatch.setenv('SCENARIO_BARE_CHARM_ERRORS', 'false')
+    # Don't rely on the garbage collector to finalise a leaked patch.
+    gc_was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        ctx = Context(MyCharm, meta={'name': 'foo'})
+        with pytest.raises(UncaughtCharmError) as exc:
+            ctx.run(ctx.on.start(), State())
+        assert isinstance(exc.value.__cause__, exc_type)
+        assert ops_tracing._backend._create_provider is real_create_provider
+        assert ops_tracing._backend._exporter is real_exporter
+    finally:
+        if gc_was_enabled:
+            gc.enable()
 
 
 def test_leaked_operator_dispatch_raises(monkeypatch: pytest.MonkeyPatch):
