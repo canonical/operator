@@ -36,6 +36,7 @@ jobs:
           sarif_file: results.sarif
           category: zizmor
 
+      # The SARIF run always exits 0, so run again to fail the job on findings.
       - name: Fail on findings
         run: uv run --group lint -- zizmor .
         env:
