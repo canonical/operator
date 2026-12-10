@@ -119,7 +119,9 @@ def test_peer_changed():
     # We can pass in all of the arguments for `State()` as well.
     state_in = testing.State.from_context(ctx, leader=True)
     rel_in = state_in.get_relations('group-chat')[0]
-    state_out = ctx.run(ctx.on.relation_changed(rel_in, remote_unit=1), state_in)
+    state_out = ctx.run(
+        ctx.on.relation_changed(rel_in, remote_unit=1), state_in
+    )
     rel_out = state_out.get_relation(rel_in.id)
     assert rel_out.peers_data == ...
 ```

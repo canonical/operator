@@ -491,13 +491,13 @@ You should now have two terminals:
 
 You're now ready to deploy your charm.
 
-In the `~/tinyproxy` directory, run `juju deploy ./<charm-file>`, where `<charm-file`> is the name of the file created by `charmcraft pack`. For example:
+In the `~/tinyproxy` directory, run `juju deploy ./<charm-file>`, where `<charm-file>` is the name of the file created by `charmcraft pack`. For example:
 
 ```text
 juju deploy ./tinyproxy_amd64.charm
 ```
 
-Juju creates an "application" from your charm. For each unit in the application, Juju starts a LXD virtual machine and installs your charm on the machine. We didn't tell Juju how many units we want, so Juju assumes one unit and starts one machine. After Juju has installed your charm on the machine, Juju starts sending events to your charm so that your charm can install and start tinyproxy.
+Juju creates an "application" from your charm. For each unit in the application, Juju starts an LXD container and installs your charm on the machine. We didn't tell Juju how many units we want, so Juju assumes one unit and starts one machine. After Juju has installed your charm on the machine, Juju starts sending events to your charm so that your charm can install and start tinyproxy.
 
 When your charm has started tinyproxy, the application will go into "active" status:
 
