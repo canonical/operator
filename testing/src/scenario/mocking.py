@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import (
     TYPE_CHECKING,
     Any,
+    BinaryIO,
     Literal,
     NoReturn,
     TextIO,
@@ -1209,9 +1210,9 @@ class _MockPebbleClient(_TestingPebbleClient):
         user: str | None = None,
         group_id: int | None = None,
         group: str | None = None,
-        stdin: str | bytes | TextIO | None = None,
-        stdout: TextIO | None = None,
-        stderr: TextIO | None = None,
+        stdin: str | bytes | TextIO | BinaryIO | None = None,
+        stdout: TextIO | BinaryIO | None = None,
+        stderr: TextIO | BinaryIO | None = None,
         encoding: str | None = 'utf-8',
         combine_stderr: bool = False,
         **kwargs: Any,
@@ -1229,8 +1230,11 @@ class _MockPebbleClient(_TestingPebbleClient):
                 f"'Container(..., execs={{scenario.Exec({list(command)}, ...)}})'",
             )
 
+        # With encoding=None, Pebble sends bytes, so encode the mocked output.
+        handler_stdout = handler.stdout if encoding is not None else handler.stdout.encode()
+        handler_stderr = handler.stderr if encoding is not None else handler.stderr.encode()
         if stdin is None:
-            proc_stdin = self._transform_exec_handler_output('', encoding)
+            proc_stdin = self._transform_exec_handler_output(b'', encoding)
         else:
             proc_stdin = None
             stdin = stdin.read() if hasattr(stdin, 'read') else stdin  # type: ignore
@@ -1238,19 +1242,19 @@ class _MockPebbleClient(_TestingPebbleClient):
         # from exec(), so keep the first one and raise it from wait().
         writer_error: Exception | None = None
         if stdout is None:
-            proc_stdout = self._transform_exec_handler_output(handler.stdout, encoding)
+            proc_stdout = self._transform_exec_handler_output(handler_stdout, encoding)
         else:
             proc_stdout = None
             try:
-                stdout.write(handler.stdout)
+                stdout.write(handler_stdout)  # type: ignore
             except Exception as exc:
                 writer_error = exc
         if stderr is None:
-            proc_stderr = self._transform_exec_handler_output(handler.stderr, encoding)
+            proc_stderr = self._transform_exec_handler_output(handler_stderr, encoding)
         else:
             proc_stderr = None
             try:
-                stderr.write(handler.stderr)
+                stderr.write(handler_stderr)  # type: ignore
             except Exception as exc:
                 if writer_error is None:
                     writer_error = exc
