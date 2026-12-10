@@ -3,12 +3,15 @@ name: Example Charm Integration Tests
 # This workflow has two purposes:
 #  1. If a PR changes any example charms, test exactly the charms that changed.
 #     We pack the charms with Ops from PyPI, as a tutorial reader would do.
+#     If the PR changes the workflow itself, we consider every charm to have changed.
 #  2. Once a week or on demand, test EVERY example charm. We pack the charms with Ops
 #     from the tip of main, to catch changes that would break the charms on release.
 on:
   pull_request:
     paths:
       - examples/**
+      - .github/workflows/example-charm-integration-tests.yaml
+      - .github/actions/pack-example-charm/**
   schedule:
     - cron: '50 15 * * 2'  # 15:50 UTC Tuesdays
   workflow_call:
@@ -52,9 +55,17 @@ jobs:
             done
           done
           # Filter the charm lists and output as JSON.
+          select_all=
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] || \
+            ! git diff --quiet "origin/$GITHUB_BASE_REF...HEAD" \
+              -- .github/workflows/example-charm-integration-tests.yaml \
+                 .github/actions/pack-example-charm/
+          then
+            select_all=1
+          fi
           select_changed() {
             for charm in $1; do
-              if [ "$GITHUB_EVENT_NAME" != pull_request ] || \
+              if [ -n "$select_all" ] || \
                 ! git diff --quiet "origin/$GITHUB_BASE_REF...HEAD" -- "$charm/"
               then
                 printf '"%s"\n' "$charm"
