@@ -736,13 +736,15 @@ class _MockModelBackend(_ModelBackend):
     @_hook_command('secret-grant', 'id', 'relation_id', 'unit')
     def secret_grant(self, id: str, relation_id: int, *, unit: str | None = None):
         self._check_secrets_available('secret-grant')
+        # Juju validates the relation before it looks at the secret.
+        remote_app = self.relation_remote_app_name(relation_id, _raise_on_error=True)
         secret = self._get_secret(id)
+        if secret.owner == 'app' and not self.is_leader():
+            # Juju reports that the secret is not found, not a permission error.
+            raise SecretNotFoundError(f'secret {id!r} not found')
         self._check_can_manage_secret(secret)
 
-        grantee = unit or self.relation_remote_app_name(
-            relation_id,
-            _raise_on_error=True,
-        )
+        grantee = unit or remote_app
         assert grantee is not None  # guaranteed by _raise_on_error=True
         grants = cast('dict[int, frozenset[str]]', secret.remote_grants)
         grants[relation_id] = grants.get(relation_id, frozenset()).union({grantee})
@@ -750,13 +752,14 @@ class _MockModelBackend(_ModelBackend):
     @_hook_command('secret-revoke', 'id', 'relation_id', 'unit')
     def secret_revoke(self, id: str, relation_id: int, *, unit: str | None = None):
         self._check_secrets_available('secret-revoke')
+        # Juju validates the relation before it looks at the secret.
+        remote_app = self.relation_remote_app_name(relation_id, _raise_on_error=True)
         secret = self._get_secret(id)
+        # Juju lets a follower's revoke through and fails when it commits the
+        # changes. That can't be simulated, so fail here instead.
         self._check_can_manage_secret(secret)
 
-        grantee = unit or self.relation_remote_app_name(
-            relation_id,
-            _raise_on_error=True,
-        )
+        grantee = unit or remote_app
         assert grantee is not None  # guaranteed by _raise_on_error=True
         grants = cast('dict[int, frozenset[str]]', secret.remote_grants)
         # Juju accepts revoking a grant that was never made.
