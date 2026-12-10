@@ -32,9 +32,10 @@ jobs:
         with:
           mode: qserver
           viewerUrl: https://canonical.tiobe.com/tiobeweb/TICS/api/cfg?name=default
-          # TICSAUTHTOKEN is an organisation secret, and GitHub has no
-          # organisation-level environments, so the dedicated environment this
-          # audit asks for cannot be written here.
+          # TICSAUTHTOKEN is an organisation secret, which a job environment can't
+          # restrict, so one would silence this audit without protecting anything.
+          # The workflow also only runs on a schedule or a manual dispatch, never
+          # from a fork.
           ticsAuthToken: ${{ secrets.TICSAUTHTOKEN }}  # zizmor: ignore[secrets-outside-env]
           project: operator
           installTics: true
