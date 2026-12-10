@@ -434,6 +434,91 @@ def test_exec_wait_output_error():
             proc.wait_output()
 
 
+# Real Pebble doesn't allow wait_output() when stdout was passed to exec(), so the
+# wait_output() case only passes the failing stderr writer.
+@pytest.mark.parametrize(
+    ('stream', 'method'),
+    [('stdout', 'wait'), ('stderr', 'wait'), ('stderr', 'wait_output')],
+)
+@pytest.mark.parametrize('return_code', [0, 7])
+def test_exec_writer_error(stream: str, method: str, return_code: int):
+    error = OSError('disk full')
+
+    class FailingWriter(io.StringIO):
+        def write(self, value: str) -> int:
+            raise error
+
+    healthy = io.StringIO()
+    writers: dict[str, io.StringIO | None] = {'stdout': healthy, 'stderr': healthy}
+    writers[stream] = FailingWriter()
+    if method == 'wait_output':
+        writers['stdout'] = None
+    expected_healthy = 'err' if stream == 'stdout' else ('out' if method == 'wait' else '')
+    state = State(
+        containers=[
+            Container(
+                name='foo',
+                can_connect=True,
+                execs={Exec(['foo'], stdout='out', stderr='err', return_code=return_code)},
+            )
+        ]
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), state) as mgr:
+        container = mgr.charm.unit.get_container('foo')
+        proc = container.exec(['foo'], stdout=writers['stdout'], stderr=writers['stderr'])
+        assert healthy.getvalue() == expected_healthy
+        assert len(ctx.exec_history['foo']) == 1
+        assert ctx.exec_history['foo'][0].command == ['foo']
+        assert proc.stdin is not None
+        proc.stdin.write('input')
+        with pytest.raises(OSError) as exc_info:
+            getattr(proc, method)()
+        assert exc_info.value is error
+        assert ctx.exec_history['foo'][0].stdin == 'input'
+        assert len(ctx.exec_history['foo']) == 1
+        assert healthy.getvalue() == expected_healthy
+
+
+def test_exec_writer_errors_preserve_first():
+    # Real Pebble writes each stream in its own thread, so which error it raises when
+    # both writers fail depends on timing. Failing stdout first is only what the mock does.
+    calls: list[str] = []
+    first = RuntimeError('stdout failed')
+    second = OSError('stderr failed')
+
+    class FailingWriter(io.StringIO):
+        def __init__(self, name: str, error: Exception):
+            super().__init__()
+            self.name = name
+            self.error = error
+
+        def write(self, value: str) -> int:
+            calls.append(self.name)
+            raise self.error
+
+    state = State(
+        containers=[
+            Container(
+                name='foo',
+                can_connect=True,
+                execs={Exec(['foo'], stdout='out', stderr='err', return_code=7)},
+            )
+        ]
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), state) as mgr:
+        proc = mgr.charm.unit.get_container('foo').exec(
+            ['foo'], stdout=FailingWriter('stdout', first), stderr=FailingWriter('stderr', second)
+        )
+        assert calls == ['stdout', 'stderr']
+        assert len(ctx.exec_history['foo']) == 1
+        with pytest.raises(RuntimeError) as exc_info:
+            proc.wait()
+        assert exc_info.value is first
+        assert calls == ['stdout', 'stderr']
+
+
 def test_pebble_custom_notice():
     notices = [
         Notice(key='example.com/foo'),
@@ -451,6 +536,46 @@ def test_pebble_custom_notice():
     with ctx(ctx.on.pebble_custom_notice(container=container, notice=notices[-1]), state) as mgr:
         container = mgr.charm.unit.get_container('foo')
         assert container.get_notices() == [n._to_ops() for n in notices]
+
+
+class NotifyingCharm(ops.CharmBase):
+    def __init__(self, framework: ops.Framework):
+        super().__init__(framework)
+        framework.observe(self.on.start, self._on_start)
+
+    def _on_start(self, _: ops.StartEvent):
+        container = self.unit.get_container('foo')
+        self.notice_id = container.pebble.notify(
+            ops.pebble.NoticeType.CUSTOM, 'example.com/new', data={'k': 'v'}
+        )
+
+
+def test_pebble_notify_ids_and_state():
+    existing = Notice(key='example.com/old', id='1')
+    container = Container(name='foo', can_connect=True, notices=[existing])
+    ctx = Context(NotifyingCharm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        state_out = mgr.run()
+        # The new notice continues from the IDs already in the state.
+        assert mgr.charm.notice_id == '2'
+    notices = state_out.get_container('foo').notices
+    assert [notice.id for notice in notices] == ['1', '2']
+    assert notices[1].key == 'example.com/new'
+    assert notices[1].last_data == {'k': 'v'}
+    assert notices[1].occurrences == 1
+
+
+def test_mount_relative_source(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch):
+    (tmp_path / 'src').mkdir()
+    (tmp_path / 'src' / 'file.txt').write_text('hello')
+    monkeypatch.chdir(tmp_path)
+    container = Container(
+        name='foo', can_connect=True, mounts={'foo': Mount(location='/foo', source='src')}
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        with mgr.charm.unit.get_container('foo').pull('/foo/file.txt') as f:
+            assert f.read() == 'hello'
 
 
 class CustomNoticeCharm(ops.CharmBase):
@@ -814,6 +939,52 @@ def test_pebble_replan_checks():
     state_out = ctx.run(ctx.on.config_changed(), state=State(containers={container}))
     info_out = state_out.get_container('foo').get_check_info('chk1')
     assert info_out.status == ops.pebble.CheckStatus.UP
+
+
+class PlanReaderCharm(ops.CharmBase):
+    plan: dict[str, object] | None = None
+
+    def __init__(self, framework: ops.Framework):
+        super().__init__(framework)
+        framework.observe(self.on['foo'].pebble_ready, self._on_pebble_ready)
+
+    def _on_pebble_ready(self, event: ops.PebbleReadyEvent):
+        PlanReaderCharm.plan = dict(event.workload.get_plan().to_dict())
+
+
+def test_unknown_layer_fields_reach_the_plan():
+    # Pebble fields that aren't modelled, here made-up ones, are kept in the
+    # plan the charm sees, with the entries of each layer merged. A later layer's
+    # entry replaces an earlier one with the same name.
+    layer = ops.pebble.Layer(
+        """
+services:
+  svc:
+    override: replace
+    command: echo
+    foo: wl
+foos:
+  wl: {override: replace, user: alice}
+  wl2: {override: replace, user: bob}
+"""
+    )
+    other = ops.pebble.Layer(
+        """
+foos:
+  wl: {override: replace, user: carol}
+"""
+    )
+    container = Container('foo', can_connect=True, layers={'base': layer, 'other': other})
+    ctx = Context(PlanReaderCharm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    ctx.run(ctx.on.pebble_ready(container), State(containers={container}))
+    assert PlanReaderCharm.plan == {
+        'services': {'svc': {'override': 'replace', 'command': 'echo', 'foo': 'wl'}},
+        'foos': {
+            'wl': {'override': 'replace', 'user': 'carol'},
+            'wl2': {'override': 'replace', 'user': 'bob'},
+        },
+    }
+    assert container.plan.to_dict() == PlanReaderCharm.plan
 
 
 class ZeroThresholdCharm(ops.CharmBase):

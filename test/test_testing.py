@@ -4487,6 +4487,54 @@ class TestTestingPebbleClient:
             == client.get_plan().to_yaml()
         )
 
+    def test_add_layer_keeps_unknown_fields(self, client: _TestingPebbleClient):
+        # Pebble fields that aren't modelled are kept in the stored layer when
+        # another layer is combined into it. A made-up section in only the
+        # starting layer is kept as it is. One in both layers is merged by entry:
+        # an entry in the combined layer replaces the one with the same name, and
+        # the rest are kept.
+        client.add_layer(
+            'base',
+            yaml.safe_load("""
+services:
+  foo:
+    override: replace
+    command: echo foo
+    foo: wl1
+    keep: 1
+foos:
+  wl1: {override: replace, user: alice}
+  wl2: {override: replace, user: bob}
+made-up:
+  kept: {value: 1}
+  replaced: {value: 2}
+"""),
+        )
+        client.add_layer(
+            'base',
+            yaml.safe_load("""
+services:
+  foo:
+    override: merge
+    foo: wl2
+made-up:
+  replaced: {value: 3}
+"""),
+            combine=True,
+        )
+        layer = client._layers['base'].to_dict()
+        assert layer['services']['foo'] == {  # type: ignore
+            'override': 'replace',
+            'command': 'echo foo',
+            'foo': 'wl2',
+            'keep': 1,
+        }
+        assert layer['foos'] == {  # type: ignore
+            'wl1': {'override': 'replace', 'user': 'alice'},
+            'wl2': {'override': 'replace', 'user': 'bob'},
+        }
+        assert layer['made-up'] == {'kept': {'value': 1}, 'replaced': {'value': 3}}  # type: ignore
+
     def test_add_layer_not_combined(self, client: _TestingPebbleClient):
         plan = client.get_plan()
         assert isinstance(plan, pebble.Plan)
@@ -4921,6 +4969,26 @@ class TestTestingPebbleClient:
         # pebble service unknown says "No matching services" (but exits 0)
         infos = client.get_services(['unknown'])
         assert infos == []
+
+    def test_get_services_empty_names(self, client: _TestingPebbleClient):
+        client.add_layer(
+            'foo',
+            """\
+            summary: foo
+            services:
+              foo:
+                override: replace
+                summary: Foo
+                command: '/bin/echo foo'
+              bar:
+                override: replace
+                summary: Bar
+                command: '/bin/echo bar'
+            """,
+        )
+        # Pebble treats an empty list of names the same as no names.
+        infos = client.get_services([])
+        assert [info.name for info in infos] == ['bar', 'foo']
 
     def test_invalid_start_service(self, client: _TestingPebbleClient):
         with pytest.raises(pebble.APIError):
@@ -7171,6 +7239,16 @@ class PebbleNoticesMixin:
         notices = client.get_notices(types=[pebble.NoticeType.CHANGE_UPDATE], keys=[key])
         assert notices == []
 
+    def test_get_notices_empty_filters(self, client: PebbleClientType):
+        key1 = 'example.com/' + os.urandom(16).hex()
+        key2 = 'example.com/' + os.urandom(16).hex()
+        client.notify(pebble.NoticeType.CUSTOM, key1)
+        client.notify(pebble.NoticeType.CUSTOM, key2)
+
+        # An empty filter is the same as no filter, not a filter that matches nothing.
+        for notices in (client.get_notices(types=[]), client.get_notices(keys=[])):
+            assert {key1, key2} <= {notice.key for notice in notices}
+
 
 class TestNotices(PebbleNoticesMixin):
     @pytest.fixture
@@ -7284,6 +7362,12 @@ class TestChecks:
         assert chk3.startup == pebble.CheckStartup.DISABLED
         assert chk3.failures == 0
         assert chk3.status == pebble.CheckStatus.INACTIVE
+
+    def test_get_checks_empty_names(self, request: pytest.FixtureRequest):
+        container = self._container_with_layer(request)
+        # Pebble treats an empty list of names the same as no names.
+        checks = container.pebble.get_checks(names=[])
+        assert sorted(check.name for check in checks) == ['chk1', 'chk2', 'chk3']
 
     def test_start_checks(self, request: pytest.FixtureRequest):
         container = self._container_with_layer(request)

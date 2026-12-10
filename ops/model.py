@@ -500,6 +500,10 @@ class Application:
     ) -> Secret:
         """Create a :class:`Secret` owned by this application.
 
+        Every unit of the application can read the secret without a grant, but
+        only the leader unit can call this method or change the secret (for
+        example, add a revision, grant or revoke access, or remove it).
+
         .. jujuadded:: 3.0
 
         Args:
@@ -704,6 +708,9 @@ class Unit:
         rotate: SecretRotate | None = None,
     ) -> Secret:
         """Create a :class:`Secret` owned by this unit.
+
+        Only this unit can change the secret. Other units, including other
+        units of this application, can read it only if it's granted to them.
 
         See :meth:`Application.add_secret` for parameter details.
 
@@ -2703,11 +2710,27 @@ class Container:
         self._pebble.autostart_services()
 
     def replan(self) -> None:
-        """Replan all services: restart changed services and start startup-enabled services."""
+        """Replan all services: restart changed services and start startup-enabled services.
+
+        A service has changed if its definition in the plan is different from
+        what the service was last started with. Files that the service reads
+        aren't part of the plan. After pushing a new configuration file without
+        changing the layer, call :meth:`restart` instead.
+
+        Services marked ``startup: enabled`` that aren't running are started.
+        """
         self._pebble.replan_services()
 
     def start(self, *service_names: str) -> None:
-        """Start given service(s) by name."""
+        """Start given service(s) by name.
+
+        Starting a service that's already running does nothing and doesn't
+        raise an error, so changes to its definition or to files it reads
+        stay pending. Pebble still records the service's current definition
+        in the plan as the one it's running, so a later :meth:`replan`
+        won't restart it either. Use :meth:`restart` to apply the pending
+        changes to a running service.
+        """
         if not service_names:
             raise TypeError('start expected at least 1 argument, got 0')
 
@@ -2717,7 +2740,9 @@ class Container:
         """Restart the given service(s) by name.
 
         Listed running services will be stopped and restarted, and listed stopped
-        services will be started.
+        services will be started. The services start with their current
+        definition in the plan and read their files again, so use this after
+        pushing a configuration file that a running service reads.
         """
         if not service_names:
             raise TypeError('restart expected at least 1 argument, got 0')
@@ -3076,11 +3101,12 @@ class Container:
     ) -> None:
         """Recursively pull a remote path or files to the local system.
 
-        Regular files and directories are copied, and symbolic links are followed. Device files,
-        etc. are skipped.  Pulling is attempted to completion even if errors occur during the
-        process.  All errors are collected incrementally. After copying has completed, if any
-        errors occurred, a single :class:`MultiPushPullError` is raised containing details for each
-        error.
+        Regular files, directories, and symbolic links to files are copied. Symbolic links to
+        directories found within a directory, dangling links, device files, and so on are
+        skipped. A dangling link named in ``source_path`` is an error.  Pulling is attempted to
+        completion even if errors occur during the process.  All errors are collected
+        incrementally. After copying has completed, if any errors occurred, a single
+        :class:`MultiPushPullError` is raised containing details for each error.
 
         Assuming the following files exist remotely:
 
@@ -3131,6 +3157,7 @@ class Container:
 
         errors: list[tuple[str, Exception]] = []
         for source_path in source_paths:
+            skipped_links = 0
             try:
                 for info in Container._list_recursive(self.list_files, source_path):
                     dstpath = self._build_destpath(info.path, source_path, dest_dir)
@@ -3139,6 +3166,27 @@ class Container:
                         if info.type is pebble.FileType.DIRECTORY:
                             dstpath.mkdir(parents=True, exist_ok=True)
                             continue
+                        if info.type is pebble.FileType.SYMLINK:
+                            # Pebble lists a link as a link, and can't pull one to a
+                            # directory, so check what it points to.
+                            try:
+                                target = self.list_files(info.path, itself=True)[0]
+                            except pebble.APIError as err:
+                                if err.code != 404:
+                                    raise
+                                logger.debug(
+                                    'skipped dangling symlink in Container.pull_path: %s',
+                                    info.path,
+                                )
+                                skipped_links += 1
+                                continue
+                            if target.type is pebble.FileType.DIRECTORY:
+                                logger.debug(
+                                    'skipped symlink to a directory in Container.pull_path: %s',
+                                    info.path,
+                                )
+                                skipped_links += 1
+                                continue
                         dstpath.parent.mkdir(parents=True, exist_ok=True)
                         with self.pull(info.path, encoding=None) as src:
                             with dstpath.open(mode='wb') as dst:
@@ -3147,6 +3195,12 @@ class Container:
                         errors.append((info.path, err))
             except (OSError, pebble.Error) as err:
                 errors.append((str(source_path), err))
+            if skipped_links:
+                logger.info(
+                    'Container.pull_path skipped %d symbolic link(s) under %s',
+                    skipped_links,
+                    source_path,
+                )
         if errors:
             raise MultiPushPullError('failed to pull one or more files', errors)
 
@@ -3607,7 +3661,9 @@ class SecretNotFoundError(ModelError):
     """Raised when the specified secret does not exist."""
 
 
-_ACTION_RESULT_KEY_REGEX = re.compile(r'^[a-z0-9](([a-z0-9-.]+)?[a-z0-9])?$')
+# Juju checks each dot-separated part of an action result key against this,
+# so an empty part (from a doubled, leading or trailing dot) is invalid.
+_ACTION_RESULT_KEY_SEGMENT_REGEX = re.compile(r'[a-z0-9](?:[a-z0-9-]*[a-z0-9])?')
 
 
 def _format_action_result_dict(
@@ -3650,10 +3706,13 @@ def _format_action_result_dict(
             # technically a type error, but for consistency with the
             # other exceptions raised on key validation...
             raise ValueError(f'invalid key {key!r}; must be a string')
-        if not _ACTION_RESULT_KEY_REGEX.match(key):
-            raise ValueError(
-                f"key {key!r} is invalid: must be similar to 'key', 'some-key2', or 'some.key'"
-            )
+        for part in key.split('.'):
+            if not _ACTION_RESULT_KEY_SEGMENT_REGEX.fullmatch(part):
+                raise ValueError(
+                    f'key {key!r} is invalid: part {part!r} must start and end with a '
+                    'lowercase letter or digit, and contain only lowercase letters, '
+                    "digits, and hyphens (similar to 'key' or 'some-key2')"
+                )
 
         if parent_key:
             key = f'{parent_key}.{key}'

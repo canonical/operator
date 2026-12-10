@@ -411,7 +411,9 @@ class Secret:
         object.__setattr__(self, 'expire', expire)
         object.__setattr__(self, 'rotate', rotate)
         object.__setattr__(self, '_tracked_revision', 1)
-        object.__setattr__(self, '_latest_revision', 1)
+        # Different latest content means there is a newer revision than the tracked one.
+        has_newer = latest_content is not None and dict(latest_content) != dict(tracked_content)
+        object.__setattr__(self, '_latest_revision', 2 if has_newer else 1)
 
     def __hash__(self) -> int:
         return hash(self.id)
@@ -451,10 +453,12 @@ class Secret:
         description: str | None = None,
         expire: datetime.datetime | None = None,
         rotate: SecretRotate | None = None,
+        new_revision: bool = False,
     ):
-        """Update the metadata."""
+        """Update the metadata, and the content if a new revision is being created."""
         # bypass frozen dataclass
-        object.__setattr__(self, '_latest_revision', self._latest_revision + 1)
+        if new_revision:
+            object.__setattr__(self, '_latest_revision', self._latest_revision + 1)
         if content:
             object.__setattr__(self, 'latest_content', content)
         if label:
@@ -659,6 +663,18 @@ def _next_relation_id(*, update: bool = True):
     return cur
 
 
+# Unit databags no longer default to these keys: they're overlaid when the
+# charm reads a databag (see ``RelationBase``). The constant stays because
+# pytest-interface-tester imports it to strip the Juju-managed keys before
+# checking a databag, and only uses the key names.
+_DEFAULT_IP = '192.0.2.0'
+_DEFAULT_JUJU_DATABAG: dict[str, str] = {
+    'egress-subnets': _DEFAULT_IP,
+    'ingress-address': _DEFAULT_IP,
+    'private-address': _DEFAULT_IP,
+}
+
+
 # Unlike the other state classes in this module, ``RelationBase`` (and its
 # subclasses) still uses the dataclass-generated ``__init__``. This means the
 # init signature and the attribute type are the same annotation, so we can't
@@ -674,9 +690,21 @@ class RelationBase:
     `endpoint`. The `interface` will be derived from the charm's metadata. When
     fully defaulted, there are no remote units, the remote application is
     called ``remote``, only has a single unit ``remote/0``, and nobody has
-    written any data to the databags yet (other than the keys that Juju adds to
-    all databags). That is typically the state of a relation when the first unit
-    joins it.
+    written any relation data yet. That is typically the state of a
+    relation when the first unit joins it.
+
+    Juju writes ``ingress-address`` and ``egress-subnets`` (and on Juju 3,
+    ``private-address``) to each unit's relation data when the unit joins the
+    relation. These keys aren't in the state unless the test or the charm puts
+    them there, but when the charm reads a unit's data, Scenario adds any that
+    are missing. This unit's values come from the :class:`Network` for the
+    endpoint, and other units get distinct made-up addresses. To give a unit a
+    specific address, set the key in that unit's data. On Juju 4, Scenario
+    ignores the charm's changes to ``ingress-address`` and ``egress-subnets`` in
+    its own unit data, as Juju does.
+
+    For the details, including where Scenario differs from Juju, see
+    :ref:`manage-relations-unit-addresses`.
     """
 
     endpoint: str
@@ -695,10 +723,12 @@ class RelationBase:
     local_app_data: RawDataBagContents = dataclasses.field(default_factory=dict[str, str])
     """This application's databag for this relation."""
 
-    local_unit_data: RawDataBagContents = dataclasses.field(
-        default_factory=lambda: _DEFAULT_JUJU_DATABAG.copy(),
-    )
-    """This unit's databag for this relation."""
+    local_unit_data: RawDataBagContents = dataclasses.field(default_factory=dict[str, str])
+    """This unit's data for this relation.
+
+    The keys that Juju writes to this unit's data aren't included unless you add
+    them. See :class:`RelationBase` for how the charm sees them.
+    """
 
     @property
     def relation_id(self) -> NoReturn:
@@ -758,14 +788,6 @@ class RelationBase:
                 )
 
 
-_DEFAULT_IP = '192.0.2.0'
-_DEFAULT_JUJU_DATABAG: dict[str, str] = {
-    'egress-subnets': _DEFAULT_IP,
-    'ingress-address': _DEFAULT_IP,
-    'private-address': _DEFAULT_IP,
-}
-
-
 @dataclasses.dataclass(frozen=True, kw_only=True)
 class Relation(RelationBase):
     """A relation between the charm and another application."""
@@ -780,9 +802,13 @@ class Relation(RelationBase):
     remote_app_data: RawDataBagContents = dataclasses.field(default_factory=dict[str, str])
     """The current content of the application databag."""
     remote_units_data: Mapping[UnitID, RawDataBagContents] = dataclasses.field(
-        default_factory=lambda: {0: _DEFAULT_JUJU_DATABAG.copy()},  # dedup
+        default_factory=lambda: {0: {}},
     )
-    """The current content of the databag for each unit in the relation."""
+    """The current content of the databag for each unit in the relation.
+
+    The keys that Juju writes to the databag aren't included unless you add
+    them. See :class:`RelationBase` for how the charm sees them.
+    """
 
     remote_model_uuid: str | None = None
     """The remote model's UUID; uses the main model's UUID if not specified."""
@@ -819,10 +845,12 @@ class SubordinateRelation(RelationBase):
 
     remote_app_data: RawDataBagContents = dataclasses.field(default_factory=dict[str, str])
     """The current content of the remote application databag."""
-    remote_unit_data: RawDataBagContents = dataclasses.field(
-        default_factory=lambda: _DEFAULT_JUJU_DATABAG.copy(),
-    )
-    """The current content of the remote unit databag."""
+    remote_unit_data: RawDataBagContents = dataclasses.field(default_factory=dict[str, str])
+    """The current content of the remote unit databag.
+
+    The keys that Juju writes to the databag aren't included unless you add
+    them. See :class:`RelationBase` for how the charm sees them.
+    """
 
     remote_app_name: str = 'remote'
     """The name of the remote application that *this unit* is attached to."""
@@ -872,6 +900,9 @@ class PeerRelation(RelationBase):
     Note that this does not include data for the unit being tested. Data for
     that unit must be added to :attr:`RelationBase.local_unit_data`. To control
     which unit is being tested, pass ``unit_id`` to the :class:`Context`.
+
+    The keys that Juju writes to the databag aren't included unless you add
+    them. See :class:`RelationBase` for how the charm sees them.
     """
     # Consistency checks will validate that *this unit*'s ID is not in here.
 
@@ -1399,6 +1430,8 @@ class Container:
             plan.checks[name] = combined.checks[name]
         for name in sorted(combined.log_targets.keys()):
             plan.log_targets[name] = combined.log_targets[name]
+        # Pebble sections that ops doesn't model, such as workloads.
+        pebble_layers.merge_unknown_sections(plan._unknown_fields, combined._unknown_fields)
         return plan
 
     @property
@@ -1663,7 +1696,11 @@ class StoredState:
 
     @property
     def _handle_path(self):
-        return f'{self.owner_path or ""}/{self._data_type_name}[{self.name}]'
+        # Match ops.Handle.path: a Framework-owned object has no parent
+        # prefix at all, rather than an empty one.
+        if self.owner_path:
+            return f'{self.owner_path}/{self._data_type_name}[{self.name}]'
+        return f'{self._data_type_name}[{self.name}]'
 
     def __hash__(self) -> int:
         return hash(self._handle_path)
@@ -2349,14 +2386,14 @@ class _CharmSpec(Generic[_CharmTypeCo]):
         return meta, config, actions
 
     @staticmethod
-    def autoload(charm_type: type[CharmType]) -> _CharmSpec[CharmType]:
-        """Construct a ``_CharmSpec`` object by looking up the metadata from the charm's repo root.
+    def _load_metadata_or_legacy(
+        charm_root: pathlib.Path,
+    ) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None]:
+        """Load metadata from ``charmcraft.yaml``, or from the legacy files if it has none.
 
-        Will attempt to load the metadata off the ``charmcraft.yaml`` file
+        Raises:
+            MetadataNotFoundError: if neither has any metadata.
         """
-        charm_source_path = pathlib.Path(inspect.getfile(charm_type))
-        charm_root = charm_source_path.parent.parent
-
         # attempt to load metadata from unified charmcraft.yaml
         meta, config, actions = _CharmSpec._load_metadata(charm_root)
 
@@ -2371,7 +2408,17 @@ class _CharmSpec(Generic[_CharmTypeCo]):
                 f'expected to contain at least a `charmcraft.yaml` file '
                 f"(or a `metadata.yaml` file if it's an old charm).",
             )
+        return meta, config, actions
 
+    @staticmethod
+    def autoload(charm_type: type[CharmType]) -> _CharmSpec[CharmType]:
+        """Construct a ``_CharmSpec`` object by looking up the metadata from the charm's repo root.
+
+        Will attempt to load the metadata off the ``charmcraft.yaml`` file
+        """
+        charm_source_path = pathlib.Path(inspect.getfile(charm_type))
+        charm_root = charm_source_path.parent.parent
+        meta, config, actions = _CharmSpec._load_metadata_or_legacy(charm_root)
         return _CharmSpec(
             charm_type=charm_type,
             meta=meta,
@@ -2739,10 +2786,17 @@ class Event:
                     'app_name': remote_app,
                 },
             )
-            if not self.name.endswith(('_created', '_broken')):
+            if (
+                not self.name.endswith(('_created', '_broken'))
+                and self._relation_remote_unit_id is not None
+            ):
                 snapshot_data['unit_name'] = f'{remote_app}/{self._relation_remote_unit_id}'
             if self.name.endswith('_departed'):
-                snapshot_data['departing_unit'] = f'{remote_app}/{self._relation_departed_unit_id}'
+                departing_unit_id = self._relation_departed_unit_id
+                if departing_unit_id is None:
+                    departing_unit_id = self._relation_remote_unit_id
+                if departing_unit_id is not None:
+                    snapshot_data['departing_unit'] = f'{remote_app}/{departing_unit_id}'
 
         elif self._is_storage_event:
             # Enforced by the consistency checker, but for type checkers:
@@ -2819,7 +2873,9 @@ class _Action:
     _: dataclasses.KW_ONLY
 
     params: Mapping[str, AnyJson] = dataclasses.field(default_factory=dict[str, AnyJson])
-    """Parameter values passed to the action."""
+    """Parameter values passed to the action.
+
+    Parameters that aren't passed get their default from the action's metadata, as in Juju."""
 
     id: str = dataclasses.field(default_factory=_next_action_id)
     """Juju action ID.
