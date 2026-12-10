@@ -170,7 +170,7 @@ How you start, stop, and signal the workload depends on how the package runs it:
 - **snap services** — use `start`, `stop`, and `restart` methods of the {external+charmlibs:ref}`charmlibs-snap <charmlibs-snap>` library.
 - **A process you launch directly** — useful for prototyping. Use `subprocess.run` to start the daemon. The charm process is short-lived, so the command you run should return immediately and have a daemonized process. Send signals with `os.kill` (such as `SIGTERM` to stop and `SIGUSR1` to reload config). Read the workload's man page for the signals it supports. For production, prefer packaging the workload as a snap (or deb) so that the system supervises it.
 
-For example, signalling a directly-launched process to reload its config:
+For example, signaling a directly-launched process to reload its config:
 
 ```python
 import os

@@ -3,7 +3,7 @@
 
 The charming community has developed two approaches to writing robust, stateless charms: "holistic" and "delta".
 
-- Holistic charms reconcile towards a goal state on every event.
+- Holistic charms reconcile toward a goal state on every event.
 - Delta charms handle each Juju event individually.
 
 ```{tip}
@@ -14,7 +14,7 @@ We recommend the holistic approach for most charms. Holistic charms are easier t
 ## Handling events holistically
 
 A typical holistic charm subscribes the same observer method, often called `_reconcile`, to all interesting Juju events.
-The event payload is ignored, and reconciliation progresses towards a defined goal state: typically a functional workload configured appropriately and able to interact with the related applications.
+The event payload is ignored, and reconciliation progresses toward a defined goal state: typically a functional workload configured appropriately and able to interact with the related applications.
 
 This implies that a holistic charm has to fetch all the state it needs: the state of the current unit, and any workload state.
 The observer then "rewrites the world": updates all the Juju state it needs to, overwrites the workload configuration, and instructs the workload to reload its configuration.
@@ -45,7 +45,7 @@ The `config-changed` event doesn't tell the charm which configuration keys have 
 The `relation-changed` event doesn't tell the charm how the relation data has changed.
 
 In addition, the charm may receive an event like `config-changed` before it's ready to handle it, for example, if the container is not yet ready.
-In such cases, a delta charm may defer the event, effectively storing a small amount of state, or have both `config-changed` and `pebble-ready` check if everything is ready and then run the common code, which is the first step towards a holistic approach.
+In such cases, a delta charm may defer the event, effectively storing a small amount of state, or have both `config-changed` and `pebble-ready` check if everything is ready and then run the common code, which is the first step toward a holistic approach.
 
 The holistic approach side-steps this disparity and applies a single code path, `_reconcile`, to all events of interest.
 The code path reads all state it needs to perform computation, and updates all writable state.
@@ -80,7 +80,7 @@ self.bar_provider.update_some_relation_field(foo_value)
 Well-written charms include helper methods or classes for the workload and use charm libraries to read and write environment state on relations.
 
 You may notice that the role of a complex charm is to cross-connect configuration, workload and libraries.
-In fact, complex charms often use many charm libraries, moving the emphasis towards shovelling data from a set of charm libraries to other charm libraries.
+In fact, complex charms often use many charm libraries, moving the emphasis toward shoveling data from a set of charm libraries to other charm libraries.
 
 The rest of the charm is mostly scaffolding:
 
@@ -130,7 +130,7 @@ def _reconcile(self, _: ops.EventBase):
 
 ### Expert reconcilers
 
-Reconciliation happens towards a certain goal state.
+Reconciliation happens toward a certain goal state.
 For many charms, and for most of the charm's lifecycle, the goal state is the same: a running workload with correct configuration.
 Rarely, the goal state may change:
 
@@ -216,7 +216,7 @@ A good rule of thumb is this: if you're starting to use `defer` in various place
 Start new charms with a reconciler.
 Complex workloads are more robust with the reconciler pattern, especially in mature, feature-rich charms that use several charm libraries.
 
-A delta charm can still work well for a simple workload if the workload's behaviour maps directly onto Juju events.
+A delta charm can still work well for a simple workload if the workload's behavior maps directly onto Juju events.
 
 ### Dedicated handlers for specific Juju events
 
@@ -247,7 +247,7 @@ In a charm following the reconciler pattern, the `_reconcile` method is attached
 - the `upgrade-charm` event
 - the `update-status` event
 
-Consider relations: if a charm declares a relation, it's natural to expect that this unit's behaviour or the remote app behaviour depends on the databag content of the relation.
+Consider relations: if a charm declares a relation, it's natural to expect that this unit's behavior or the remote app behavior depends on the databag content of the relation.
 Therefore, the reconcile method has to read the relation data to apply the latest data, or overwrite its own databag with the latest computed data.
 Thus, the reconciler loop ought to run for every event on this relation.
 Following the same logic, the reconciler loop ought to run for every configuration, storage, and container event.

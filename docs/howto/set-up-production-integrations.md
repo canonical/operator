@@ -9,7 +9,7 @@ myst:
 
 See first: {ref}`charm-maturity`
 
-A production-ready charm should fit into the Juju ecosystem, integrating with other applications. Therefore, it needs to be compatible with other charms. This guide summarises the integrations that production charms often need to support.
+A production-ready charm should fit into the Juju ecosystem, integrating with other applications. Therefore, it needs to be compatible with other charms. This guide summarizes the integrations that production charms often need to support.
 
 These integrations are not mandatory for your charm to work. You need to decide which ones to use based on your charm's workload.
 

@@ -29,16 +29,16 @@ This is a mature, production framework used by thousands of charms. Changes requ
 - **Document** all breaking changes in commit messages
 - **Always** preserve existing behavior unless fixing a bug
 
-### Test Organisation
+### Test Organization
 - Tests for `ops/main.py` go in `test/test_main.py`
 - Large test suites may get their own file: `test/test_main_foo.py`
 - Scenario tests have a different structure - follow existing patterns
 
 ### Harness and Scenario
 - Harness (`ops/_private/harness.py`) is in maintenance mode: only change it for security fixes, significant bugs, or code it shares with Scenario
-- If Harness differs from Juju or Pebble in a way that breaks a real charm's tests, open an issue naming the charm before opening a PR; a PR that only changes Harness behaviour and has no such issue will be closed
+- If Harness differs from Juju or Pebble in a way that breaks a real charm's tests, open an issue naming the charm before opening a PR; a PR that only changes Harness behavior and has no such issue will be closed
 - A fix to code shared with Scenario may also change Harness; don't split it out to keep Harness unchanged
-- When changing how Scenario or Harness simulates Juju or Pebble, cite the real behaviour in the PR description: a permalink to the Juju or Pebble source at a specific commit, or output from a real controller or Pebble server, or ideally both
+- When changing how Scenario or Harness simulates Juju or Pebble, cite the real behavior in the PR description: a permalink to the Juju or Pebble source at a specific commit, or output from a real controller or Pebble server, or ideally both
 
 ## When Making Changes
 
@@ -116,7 +116,7 @@ def my_function(param: str, count: int = 1) -> list[str]:
 - Be **concise**: No long introductions, get to the point
 - Use short sentences and simple phrasing
 - Be consistent with choice of words
-- Avoid words or phrases specific to US or UK English where possible, and use British English otherwise
+- Avoid words or phrases specific to US or UK English where possible, and use US English and US spellings otherwise
 - State conditions **positively**: What should happen, not what shouldn't
 - Spell out abbreviations and avoid Latin: "for example" not "e.g."
 - Use **sentence case** for headings
