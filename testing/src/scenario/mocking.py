@@ -1135,6 +1135,9 @@ class _MockPebbleClient(_TestingPebbleClient):
         object.__setattr__(self._container, 'check_infos', frozenset(infos))
 
     def replan_services(self, timeout: float = 30.0, delay: float = 0.1):
+        # Harness sets up the checks before it checks the connection, so check it
+        # first to leave the state alone when Pebble can't be reached.
+        self._check_connection()
         # A service declared to fail makes the replan raise after the checks
         # have been set up, and Pebble keeps those checks, so record them anyway.
         try:
