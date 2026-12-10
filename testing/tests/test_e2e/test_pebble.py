@@ -1652,6 +1652,23 @@ def test_service_fails_replan_still_records_checks():
     assert {info.name for info in state_out.get_container('foo').check_infos} == {'chk'}
 
 
+def test_replan_does_not_record_checks_when_container_cannot_connect():
+    layer = ops.pebble.Layer({
+        'services': {
+            'svc': {'override': 'replace', 'command': '/bin/true', 'startup': 'enabled'},
+        },
+        'checks': {'chk': {'override': 'replace', 'exec': {'command': 'true'}}},
+    })
+    container = Container('foo', can_connect=False, layers={'base': layer})
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        with pytest.raises(ops.pebble.ConnectionError):
+            workload.replan()
+        state_out = mgr.run()
+    assert not state_out.get_container('foo').check_infos
+
+
 def _two_service_layer() -> ops.pebble.Layer:
     return ops.pebble.Layer({
         'services': {
