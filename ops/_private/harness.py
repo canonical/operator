@@ -3321,7 +3321,7 @@ class _TestingPebbleClient:
         if isinstance(services, str):
             raise TypeError(f'stop_services should take a list of names, not just "{services}"')
         if not services:
-            raise self._api_error(400, 'must specify services for start action')
+            raise self._api_error(400, 'must specify services for stop action')
 
         self._check_connection()
 
@@ -3343,7 +3343,7 @@ class _TestingPebbleClient:
         if isinstance(services, str):
             raise TypeError(f'restart_services should take a list of names, not just "{services}"')
         if not services:
-            raise self._api_error(400, 'must specify services for start action')
+            raise self._api_error(400, 'must specify services for restart action')
 
         self._check_connection()
 
@@ -3588,7 +3588,9 @@ class _TestingPebbleClient:
         if pattern is not None:
             files = [file for file in files if fnmatch.fnmatch(file.name, pattern)]
 
-        file_infos = [Container._build_fileinfo(file) for file in files]
+        # Like Pebble, report what a link points to when the path itself is listed, but
+        # keep the SYMLINK type for links listed inside a directory.
+        file_infos = [Container._build_fileinfo(file, follow_symlinks=itself) for file in files]
         for file_info in file_infos:
             rel_path = os.path.relpath(file_info.path, start=self._root)
             rel_path = '/' if rel_path == '.' else '/' + rel_path

@@ -500,6 +500,10 @@ class Application:
     ) -> Secret:
         """Create a :class:`Secret` owned by this application.
 
+        Every unit of the application can read the secret without a grant, but
+        only the leader unit can call this method or change the secret (for
+        example, add a revision, grant or revoke access, or remove it).
+
         .. jujuadded:: 3.0
 
         Args:
@@ -704,6 +708,9 @@ class Unit:
         rotate: SecretRotate | None = None,
     ) -> Secret:
         """Create a :class:`Secret` owned by this unit.
+
+        Only this unit can change the secret. Other units, including other
+        units of this application, can read it only if it's granted to them.
 
         See :meth:`Application.add_secret` for parameter details.
 
@@ -3094,11 +3101,12 @@ class Container:
     ) -> None:
         """Recursively pull a remote path or files to the local system.
 
-        Regular files and directories are copied, and symbolic links are followed. Device files,
-        etc. are skipped.  Pulling is attempted to completion even if errors occur during the
-        process.  All errors are collected incrementally. After copying has completed, if any
-        errors occurred, a single :class:`MultiPushPullError` is raised containing details for each
-        error.
+        Regular files, directories, and symbolic links to files are copied. Symbolic links to
+        directories found within a directory, dangling links, device files, and so on are
+        skipped. A dangling link named in ``source_path`` is an error.  Pulling is attempted to
+        completion even if errors occur during the process.  All errors are collected
+        incrementally. After copying has completed, if any errors occurred, a single
+        :class:`MultiPushPullError` is raised containing details for each error.
 
         Assuming the following files exist remotely:
 
@@ -3149,6 +3157,7 @@ class Container:
 
         errors: list[tuple[str, Exception]] = []
         for source_path in source_paths:
+            skipped_links = 0
             try:
                 for info in Container._list_recursive(self.list_files, source_path):
                     dstpath = self._build_destpath(info.path, source_path, dest_dir)
@@ -3157,6 +3166,27 @@ class Container:
                         if info.type is pebble.FileType.DIRECTORY:
                             dstpath.mkdir(parents=True, exist_ok=True)
                             continue
+                        if info.type is pebble.FileType.SYMLINK:
+                            # Pebble lists a link as a link, and can't pull one to a
+                            # directory, so check what it points to.
+                            try:
+                                target = self.list_files(info.path, itself=True)[0]
+                            except pebble.APIError as err:
+                                if err.code != 404:
+                                    raise
+                                logger.debug(
+                                    'skipped dangling symlink in Container.pull_path: %s',
+                                    info.path,
+                                )
+                                skipped_links += 1
+                                continue
+                            if target.type is pebble.FileType.DIRECTORY:
+                                logger.debug(
+                                    'skipped symlink to a directory in Container.pull_path: %s',
+                                    info.path,
+                                )
+                                skipped_links += 1
+                                continue
                         dstpath.parent.mkdir(parents=True, exist_ok=True)
                         with self.pull(info.path, encoding=None) as src:
                             with dstpath.open(mode='wb') as dst:
@@ -3165,6 +3195,12 @@ class Container:
                         errors.append((info.path, err))
             except (OSError, pebble.Error) as err:
                 errors.append((str(source_path), err))
+            if skipped_links:
+                logger.info(
+                    'Container.pull_path skipped %d symbolic link(s) under %s',
+                    skipped_links,
+                    source_path,
+                )
         if errors:
             raise MultiPushPullError('failed to pull one or more files', errors)
 

@@ -2014,6 +2014,8 @@ class ExecProcess(Generic[AnyStr]):
         cancel_stdin: Callable[[], None] | None,
         cancel_reader: int | None,
         threads: list[threading.Thread],
+        stdin_thread: threading.Thread | None = None,
+        output_errors: list[Exception] | None = None,
     ):
         self.stdin = stdin
         self.stdout = stdout
@@ -2029,6 +2031,8 @@ class ExecProcess(Generic[AnyStr]):
         self._cancel_stdin = cancel_stdin
         self._cancel_reader = cancel_reader
         self._threads = threads
+        self._stdin_thread = stdin_thread
+        self._output_errors = output_errors if output_errors is not None else []
         self._waited = False
 
     def __del__(self):
@@ -2045,6 +2049,13 @@ class ExecProcess(Generic[AnyStr]):
         Raises:
             ChangeError: if there was an error starting or running the process.
             ExecError: if the process exits with a non-zero exit code.
+            Exception: whatever writing to the ``stdout`` or ``stderr`` passed to
+                :meth:`Client.exec` raised. The process isn't stopped: it keeps
+                running, the rest of that output is discarded, and the exception
+                is raised once the process has finished, instead of
+                :class:`ExecError`. If another exception is raised instead,
+                for example :class:`ChangeError` or :class:`TimeoutError`, the
+                writer's exception is its ``__cause__``.
         """
         with self._client._start_span('pebble wait'):
             exit_code = self._wait()
@@ -2059,7 +2070,7 @@ class ExecProcess(Generic[AnyStr]):
             timeout += 1
         try:
             change = self._client.wait_change(self._change_id, timeout=timeout)
-        except BaseException:
+        except BaseException as e:
             # The wait failed or was interrupted, for example because the
             # change didn't finish before the client-side timeout above. The
             # I/O threads may still be blocked on their websockets, so tear
@@ -2068,6 +2079,8 @@ class ExecProcess(Generic[AnyStr]):
             # and at interpreter shutdown block the join of non-daemon
             # threads (#2556).
             self._teardown_after_error()
+            if self._output_errors and isinstance(e, Exception) and e.__cause__ is None:
+                e.__cause__ = self._output_errors[0]
             raise
 
         # If stdin reader thread is running, stop it
@@ -2075,9 +2088,13 @@ class ExecProcess(Generic[AnyStr]):
             self._cancel_stdin()
             self._cancel_stdin = None
 
-        # Wait for all threads to finish (e.g., message barrier sent)
+        # Wait for the output threads to finish (for example, message barrier sent).
         for thread in self._threads:
-            thread.join()
+            if thread is not self._stdin_thread:
+                thread.join()
+
+        if self._stdin_thread is not None:
+            self._join_stdin_thread()
 
         # If we opened a cancel_reader pipe, close the read side now (write
         # side was already closed by _cancel_stdin()). Clear it afterwards so
@@ -2094,12 +2111,31 @@ class ExecProcess(Generic[AnyStr]):
             self._stderr_ws.shutdown()
 
         if change.err:
+            if self._output_errors:
+                raise ChangeError(change.err, change) from self._output_errors[0]
             raise ChangeError(change.err, change)
+
+        if self._output_errors:
+            raise self._output_errors[0]
 
         exit_code = -1
         if change.tasks:
             exit_code = change.tasks[0].data.get('exit-code', -1)
         return exit_code
+
+    def _join_stdin_thread(self) -> None:
+        assert self._stdin_thread is not None
+        # The process has exited, so any stdin not sent yet isn't wanted. If
+        # the process exited without reading all of it, Pebble stops reading
+        # the websocket, and once the socket buffers are full the thread is
+        # blocked sending, so close the websocket to unblock it. The output
+        # threads have finished by now, so no output is lost.
+        if not self._stdin_thread.is_alive():
+            return
+        _force_close_websocket(self._stdio_ws)
+        self._stdin_thread.join(timeout=1.0)
+        if self._stdin_thread.is_alive():
+            logger.warning('exec stdin thread did not finish after the process exited')
 
     def _teardown_after_error(self) -> None:
         # If stdin reader thread is running, stop it.
@@ -2141,6 +2177,13 @@ class ExecProcess(Generic[AnyStr]):
             ChangeError: if there was an error starting or running the process.
             ExecError: if the process exits with a non-zero exit code.
             TypeError: if :meth:`Client.exec` was called with the ``stdout`` argument.
+            Exception: whatever writing to the ``stderr`` passed to
+                :meth:`Client.exec` raised. The process isn't stopped: it keeps
+                running, the rest of that output is discarded, and the exception
+                is raised once the process has finished, instead of
+                :class:`ExecError`. If another exception is raised instead,
+                for example :class:`ChangeError` or :class:`TimeoutError`, the
+                writer's exception is its ``__cause__``.
         """
         with self._client._start_span('pebble wait_output'):
             if self.stdout is None:
@@ -2235,8 +2278,32 @@ def _reader_to_websocket(
         logger.debug('exec stdin forwarder stopped: %s', e)
 
 
-def _websocket_to_writer(ws: _WebSocket, writer: _WebsocketWriter, encoding: str | None) -> None:
-    """Receive messages from websocket (until end signal) and write to writer."""
+def _websocket_to_writer(
+    ws: _WebSocket,
+    writer: _WebsocketWriter,
+    encoding: str | None,
+    errors: list[Exception] | None = None,
+) -> None:
+    """Receive messages from websocket (until end signal) and write to writer.
+
+    If writing raises, the exception is appended to *errors* and the rest of
+    the output is read and discarded: Pebble doesn't finish the exec until
+    all of the output has been sent.
+    """
+    failed = False
+
+    def write(chunk: str | bytes) -> None:
+        nonlocal failed
+        if failed:
+            return
+        try:
+            writer.write(chunk)
+        except Exception as e:
+            failed = True
+            if errors is None:
+                raise
+            errors.append(e)
+
     # A multi-byte character may be split across two websocket messages, so the
     # messages cannot be decoded independently. This runs in a thread, so a
     # decoding error would have nowhere to go, and would lose the rest of the output.
@@ -2269,15 +2336,17 @@ def _websocket_to_writer(ws: _WebSocket, writer: _WebsocketWriter, encoding: str
             # Received "end" command (EOF signal), stop thread
             break
 
+        if failed:
+            continue
         if decoder is not None:
             chunk = decoder.decode(chunk)
             if not chunk:
                 continue
-        writer.write(chunk)
+        write(chunk)
     if decoder is not None:
         tail = decoder.decode(b'', final=True)
         if tail:
-            writer.write(tail)
+            write(tail)
 
 
 class _WebsocketWriter(io.BufferedIOBase):
@@ -3640,6 +3709,8 @@ class Client:
             cancel_stdin: Callable[[], None] | None = None
             cancel_reader: int | None = None
             threads: list[threading.Thread] = []
+            stdin_thread: threading.Thread | None = None
+            output_errors: list[Exception] = []
 
             if stdin is not None:
                 if _has_fileno(stdin):
@@ -3654,8 +3725,10 @@ class Client:
 
                     cancel_stdin = _cancel_stdin
 
-                t = _start_thread(_reader_to_websocket, stdin, stdio_ws, encoding, cancel_reader)
-                threads.append(t)
+                stdin_thread = _start_thread(
+                    _reader_to_websocket, stdin, stdio_ws, encoding, cancel_reader
+                )
+                threads.append(stdin_thread)
                 process_stdin = None
             else:
                 process_stdin = _WebsocketWriter(stdio_ws)
@@ -3663,7 +3736,7 @@ class Client:
                     process_stdin = io.TextIOWrapper(process_stdin, encoding=encoding, newline='')  # type: ignore
 
             if stdout is not None:
-                t = _start_thread(_websocket_to_writer, stdio_ws, stdout, encoding)
+                t = _start_thread(_websocket_to_writer, stdio_ws, stdout, encoding, output_errors)
                 threads.append(t)
                 process_stdout = None
             else:
@@ -3681,7 +3754,9 @@ class Client:
             process_stderr = None
             if not combine_stderr:
                 if stderr is not None:
-                    t = _start_thread(_websocket_to_writer, stderr_ws, stderr, encoding)
+                    t = _start_thread(
+                        _websocket_to_writer, stderr_ws, stderr, encoding, output_errors
+                    )
                     threads.append(t)
                 else:
                     ws = typing.cast('_WebSocket', stderr_ws)
@@ -3709,6 +3784,8 @@ class Client:
                 cancel_stdin=cancel_stdin,
                 cancel_reader=cancel_reader,
                 threads=threads,
+                stdin_thread=stdin_thread,
+                output_errors=output_errors,
             )
             return process
 
@@ -4110,8 +4187,10 @@ class _MultipartParser:
         self._max_lookahead = max_lookahead
         self._max_boundary_length = max_boundary_length
 
+        # Unparsed data. While in a part body, data written to the body handler
+        # is removed, so a large body isn't held in memory.
         self._buf = bytearray()
-        self._pos = 0  # current position in buf
+        self._in_body = False  # whether buf starts inside a part body
         self._done = False  # whether we have found the terminal boundary and are done parsing
         self._header_terminator = b'\r\n\r\n'
 
@@ -4134,48 +4213,49 @@ class _MultipartParser:
         self._buf.extend(data)
 
         while True:
-            # seek to a boundary if we aren't already on one
+            if self._in_body:
+                # Parse the part body, which continues up to the next boundary.
+                i, _, self._done = _next_part_boundary(self._buf, self._marker)
+                if i != -1:
+                    # Part body is finished.
+                    self._handle_body(self._buf[:i], done=True)
+                    del self._buf[:i]
+                    self._in_body = False
+                    if self._done:
+                        return  # Terminal boundary reached.
+                    continue
+
+                # Write the data that can't be part of a boundary and drop it
+                # from the buffer.
+                safe_bound = len(self._buf) - self._max_boundary_length
+                if safe_bound > 0:
+                    self._handle_body(self._buf[:safe_bound])
+                    del self._buf[:safe_bound]
+                return  # Waiting for more data.
+
+            # Seek to a boundary.
             i, n, self._done = _next_part_boundary(self._buf, self._marker)
             if i == -1 or self._done:
                 return  # waiting for more data or terminal boundary reached
 
-            if self._pos == 0:
-                # parse the part header
-                if self._max_lookahead and len(self._buf) - self._pos > self._max_lookahead:
-                    raise ProtocolError('header terminator not found')
-                term_index = self._buf.find(self._header_terminator)
-                if term_index == -1:
-                    return  # waiting for more data
+            # Parse the part header.
+            if self._max_lookahead and len(self._buf) > self._max_lookahead:
+                raise ProtocolError('header terminator not found')
+            term_index = self._buf.find(self._header_terminator)
+            if term_index == -1:
+                return  # Waiting for more data.
 
-                start = i + n
-                # data includes the double CRLF at the end of the header.
-                end = term_index + len(self._header_terminator)
+            start = i + n
+            # Data includes the double CRLF at the end of the header.
+            end = term_index + len(self._header_terminator)
 
-                self._handle_header(self._buf[start:end])
-                self._pos = end
-            else:
-                # parse the part body
-                ii, _, self._done = _next_part_boundary(self._buf, self._marker, start=self._pos)
-                safe_bound = max(0, len(self._buf) - self._max_boundary_length)
-                if ii != -1:
-                    # part body is finished
-                    self._handle_body(self._buf[self._pos : ii], done=True)
-                    self._buf = self._buf[ii:]
-                    self._pos = 0
-                    if self._done:
-                        return  # terminal boundary reached
-                elif safe_bound > self._pos:
-                    # write partial body data
-                    partial_data = self._buf[self._pos : safe_bound]
-                    self._pos = safe_bound
-                    self._handle_body(partial_data)
-                    return  # waiting for more data
-                else:
-                    return  # waiting for more data
+            self._handle_header(self._buf[start:end])
+            del self._buf[:end]
+            self._in_body = True
 
 
-def _next_part_boundary(buf: bytearray, marker: bytes, start: int = 0) -> tuple[int, int, bool]:
-    """Returns the index of the next boundary marker in buf beginning at start.
+def _next_part_boundary(buf: bytearray, marker: bytes) -> tuple[int, int, bool]:
+    """Returns the index of the next boundary marker in buf.
 
     Returns:
         (index, length, is_terminal) or (-1, -1, False) if no boundary is found.
@@ -4184,25 +4264,24 @@ def _next_part_boundary(buf: bytearray, marker: bytes, start: int = 0) -> tuple[
     suffix = b'\r\n'
     terminal_midfix = b'--'
 
-    i = buf.find(prefix, start)
+    i = buf.find(prefix)
     if i == -1:
         return -1, -1, False
 
+    # Check the bytes after the prefix in place: slicing would copy the rest of
+    # buf on every call.
     pos = i + len(prefix)
     is_terminal = False
-    if buf[pos:].startswith(terminal_midfix):
+    if buf.startswith(terminal_midfix, pos):
         is_terminal = True
         pos += len(terminal_midfix)
 
     # Note: RFC 2046 notes optional "linear whitespace" (e.g. [ \t]) after the boundary pattern
     # and the optional "--" suffix.
-    tail = buf[pos:]
-    for c in tail:
-        if c not in b' \t':
-            break
+    while pos < len(buf) and buf[pos] in b' \t':
         pos += 1
 
-    if buf[pos:].startswith(suffix):
+    if buf.startswith(suffix, pos):
         pos += len(suffix)
         return i, pos - i, is_terminal
     return -1, -1, False
