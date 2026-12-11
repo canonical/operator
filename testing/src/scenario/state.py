@@ -1307,8 +1307,9 @@ class ServiceStart(Enum):
     :meth:`ops.Container.start`, :meth:`ops.Container.restart`,
     :meth:`ops.Container.replan`, and :meth:`ops.Container.autostart` all
     succeed for this service, because Pebble treats a start as successful once
-    the service has stayed up for one second. The exit shows up in the
-    service's status afterwards, which depends on
+    the service has stayed up for one second. The exit happens as soon as the
+    call returns, so the charm's next Pebble call in the same hook already
+    sees it in the service's status, which depends on
     :attr:`ServiceBehaviour.exit_code` and the service's ``on-success`` or
     ``on-failure`` policy. As in Pebble, ``start``, ``replan`` and
     ``autostart`` leave a service that's already running alone, so only
