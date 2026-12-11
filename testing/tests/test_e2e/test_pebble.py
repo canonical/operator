@@ -1360,3 +1360,24 @@ def test_no_warning_on_empty_container():
     assert not any(
         'mycontainer' in line.message and 'non-empty' in line.message for line in ctx.juju_log
     )
+
+
+@pytest.mark.parametrize('method', ['get_plan', 'exec'])
+def test_pebble_call_raises_connection_error_when_container_cannot_connect(method: str):
+    layer = ops.pebble.Layer({
+        'services': {'svc': {'override': 'replace', 'command': '/bin/true'}},
+    })
+    container = Container(
+        'foo',
+        can_connect=False,
+        layers={'base': layer},
+        execs={Exec(['ls'], stdout='x')},
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        with pytest.raises(ops.pebble.ConnectionError, match='can_connect=True'):
+            if method == 'get_plan':
+                workload.get_plan()
+            else:
+                workload.exec(['ls']).wait_output()
