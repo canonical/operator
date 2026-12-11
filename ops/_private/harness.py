@@ -3241,6 +3241,10 @@ class _TestingPebbleClient:
         return change
 
     def replan_services(self, timeout: float = 30.0, delay: float = 0.1):
+        self._replan_checks()
+        return self.autostart_services(timeout, delay)
+
+    def _replan_checks(self):
         for name, check in self._render_checks().items():
             if check.startup == pebble.CheckStartup.DISABLED:
                 continue
@@ -3259,7 +3263,6 @@ class _TestingPebbleClient:
                 self._check_infos[name] = info
             if not info.change_id:
                 self._new_perform_check(info)
-        return self.autostart_services(timeout, delay)
 
     def _new_service_change(self, kind: pebble.ChangeKind, services: list[str]) -> pebble.Change:
         now = datetime.datetime.now()
@@ -3485,7 +3488,16 @@ class _TestingPebbleClient:
                 startup = pebble.ServiceStartup.DISABLED
             else:
                 startup = pebble.ServiceStartup(service.startup)
-            info = pebble.ServiceInfo(name, startup=startup, current=pebble.ServiceStatus(status))
+            if isinstance(status, pebble.ServiceStatus):
+                current: pebble.ServiceStatus | str = status
+            else:
+                # Pebble reports some statuses, such as 'backoff', that have no
+                # ServiceStatus member, so keep those as the string.
+                try:
+                    current = pebble.ServiceStatus(status)
+                except ValueError:
+                    current = status
+            info = pebble.ServiceInfo(name, startup=startup, current=current)
             infos.append(info)
         return infos
 
