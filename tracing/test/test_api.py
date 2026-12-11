@@ -21,6 +21,8 @@ import ops
 import ops.testing
 import pytest
 
+from ops_tracing import _backend
+
 _pydantic = pytest.importorskip('pydantic')
 
 pytestmark = pytest.mark.filterwarnings('ignore::pydantic.PydanticDeprecatedSince20')
@@ -58,6 +60,27 @@ def test_http_tracing_destination(
     mock_destination.assert_called_with(url='http://tracing.example:4318/v1/traces', ca=None)
 
 
+@pytest.fixture
+def buffer_created(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(_backend, '_buffer_created', lambda: True)
+
+
+def test_destination_not_checked_by_unrelated_event(
+    sample_charm: type[ops.CharmBase],
+    mock_destination: Mock,
+    http_relation: ops.testing.Relation,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    get_destination = Mock()
+    monkeypatch.setattr(ops.tracing.Tracing, '_get_destination', get_destination)
+    ctx = ops.testing.Context(sample_charm)
+    state = ops.testing.State(relations={http_relation})
+    ctx.run(ctx.on.update_status(), state)
+    get_destination.assert_not_called()
+    mock_destination.assert_not_called()
+
+
+@pytest.mark.usefixtures('buffer_created')
 def test_destination_restored_by_unrelated_event(
     sample_charm: type[ops.CharmBase], mock_destination: Mock, http_relation: ops.testing.Relation
 ):
@@ -67,6 +90,7 @@ def test_destination_restored_by_unrelated_event(
     mock_destination.assert_called_with(url='http://tracing.example:4318/v1/traces', ca=None)
 
 
+@pytest.mark.usefixtures('buffer_created')
 def test_destination_check_on_commit_does_not_fail_the_hook(
     sample_charm: type[ops.CharmBase],
     mock_destination: Mock,

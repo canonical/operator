@@ -100,6 +100,8 @@ class Buffer:
     """Trace data ids buffered during this dispatch invocation."""
     observed = False
     """Marks that data from this dispatch invocation has been marked observed."""
+    created = False
+    """Marks that the buffer file was created in this dispatch invocation."""
     stored: int | None = None
     """Estimate of stored data size in bytes if known, or None if not yet known."""
 
@@ -113,6 +115,7 @@ class Buffer:
         mode = stat.S_IRUSR | stat.S_IWUSR
         try:
             os.close(os.open(self.path, os.O_CREAT | os.O_EXCL, mode))
+            self.created = True
         except FileExistsError:
             if stat.S_IMODE(self.path.stat().st_mode) != mode:
                 self.path.chmod(mode)

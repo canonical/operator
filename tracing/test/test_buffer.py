@@ -101,6 +101,12 @@ def test_eviction_frees_only_what_is_needed(
     assert buf.stored == 3 * 4096
 
 
+def test_created(tmp_path: pathlib.Path):
+    path = tmp_path / 'db'
+    assert Buffer(path).created
+    assert not Buffer(path).created
+
+
 def test_unreadable_buffer_is_recreated(tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture):
     path = tmp_path / 'db'
     garbage = b'this is not an sqlite database\n' * 100
@@ -109,6 +115,7 @@ def test_unreadable_buffer_is_recreated(tmp_path: pathlib.Path, caplog: pytest.L
     with caplog.at_level(logging.WARNING, logger='ops_tracing._buffer'):
         buf = Buffer(path)
 
+    assert buf.created
     assert buf.pushpop() is None
     assert 'Moving the unreadable trace buffer' in caplog.text
     assert (tmp_path / 'db.corrupt').read_bytes() == garbage

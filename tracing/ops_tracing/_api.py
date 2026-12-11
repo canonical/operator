@@ -21,6 +21,7 @@ import logging
 import opentelemetry.trace
 import ops
 
+from . import _backend
 from ._buffer import Destination
 from .vendor.charms.certificate_transfer_interface.v1.certificate_transfer import (
     CertificateTransferRequires,
@@ -133,7 +134,7 @@ class Tracing(ops.Object):
             ):
                 self.framework.observe(event, self._reconcile)
 
-            # The destination is stored in the buffer file, so is lost if that is discarded.
+            # The destination is stored in the buffer file, so is lost if that is recreated.
             self.framework.observe(self.framework.on.commit, self._on_commit)
 
             if ca_relation_name:
@@ -166,6 +167,10 @@ class Tracing(ops.Object):
         ops.tracing.set_destination(url=dst.url, ca=dst.ca)
 
     def _on_commit(self, event: ops.CommitEvent):
+        # The other observed events set the destination, so only a new buffer needs it
+        # restored, and checking on every dispatch would cost several hook commands.
+        if not _backend._buffer_created():
+            return
         try:
             self._reconcile(event)
         except ops.ModelError as e:
