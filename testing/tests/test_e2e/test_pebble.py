@@ -480,6 +480,53 @@ def test_exec_writer_error(stream: str, method: str, return_code: int):
         assert healthy.getvalue() == expected_healthy
 
 
+def _bytes_exec_state(return_code: int = 0) -> State:
+    return State(
+        containers={
+            Container(
+                name='foo',
+                can_connect=True,
+                execs={Exec(['foo'], stdout='café', stderr='err', return_code=return_code)},
+            )
+        }
+    )
+
+
+def test_exec_bytes_writers():
+    # With encoding=None, Pebble writes bytes to the stdout and stderr writers.
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), _bytes_exec_state()) as mgr:
+        container = mgr.charm.unit.get_container('foo')
+        stdout = io.BytesIO()
+        stderr = io.BytesIO()
+        proc = container.exec(['foo'], stdout=stdout, stderr=stderr, encoding=None)
+        proc.wait()
+        assert stdout.getvalue() == 'café'.encode()
+        assert stderr.getvalue() == b'err'
+
+
+def test_exec_bytes_wait_output():
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), _bytes_exec_state()) as mgr:
+        container = mgr.charm.unit.get_container('foo')
+        proc = container.exec(['foo'], encoding=None)
+        assert proc.stdin is not None
+        proc.stdin.write(b'input')
+        assert proc.wait_output() == ('café'.encode(), b'err')
+        assert ctx.exec_history['foo'][0].stdin == b'input'
+
+
+def test_exec_bytes_wait_output_error():
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), _bytes_exec_state(return_code=1)) as mgr:
+        container = mgr.charm.unit.get_container('foo')
+        proc = container.exec(['foo'], encoding=None)
+        with pytest.raises(ops.pebble.ExecError) as exc_info:  # type: ignore
+            proc.wait_output()
+        assert exc_info.value.stdout == 'café'.encode()  # type: ignore
+        assert exc_info.value.stderr == b'err'  # type: ignore
+
+
 def test_exec_writer_errors_preserve_first():
     # Real Pebble writes each stream in its own thread, so which error it raises when
     # both writers fail depends on timing. Failing stdout first is only what the mock does.
