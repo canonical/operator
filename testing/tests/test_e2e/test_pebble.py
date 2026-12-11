@@ -2658,6 +2658,7 @@ def _notice_state(
     behaviours: set[ServiceBehaviour],
     entry_point: str = 'start',
     services: tuple[str, ...] = ('myapp',),
+    running: tuple[str, ...] = (),
 ) -> tuple[Context[NotifyingStartCharm], State]:
     NotifyingStartCharm.seen = []
     NotifyingStartCharm.errors = []
@@ -2669,6 +2670,7 @@ def _notice_state(
         can_connect=True,
         layers={'layer1': NOTICE_LAYER},
         service_behaviours=frozenset(behaviours),
+        service_statuses={name: ops.pebble.ServiceStatus.ACTIVE for name in running},
     )
     return ctx, State(containers={container})
 
@@ -2690,6 +2692,25 @@ def test_service_notice_emitted_when_the_service_starts(entry_point: str):
     assert [notice.occurrences for notice in state_out.get_container('foo').notices] == [1]
 
 
+@pytest.mark.parametrize(
+    'entry_point, occurrences',
+    [('start', []), ('replan', []), ('autostart', []), ('restart', [1])],
+)
+def test_service_already_running_emits_only_when_restarted(
+    entry_point: str, occurrences: list[int]
+):
+    """Pebble leaves a running service alone, except for a restart."""
+    ctx, state = _notice_state(
+        behaviours={ServiceBehaviour('myapp', emits=[Notice('example.com/started')])},
+        entry_point=entry_point,
+        running=('myapp',),
+    )
+    state_out = ctx.run(ctx.on.config_changed(), state=state)
+    assert [notice.occurrences for notice in state_out.get_container('foo').notices] == (
+        occurrences
+    )
+
+
 def test_service_notice_carries_its_type_and_data():
     ctx, state = _notice_state(
         behaviours={
@@ -2709,8 +2730,10 @@ def test_service_notice_carries_its_type_and_data():
 
 def test_service_notice_repeats_rather_than_duplicating():
     """Starting a service twice gives one notice with two occurrences, as Pebble does."""
+    # A restart, because starting a service that's already running does nothing.
     ctx, state = _notice_state(
         behaviours={ServiceBehaviour('myapp', emits=[Notice('example.com/started')])},
+        entry_point='restart',
     )
     state_out = ctx.run(ctx.on.config_changed(), state=state)
     state_out = ctx.run(ctx.on.config_changed(), state=state_out)
@@ -2767,6 +2790,21 @@ def test_service_notice_emitted_beside_a_failing_service():
     assert [notice.key for notice in state_out.get_container('foo').notices] == [
         'example.com/other-started'
     ]
+
+
+def test_service_already_running_beside_a_failing_service_emits_nothing():
+    """A failed start leaves a running service alone, so it doesn't notify again."""
+    ctx, state = _notice_state(
+        behaviours={
+            ServiceBehaviour('myapp', start=ServiceStart.FAILS),
+            ServiceBehaviour('other', emits=[Notice('example.com/other-started')]),
+        },
+        services=('myapp', 'other'),
+        running=('other',),
+    )
+    state_out = ctx.run(ctx.on.config_changed(), state=state)
+    assert NotifyingStartCharm.errors
+    assert not state_out.get_container('foo').notices
 
 
 class NoticeHandlerCharm(ops.CharmBase):

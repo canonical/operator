@@ -1365,7 +1365,9 @@ class _MockPebbleClient(_TestingPebbleClient):
         # The services that did start have notified, even though the call as a
         # whole is about to fail: Pebble tracks each service independently.
         failed = {name for name, _ in failing}
-        self._emit_service_notices(name for name in ordered if name not in failed)
+        self._emit_service_notices(
+            name for name in ordered if name not in failed and name not in running
+        )
 
         tasks: list[pebble.Task] = []
         bullets: list[str] = []

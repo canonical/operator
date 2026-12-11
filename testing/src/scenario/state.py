@@ -1408,7 +1408,9 @@ class ServiceBehaviour:
     visible both to the charm during that run and in the output state. So the
     output state can be used as the input to the run that handles the notice.
     A :attr:`ServiceStart.FAILS` service never starts, so it emits nothing; a
-    :attr:`ServiceStart.EXITS` service does start, so it does.
+    :attr:`ServiceStart.EXITS` service does start, so it does. Pebble leaves a
+    service that's already running alone unless it's restarted, so only
+    :meth:`ops.Container.restart` makes a running service emit again.
 
     Only the type, key and data are taken from each declared notice. The ID,
     timestamps and occurrence count are assigned as Pebble assigns them, so
