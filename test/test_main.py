@@ -200,6 +200,24 @@ class TestCharmInit:
         assert excinfo.value.code == 0
         span_context.__exit__.assert_called_once_with(None, None, None)
 
+    def test_clean_abort_during_run_is_not_a_span_error(self):
+        class MyCharm(ops.CharmBase):
+            pass
+
+        span_context = MagicMock()
+        with (
+            patch('ops._main.tracer.start_as_current_span', return_value=span_context),
+            patch.object(ops, 'tracing', MagicMock()),
+            # This is what a handler's load_config(errors='blocked') raises for
+            # invalid config, after setting a blocked status.
+            patch('ops._main._Manager._emit_charm_event', side_effect=ops._main._Abort(0)),
+            pytest.raises(SystemExit) as excinfo,
+        ):
+            self._check(MyCharm, extra_environ={'JUJU_DISPATCH_PATH': 'hooks/install'})
+
+        assert excinfo.value.code == 0
+        span_context.__exit__.assert_called_once_with(None, None, None)
+
     def test_init_signature_passthrough(self):
         class MyCharm(ops.CharmBase):
             def __init__(self, framework: ops.Framework):

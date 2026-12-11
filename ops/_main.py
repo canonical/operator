@@ -542,11 +542,13 @@ def main(charm_class: type[_charm.CharmBase], use_juju_for_storage: bool | None 
     """
     manager = None
     try:
-        manager = _Manager(charm_class, use_juju_for_storage=use_juju_for_storage)
-
-        manager.run()
+        # Destroy the manager before converting an _Abort to SystemExit, so that
+        # finalising can tell a clean early exit from an error.
+        try:
+            manager = _Manager(charm_class, use_juju_for_storage=use_juju_for_storage)
+            manager.run()
+        finally:
+            if manager:
+                manager.destroy()
     except _Abort as e:
         sys.exit(e.exit_code)
-    finally:
-        if manager:
-            manager.destroy()
