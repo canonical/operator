@@ -1405,8 +1405,10 @@ class ServiceBehaviour:
     The notices are recorded whenever the service starts, through
     :meth:`ops.Container.start`, :meth:`ops.Container.restart`,
     :meth:`ops.Container.replan` or :meth:`ops.Container.autostart`, and are
-    visible both to the charm during that run and in the output state. So the
-    output state can be used as the input to the run that handles the notice.
+    visible both to the charm during that run and in the output state. The
+    charm gets the ``pebble_custom_notice`` event in a later run, as it would
+    from Juju, so to test the handler, run the output state with
+    ``ctx.on.pebble_custom_notice``.
     A :attr:`ServiceStart.FAILS` service never starts, so it emits nothing; a
     :attr:`ServiceStart.EXITS` service does start, so it does. Pebble leaves a
     service that's already running alone unless it's restarted, so only
