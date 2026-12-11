@@ -1441,6 +1441,9 @@ class ServiceBehaviour:
     def __hash__(self) -> int:
         # A Notice carries a mapping, so the generated field-wise hash won't
         # do. Hash on the service name instead, as CheckInfo does on its name.
+        # Equality still compares every field, emits included. Each Notice
+        # gets its own ID, so two behaviours built separately with the same
+        # notices aren't equal.
         return hash(self.service_name)
 
 
