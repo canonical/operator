@@ -62,7 +62,6 @@ _ENUM_TYPES: dict[str, type[enum.Enum]] = {
         pebble.CheckStatus,
         pebble.NoticeType,
         ops.SecretRotate,
-        _state.ServiceExitCode,
         _state.ServiceFailureMode,
         _state.ServiceStart,
         pebble.ServiceStartup,

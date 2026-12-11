@@ -1310,7 +1310,7 @@ class ServiceStart(Enum):
     the service has stayed up for one second. The exit shows up in the
     service's status afterwards, which depends on
     :attr:`ServiceBehaviour.exit_code` and the service's ``on-success`` or
-    ``on-failure`` policy; see :class:`ServiceExitCode`.
+    ``on-failure`` policy.
 
     If that policy is a shutdown (``shutdown``, ``success-shutdown`` or
     ``failure-shutdown``), the status is
@@ -1318,28 +1318,6 @@ class ServiceStart(Enum):
     Pebble shuts itself down: every later Pebble call in the run raises
     :class:`ops.pebble.ConnectionError`, and the output state's container has
     ``can_connect=False``."""
-
-
-class ServiceExitCode(Enum):
-    """Whether a :attr:`ServiceStart.EXITS` service exits cleanly.
-
-    Only meaningful when :attr:`ServiceBehaviour.start` is
-    :attr:`ServiceStart.EXITS`. Pebble applies the service's ``on-success``
-    policy to a clean exit and its ``on-failure`` policy to any other, and
-    restarts the service by default either way.
-    """
-
-    SUCCESS = 'success'
-    """The service exits with code 0. The resulting status follows the
-    service's ``on-success`` policy: :attr:`ops.pebble.ServiceStatus.INACTIVE`
-    for ``ignore``, or the raw string ``'backoff'`` for ``restart`` (Pebble's
-    default)."""
-
-    FAILURE = 'failure'
-    """The service exits with a nonzero code. The resulting status follows the
-    service's ``on-failure`` policy: :attr:`ops.pebble.ServiceStatus.ERROR` for
-    ``ignore``, or the raw string ``'backoff'`` for ``restart`` (Pebble's
-    default)."""
 
 
 class ServiceFailureMode(Enum):
@@ -1350,16 +1328,20 @@ class ServiceFailureMode(Enum):
     """
 
     CRASH = 'crash'
-    """The command execs, then exits immediately with a nonzero code. The
-    resulting status depends on the service's ``on-failure`` policy in the
-    plan: :attr:`ops.pebble.ServiceStatus.ERROR` for ``on-failure: ignore``,
-    or the raw string ``'backoff'`` for ``on-failure: restart`` (Pebble's
-    default). ``'backoff'`` has no :class:`ops.pebble.ServiceStatus` member,
-    so ``ServiceInfo.current`` is a plain :class:`str` in that
-    case, exactly as with real Pebble.
+    """The command execs, then exits immediately with
+    :attr:`ServiceBehaviour.exit_code`. Pebble fails the start whatever the
+    code, and applies the service's ``on-failure`` policy to a nonzero code
+    and its ``on-success`` policy to 0. The resulting status is
+    :attr:`ops.pebble.ServiceStatus.ERROR` for ``ignore`` after a nonzero
+    code, :attr:`ops.pebble.ServiceStatus.INACTIVE` for ``ignore`` after 0,
+    or the raw string ``'backoff'`` for ``restart`` (Pebble's default).
+    ``'backoff'`` has no :class:`ops.pebble.ServiceStatus` member, so
+    ``ServiceInfo.current`` is a plain :class:`str` in that case, exactly as
+    with real Pebble.
 
-    With ``on-failure: shutdown`` or ``on-failure: success-shutdown``, the
-    status is :attr:`ops.pebble.ServiceStatus.ERROR`, the start still raises
+    If that policy is a shutdown (``shutdown``, ``success-shutdown`` or
+    ``failure-shutdown``), the status is
+    :attr:`ops.pebble.ServiceStatus.ERROR`, the start still raises
     :class:`ops.pebble.ChangeError` (its text names the action), and then
     Pebble shuts itself down. The output state's container has
     ``can_connect=False``, and later Pebble calls in the run behave as they do
@@ -1406,9 +1388,13 @@ class ServiceBehaviour:
     """Which way a ``FAILS`` service fails to start. Ignored unless
     :attr:`start` is :attr:`ServiceStart.FAILS`."""
 
-    exit_code: ServiceExitCode = ServiceExitCode.FAILURE
-    """Whether an ``EXITS`` service exits cleanly. Ignored unless
-    :attr:`start` is :attr:`ServiceStart.EXITS`."""
+    exit_code: int = 1
+    """The code a ``FAILS`` or ``EXITS`` service exits with.
+
+    As in Pebble, 0 selects the service's ``on-success`` policy and any other
+    code its ``on-failure`` policy. Ignored for :attr:`ServiceStart.RUNS`,
+    and for a ``FAILS`` service whose :attr:`failure_mode` is
+    :attr:`ServiceFailureMode.EXEC_ERROR`, since that one never runs."""
 
 
 @dataclasses.dataclass(frozen=True, init=False)

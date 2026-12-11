@@ -97,7 +97,7 @@ NON_TRIVIAL = testing.State(
                 testing.ServiceBehaviour(
                     'worker',
                     start=testing.ServiceStart.EXITS,
-                    exit_code=testing.ServiceExitCode.SUCCESS,
+                    exit_code=0,
                 ),
             },
         )
