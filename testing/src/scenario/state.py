@@ -1430,6 +1430,13 @@ class ServiceBehaviour:
 
     def __post_init__(self):
         object.__setattr__(self, 'emits', tuple(self.emits))
+        custom = (pebble.NoticeType.CUSTOM, pebble.NoticeType.CUSTOM.value)
+        for notice in self.emits:
+            if notice.type not in custom:
+                raise StateValidationError(
+                    f'service {self.service_name!r} emits notice {notice.key!r} of type '
+                    f'{notice.type!r}, but a workload can only send custom notices'
+                )
 
     def __hash__(self) -> int:
         # A Notice carries a mapping, so the generated field-wise hash won't

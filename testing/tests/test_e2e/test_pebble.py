@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from scenario import Context
-from scenario.errors import UncaughtCharmError
+from scenario.errors import StateValidationError, UncaughtCharmError
 from scenario.state import (
     CheckInfo,
     Container,
@@ -2739,6 +2739,13 @@ def test_service_notice_repeats_rather_than_duplicating():
     state_out = ctx.run(ctx.on.config_changed(), state=state_out)
     (notice,) = state_out.get_container('foo').notices
     assert notice.occurrences == 2
+
+
+@pytest.mark.parametrize('notice_type', [ops.pebble.NoticeType.CHANGE_UPDATE, 'bogus'])
+def test_service_emits_only_custom_notices(notice_type: ops.pebble.NoticeType | str):
+    """A workload can only send custom notices, so the behaviour rejects any other type."""
+    with pytest.raises(StateValidationError, match='custom notices'):
+        ServiceBehaviour('myapp', emits=[Notice('example.com/started', type=notice_type)])
 
 
 def test_failing_service_emits_nothing():
