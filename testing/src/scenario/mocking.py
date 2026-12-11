@@ -65,7 +65,6 @@ from .state import (
     Relation,
     RelationBase,
     ServiceBehaviour,
-    ServiceExitCode,
     ServiceFailureMode,
     ServiceStart,
     Storage,
@@ -1258,7 +1257,7 @@ class _MockPebbleClient(_TestingPebbleClient):
             if behaviour is None or behaviour.start is not ServiceStart.EXITS:
                 continue
             if self._triggers_shutdown(known_services[name], behaviour):
-                self._shut_down(self._exit_cause(name, known_services[name], behaviour))
+                self._shut_down(self._describe_shutdown(name, known_services[name], behaviour))
                 return
 
     def _start_with_behaviours(
@@ -1331,7 +1330,7 @@ class _MockPebbleClient(_TestingPebbleClient):
                 if shutdown_cause is None and self._triggers_shutdown(
                     known_services[name], behaviour
                 ):
-                    shutdown_cause = self._exit_cause(name, known_services[name], behaviour)
+                    shutdown_cause = self._describe_shutdown(name, known_services[name], behaviour)
             else:
                 self._service_status[name] = pebble.ServiceStatus.ACTIVE
 
@@ -1375,10 +1374,7 @@ class _MockPebbleClient(_TestingPebbleClient):
             reason, status, log = self._service_failure_detail(known_services[name], behaviour)
             self._service_status[name] = status
             if shutdown_cause is None and self._triggers_shutdown(known_services[name], behaviour):
-                shutdown_cause = (
-                    f'service "{name}" failed to start '
-                    f'(on-failure: {known_services[name].on_failure})'
-                )
+                shutdown_cause = self._describe_shutdown(name, known_services[name], behaviour)
             bullets.append(f'- Start service "{name}" ({reason})')
             tasks.append(_task(name, 'start', 'Error', log))
 
@@ -1426,13 +1422,11 @@ class _MockPebbleClient(_TestingPebbleClient):
             log = [f'{_rfc3339_now()} ERROR {reason}']
             return reason, pebble.ServiceStatus.INACTIVE, log
 
-        verb = self._on_failure_verb(service.on_failure)
-        reason = f'service start attempt: exited quickly with code 1, will {verb}'
-        # Pebble leaves the service exited (ERROR) for ignore and for the
-        # shutdown actions, and in backoff for restart.
-        status: pebble.ServiceStatus | str = (
-            'backoff' if verb == 'restart' else pebble.ServiceStatus.ERROR
+        verb = self._exit_verb(service, behaviour.exit_code)
+        reason = (
+            f'service start attempt: exited quickly with code {behaviour.exit_code}, will {verb}'
         )
+        status = self._exit_status(verb, behaviour.exit_code)
         # Pebble only adds the service's recent output when there is some, and
         # a declared failure has none.
         log = [f'{_rfc3339_now()} ERROR {reason}']
@@ -1461,13 +1455,27 @@ class _MockPebbleClient(_TestingPebbleClient):
         The call that started the service has already succeeded, so there's
         no reason, log or ``ChangeError`` to build here, only the status.
         """
-        if behaviour.exit_code is ServiceExitCode.SUCCESS:
-            verb = self._on_success_verb(service.on_success)
-        else:
-            verb = self._on_failure_verb(service.on_failure)
+        return self._exit_status(
+            self._exit_verb(service, behaviour.exit_code), behaviour.exit_code
+        )
+
+    @staticmethod
+    def _exit_policy(service: pebble.Service, exit_code: int) -> tuple[str, str]:
+        """Return the policy Pebble applies to an exit with ``exit_code``, and its action."""
+        if exit_code == 0:
+            return 'on-success', service.on_success
+        return 'on-failure', service.on_failure
+
+    def _exit_verb(self, service: pebble.Service, exit_code: int) -> str:
+        if exit_code == 0:
+            return self._on_success_verb(service.on_success)
+        return self._on_failure_verb(service.on_failure)
+
+    @staticmethod
+    def _exit_status(verb: str, exit_code: int) -> pebble.ServiceStatus | str:
         if verb == 'restart':
             return 'backoff'
-        if verb == 'ignore' and behaviour.exit_code is ServiceExitCode.SUCCESS:
+        if verb == 'ignore' and exit_code == 0:
             return pebble.ServiceStatus.INACTIVE
         # Pebble leaves the service exited (ERROR) after a nonzero exit with
         # ignore, and after any exit whose action is a shutdown.
@@ -1495,25 +1503,22 @@ class _MockPebbleClient(_TestingPebbleClient):
         (``FAILS``) and for one that exits later (``EXITS``). A command that
         can't be exec'd at all never exits, so its policy never applies.
         """
-        if behaviour.start is ServiceStart.FAILS:
-            if behaviour.failure_mode is ServiceFailureMode.EXEC_ERROR:
-                return False
-            action = service.on_failure
-        elif behaviour.start is ServiceStart.EXITS:
-            if behaviour.exit_code is ServiceExitCode.SUCCESS:
-                action = service.on_success
-            else:
-                action = service.on_failure
-        else:
+        if behaviour.start is ServiceStart.RUNS:
             return False
+        if (
+            behaviour.start is ServiceStart.FAILS
+            and behaviour.failure_mode is ServiceFailureMode.EXEC_ERROR
+        ):
+            return False
+        _, action = _MockPebbleClient._exit_policy(service, behaviour.exit_code)
         return action in _SHUTDOWN_ACTIONS
 
     @staticmethod
-    def _exit_cause(name: str, service: pebble.Service, behaviour: ServiceBehaviour) -> str:
-        """Describe an ``EXITS`` service's exit, for the error after a shutdown."""
-        if behaviour.exit_code is ServiceExitCode.SUCCESS:
-            return f'service "{name}" exited (on-success: {service.on_success})'
-        return f'service "{name}" exited (on-failure: {service.on_failure})'
+    def _describe_shutdown(name: str, service: pebble.Service, behaviour: ServiceBehaviour) -> str:
+        """Describe the exit that shut Pebble down, for the error that follows."""
+        policy, action = _MockPebbleClient._exit_policy(service, behaviour.exit_code)
+        what = 'failed to start' if behaviour.start is ServiceStart.FAILS else 'exited'
+        return f'service "{name}" {what} ({policy}: {action})'
 
     def _shut_down(self, cause: str) -> None:
         """Make the container unreachable for the rest of the run.
