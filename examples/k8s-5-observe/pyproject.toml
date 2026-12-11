@@ -37,7 +37,7 @@ lint = [
 ]
 # Dependencies of unit tests
 unit = [
-    "coverage[toml]>=7.16,<8",
+    "coverage[toml]>=7.16,<8",  # Minimum is 7.16 to be compatible with Python 3.10.
     "ops[testing]",  # uv will use the correct version based on the 'ops' dependency.
     "pytest>=9.2,<10",
 ]
