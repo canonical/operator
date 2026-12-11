@@ -2686,6 +2686,8 @@ def test_service_notice_emitted_when_the_service_starts(entry_point: str):
     assert [notice.key for notice in state_out.get_container('foo').notices] == [
         'example.com/started'
     ]
+    # One start is one occurrence, whichever entry point did it.
+    assert [notice.occurrences for notice in state_out.get_container('foo').notices] == [1]
 
 
 def test_service_notice_carries_its_type_and_data():
