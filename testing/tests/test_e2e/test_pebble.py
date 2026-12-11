@@ -2570,3 +2570,48 @@ def test_service_fails_cleanly_with_on_success_shutdown(on_success: str):
         f'(on-success: {on_success})'
     )
     assert not state_out.get_container('foo').can_connect
+
+
+@pytest.mark.parametrize(
+    'op, expected',
+    [
+        ('start', ops.pebble.ServiceStatus.ACTIVE),
+        ('replan', ops.pebble.ServiceStatus.ACTIVE),
+        ('autostart', ops.pebble.ServiceStatus.ACTIVE),
+        ('restart', ops.pebble.ServiceStatus.ERROR),
+    ],
+)
+def test_service_exits_already_running_only_exits_when_restarted(
+    op: str, expected: ops.pebble.ServiceStatus
+):
+    """Pebble leaves a running service alone, except for a restart."""
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': _exit_layer(on_failure='ignore')},
+        service_statuses={'svc': ops.pebble.ServiceStatus.ACTIVE},
+        service_behaviours={ServiceBehaviour('svc', start=ServiceStart.EXITS)},
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        _start_via(workload, op)
+        state_out = mgr.run()
+    assert state_out.get_container('foo').service_statuses['svc'] == expected
+
+
+def test_service_exits_already_running_does_not_shut_pebble_down_on_start():
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': _exit_layer(on_failure='shutdown')},
+        service_statuses={'svc': ops.pebble.ServiceStatus.ACTIVE},
+        service_behaviours={ServiceBehaviour('svc', start=ServiceStart.EXITS)},
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        workload.start('svc')
+        assert workload.get_service('svc').current == ops.pebble.ServiceStatus.ACTIVE
+        state_out = mgr.run()
+    assert state_out.get_container('foo').can_connect

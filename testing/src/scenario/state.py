@@ -1310,7 +1310,9 @@ class ServiceStart(Enum):
     the service has stayed up for one second. The exit shows up in the
     service's status afterwards, which depends on
     :attr:`ServiceBehaviour.exit_code` and the service's ``on-success`` or
-    ``on-failure`` policy.
+    ``on-failure`` policy. As in Pebble, ``start``, ``replan`` and
+    ``autostart`` leave a service that's already running alone, so only
+    ``restart`` makes it exit again then.
 
     If that policy is a shutdown (``shutdown``, ``success-shutdown`` or
     ``failure-shutdown``), the status is
