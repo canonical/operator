@@ -1170,8 +1170,8 @@ class _MockPebbleClient(_TestingPebbleClient):
                 super().replan_services(timeout=timeout, delay=delay)
             finally:
                 self._update_state_check_infos()
-            self._apply_exit_behaviours(enabled)
-            self._shut_down_after_exits(enabled)
+            # Harness's replan ends in autostart_services, which has already
+            # applied the exits of the services it started.
             return
         # Pebble sets up the checks before it starts the services, and keeps
         # them when a declared failure makes the replan fail.
@@ -1189,11 +1189,13 @@ class _MockPebbleClient(_TestingPebbleClient):
     ) -> pebble.ChangeID:
         if isinstance(services, str):
             raise TypeError(f'start_services should take a list of names, not just "{services}"')
-        if self._has_failing_behaviour(self._not_running(services)):
+        not_running = self._not_running(services)
+        if self._has_failing_behaviour(not_running):
             return self._start_with_behaviours('start', services, skip_running=True)
         change_id = super().start_services(services, timeout=timeout, delay=delay)
-        self._apply_exit_behaviours(services)
-        self._shut_down_after_exits(services)
+        # Pebble leaves a running service alone, so only the others can exit.
+        self._apply_exit_behaviours(not_running)
+        self._shut_down_after_exits(not_running)
         return change_id
 
     def restart_services(
@@ -1213,11 +1215,13 @@ class _MockPebbleClient(_TestingPebbleClient):
 
     def autostart_services(self, timeout: float = 30.0, delay: float = 0.1):
         enabled = self._enabled_service_names()
-        if self._has_failing_behaviour(self._not_running(enabled)):
+        not_running = self._not_running(enabled)
+        if self._has_failing_behaviour(not_running):
             return self._start_with_behaviours('autostart', enabled, skip_running=True)
         change_id = super().autostart_services(timeout=timeout, delay=delay)
-        self._apply_exit_behaviours(enabled)
-        self._shut_down_after_exits(enabled)
+        # Pebble leaves a running service alone, so only the others can exit.
+        self._apply_exit_behaviours(not_running)
+        self._shut_down_after_exits(not_running)
         return change_id
 
     def _enabled_service_names(self) -> list[str]:
