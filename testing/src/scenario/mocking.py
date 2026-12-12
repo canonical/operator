@@ -1219,7 +1219,7 @@ class _MockPebbleClient(_TestingPebbleClient):
         *,
         skip_running: bool = False,
     ) -> NoReturn:
-        """Apply declared ``ServiceBehaviour``s for a start/restart/autostart request.
+        """Apply declared ``ServiceBehaviour``s to a request that starts services.
 
         Only called when at least one requested service is declared
         ``ServiceStart.FAILS``, so this always raises ``pebble.ChangeError``,
