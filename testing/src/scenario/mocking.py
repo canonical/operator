@@ -1265,8 +1265,8 @@ class _MockPebbleClient(_TestingPebbleClient):
         running: set[str] = set()
         if skip_running:
             running = set(services) - set(self._not_running(services))
-        # Pebble orders by after/before, and by name otherwise. Only the name
-        # order is modelled here.
+        # Pebble orders by after/before and groups services by requires, and
+        # uses name order otherwise. Only the name order is modelled here.
         ordered = sorted(services)
 
         failing: list[tuple[str, ServiceBehaviour]] = []
