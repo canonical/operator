@@ -71,7 +71,7 @@ def run(
     try:
         state_out = ctx.run(event, state_in)
     except _runtime._CharmRaisedError as e:
-        assert e.__cause__ is not None
+        assert e.__cause__ is not None  # ruff: ignore[pytest-assert-in-except]  # Always raised from the charm's error.
         return {'error': ''.join(traceback.format_exception(e.__cause__)), 'hook_failed': True}
     return {'state': _state_json.encode_state(state_out)}
 
@@ -92,14 +92,14 @@ def main() -> int:
     sys.path[:0] = [entry for entry in setup['extra_sys_path'] if entry not in sys.path]
     try:
         charm_type = load_charm_type(pathlib.Path(setup['charm_source']))
-    except (Exception, SystemExit):
+    except (Exception, SystemExit):  # ruff: ignore[blind-except]  # Report any error.
         write_message({'error': traceback.format_exc()}, to=responses)
         return 1
     write_message({}, to=responses)
     while (request := read_message(requests)) is not None:
         try:
             response = run(charm_type, setup, request)
-        except (Exception, SystemExit):
+        except (Exception, SystemExit):  # ruff: ignore[blind-except]  # Report any error.
             # SystemExit too, so a charm calling sys.exit doesn't end the worker.
             response = {'error': traceback.format_exc()}
         write_message(response, to=responses)
