@@ -213,6 +213,7 @@ def test_relabel_then_read_in_secret_event(juju: jubilant.Juju, cleanup: None, l
         assert secret.expires
         if not secret.expires.startswith('2020'):
             break
+        assert not jubilant.any_error(juju.status()), 'secret-expired hook failed'
         assert time.time() < deadline, 'secret-expired did not run'
         time.sleep(5)
 
