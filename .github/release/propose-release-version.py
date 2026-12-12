@@ -168,10 +168,11 @@ def main() -> None:
         subjects = run('git', 'log', '--no-merges', '--format=%s', f'{previous}..HEAD')
         extra = ('--backports', str(backports(repository, subjects, runner_temp)))
     # The changelog tool dates the entry in UTC unless told otherwise, and
-    # our releases are run from New Zealand, China, and Australia, where a morning is
-    # still the previous day in UTC: 2.23.7 was proposed at 11:38 on
-    # 7 December in New Zealand, and its entry said 6 December. New Zealand's
-    # date is also Australia's for all of the working day.
+    # our releases are run from New Zealand, Australia and China. In UTC, an
+    # NZ or Australian morning is still the previous day: 2.23.7 was proposed
+    # at 11:38 on 7 December in New Zealand, and its entry said 6 December.
+    # New Zealand's date is also Australia's and China's for all of the
+    # working day.
     today = datetime.datetime.now(zoneinfo.ZoneInfo('Pacific/Auckland')).date()
     # A git log only has a handle for someone who commits from a no-reply
     # address, so the contributors are credited by their pull request's login.
