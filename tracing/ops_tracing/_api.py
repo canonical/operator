@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Final
 
 import opentelemetry.trace
 import ops
@@ -83,6 +84,27 @@ class Tracing(ops.Object):
     The CA list can be provided over a relation via the ``ca_relation_name``
     argument, as a fixed string via the ``ca_data`` argument, or the system CA
     list will be used if the earlier two are both ``None``.
+
+    The :attr:`charm`, :attr:`tracing_relation_name`, :attr:`ca_relation_name`,
+    and :attr:`ca_data` attributes reflect the constructor arguments. Treat them
+    as read-only.
+    """
+
+    charm: Final[ops.CharmBase]
+    """The charm instance that this object configures tracing for."""
+
+    tracing_relation_name: Final[str]
+    """The name of the relation that provides the destination to send trace data to."""
+
+    ca_relation_name: Final[str | None]
+    """The name of the relation that provides the CA list to validate the tracing
+    destination against, or ``None`` if no such relation is used.
+    """
+
+    ca_data: Final[str | None]
+    """A fixed CA list (PEM bundle, a multi-line string), or ``None`` if not provided.
+
+    If this and :attr:`ca_relation_name` are both ``None``, the system CA list is used.
     """
 
     def __init__(
