@@ -168,6 +168,10 @@ def _copy_results(results: Mapping[str, Any]) -> dict[str, Any]:
 # no difference within a hook: either way the daemon goes away.
 _SHUTDOWN_ACTIONS = frozenset({'shutdown', 'success-shutdown'})
 
+# A running service's status. The state can have it as a string rather than a
+# ServiceStatus.
+_ACTIVE_STATUSES = (pebble.ServiceStatus.ACTIVE, pebble.ServiceStatus.ACTIVE.value)
+
 _F = TypeVar('_F', bound=Callable[..., Any])
 
 
@@ -1208,10 +1212,10 @@ class _MockPebbleClient(_TestingPebbleClient):
 
     def _not_running(self, services: list[str]) -> list[str]:
         # Pebble does nothing when asked to start a service that's already
-        # running, so a declared failure only applies to the others. The state
-        # can have the status as a string rather than a ServiceStatus.
-        active = (pebble.ServiceStatus.ACTIVE, pebble.ServiceStatus.ACTIVE.value)
-        return [name for name in services if self._service_status.get(name) not in active]
+        # running, so a declared failure only applies to the others.
+        return [
+            name for name in services if self._service_status.get(name) not in _ACTIVE_STATUSES
+        ]
 
     def _has_failing_behaviour(self, services: list[str]) -> bool:
         for name in services:
@@ -1421,7 +1425,7 @@ class _MockPebbleClient(_TestingPebbleClient):
         happens between hooks, so it isn't modelled.
         """
         for name, status in list(self._service_status.items()):
-            if status == pebble.ServiceStatus.ACTIVE:
+            if status in _ACTIVE_STATUSES:
                 self._service_status[name] = pebble.ServiceStatus.INACTIVE
         object.__setattr__(self._container, 'can_connect', False)
         self._shutdown_cause = (service_name, action)

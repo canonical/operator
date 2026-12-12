@@ -2262,7 +2262,12 @@ def test_connection_error_after_shutdown_names_the_service(on_failure: str):
     )
 
 
-def test_service_shutdown_stops_the_running_services():
+@pytest.mark.parametrize(
+    'ok_status',
+    [ops.pebble.ServiceStatus.ACTIVE, 'active'],
+    ids=['enum', 'string'],
+)
+def test_service_shutdown_stops_the_running_services(ok_status: ops.pebble.ServiceStatus | str):
     layer = ops.pebble.Layer({
         'services': {
             'ok': {'override': 'replace', 'command': '/bin/sleep 1000', 'startup': 'enabled'},
@@ -2278,13 +2283,14 @@ def test_service_shutdown_stops_the_running_services():
         'foo',
         can_connect=True,
         layers={'base': layer},
+        service_statuses={'ok': ok_status},
         service_behaviours={ServiceBehaviour('svc', start=ServiceStart.FAILS)},
     )
     ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
     with ctx(ctx.on.start(), State(containers={container})) as mgr:
         workload = mgr.charm.unit.get_container('foo')
         with pytest.raises(ops.pebble.ChangeError):
-            workload.start('ok', 'svc')
+            workload.start('svc')
         state_out = mgr.run()
     assert state_out.get_container('foo').service_statuses == {
         'ok': ops.pebble.ServiceStatus.INACTIVE,
