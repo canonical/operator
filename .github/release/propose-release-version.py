@@ -17,12 +17,13 @@ it needs comes from the environment the workflow sets:
 
 It writes the changelog entry for the commits since the last tag to
 `$RUNNER_TEMP/changes-entry.md`, for the later steps, and sets `previous`,
-`version` and `newest` as step outputs.
+`version`, `newest` and `date` (the entry's date) as step outputs.
 Every refusal is a workflow error annotation and a non-zero exit.
 """
 
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import pathlib
@@ -30,6 +31,7 @@ import re
 import subprocess
 import sys
 import typing
+import zoneinfo
 
 
 def run(*args: str, input: str | None = None) -> str:
@@ -165,6 +167,13 @@ def main() -> None:
     if branch.endswith('-maintenance'):
         subjects = run('git', 'log', '--no-merges', '--format=%s', f'{previous}..HEAD')
         extra = ('--backports', str(backports(repository, subjects, runner_temp)))
+    # The changelog tool dates the entry in UTC unless told otherwise, and
+    # our releases are run from New Zealand, Australia and China. In UTC, an
+    # NZ or Australian morning is still the previous day: 2.23.7 was proposed
+    # at 11:38 on 7 December in New Zealand, and its entry said 6 December.
+    # New Zealand's date is also Australia's and China's for all of the
+    # working day.
+    today = datetime.datetime.now(zoneinfo.ZoneInfo('Pacific/Auckland')).date()
     # A git log only has a handle for someone who commits from a no-reply
     # address, so the contributors are credited by their pull request's login.
     entry = run(
@@ -175,6 +184,8 @@ def main() -> None:
         '--tag',
         version,
         '--github-logins',
+        '--date',
+        today.isoformat(),
         *extra,
         input=log,
     )
@@ -185,6 +196,9 @@ def main() -> None:
     print(f'Releasing {version}, from the {count} commits since {previous}.')
     with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
         f.write(f'previous={previous}\nversion={version}\nnewest={newest_release()}\n')
+        # The versions table is dated by a later step, which must use the same
+        # date as the changelog entry.
+        f.write(f'date={today.isoformat()}\n')
 
 
 if __name__ == '__main__':
