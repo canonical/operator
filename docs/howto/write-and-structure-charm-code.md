@@ -221,6 +221,17 @@ def get_version() -> str:
     return response.text
 ```
 
+(charm-created-for-every-event)=
+## Expect a new charm instance for every event
+
+Juju starts a new process each time it runs your charm, and [](ops.main) creates a new instance of your charm class in that process. When the event has been handled, the process exits. This has the following consequences for your code:
+
+- Nothing stored on `self` lasts beyond the event. That includes the values of `functools.cached_property` and any objects that `__init__` creates. They are built again for the next event, so a cached value is only valid for the event that computed it. If the charm must remember something between events, see {ref}`manage-stored-state`.
+- Within one run of the process, the same charm instance handles any deferred events and then the new event.
+- Use `self.charm_dir` to build paths to files in the charm directory, for example `self.charm_dir / 'templates' / 'foo.conf.j2'`. Juju runs the charm with the charm directory as the working directory, but the working directory isn't always the charm directory when you run tests, so a relative path may not resolve.
+- Juju runs one hook or action at a time for each unit, so no other hook or action runs for the same unit while your charm handles an event. On a machine, hooks also take a machine-wide lock, so hooks of other units on that machine, such as a subordinate, don't run at the same time. An action marked as `parallel` doesn't take that lock.
+- Reading the same relation data more than once while handling an event gives the same values each time. The exception is changes that your charm makes itself. Changes that other units make arrive with a later `relation-changed` event.
+
 (handle-status)=
 ## Handle status
 
