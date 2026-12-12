@@ -2274,6 +2274,9 @@ def test_service_fails_running_service_still_gets_a_task():
             ('Start service "fail"', 'Error'),
             ('Start service "ok1"', 'Done'),
         ]
+        # Pebble logs that the running service was already started.
+        assert len(change.tasks[1].log) == 1
+        assert change.tasks[1].log[0].endswith(' INFO Service "ok1" already started.')
 
 
 def test_service_fails_repeated_name_gets_one_task():
