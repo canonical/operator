@@ -96,7 +96,7 @@ class UnitStateDB:
 
         return deferred
 
-    def apply_state(self, state: State):
+    def apply_state(self, state: State) -> None:
         """Add DeferredEvent and StoredState from this State instance to the storage."""
         db = self._db
         for event in state.deferred:
@@ -128,7 +128,7 @@ def _computed_attrs_of_type(obj: object, attr_type: type[_T]) -> Iterator[_T]:
             continue
         try:
             attr = getattr(obj, name)
-        except Exception:  # ruff: ignore[try-except-continue]
+        except Exception:  # ruff: ignore[try-except-continue, blind-except]
             # A getter that raises can't be the event source, so it shouldn't
             # stop the search from reaching one that is.
             continue
@@ -187,12 +187,12 @@ class Ops(_Manager, Generic[CharmType]):
                 raise
             self._aborted_in_init = True
 
-    def run(self):
+    def run(self) -> None:
         if self._aborted_in_init:
             return
         super().run()
 
-    def _load_charm_meta(self):
+    def _load_charm_meta(self) -> ops.CharmMeta:
         metadata = (self._charm_root / 'metadata.yaml').read_text()
         actions_meta = self._charm_root / 'actions.yaml'
         actions_metadata = actions_meta.read_text() if actions_meta.exists() else None
@@ -202,10 +202,10 @@ class Ops(_Manager, Generic[CharmType]):
         return ops.CharmMeta.from_yaml(metadata, actions_metadata, config_metadata)
 
     @property
-    def _framework_class(self):
+    def _framework_class(self) -> functools.partial[CapturingFramework]:
         return functools.partial(CapturingFramework, context=self.context)
 
-    def _setup_root_logging(self):
+    def _setup_root_logging(self) -> None:
         # The warnings module captures this in _showwarning_orig, but we
         # shouldn't really be using a private method, so capture it ourselves as
         # well.
@@ -219,7 +219,7 @@ class Ops(_Manager, Generic[CharmType]):
         # useful in a testing context, so we reset it here.
         sys.excepthook = sys.__excepthook__
 
-    def _make_storage(self, _: _Dispatcher):
+    def _make_storage(self, _: _Dispatcher) -> ops.storage.SQLiteStorage:
         # TODO: add use_juju_for_storage support
         storage = ops.storage.SQLiteStorage(':memory:')
         logger.info('Copying input state to storage.')
@@ -227,7 +227,7 @@ class Ops(_Manager, Generic[CharmType]):
         self.store.apply_state(self.state)
         return storage
 
-    def _get_event_to_emit(self, event_name: str):
+    def _get_event_to_emit(self, event_name: str) -> ops.BoundEvent:
         if self.event._is_custom_event:
             assert self.event._custom_event is not None
             emitter_type = type(self.event._custom_event.emitter)
@@ -317,7 +317,7 @@ class Ops(_Manager, Generic[CharmType]):
             )
         return obj
 
-    def _close(self):
+    def _close(self) -> None:
         """Now that we're done processing this event, read the charm state and expose it."""
         logger.info('Copying storage to output state.')
         assert self.store is not None
@@ -325,7 +325,7 @@ class Ops(_Manager, Generic[CharmType]):
         stored_state = self.store.get_stored_states()
         self.state = dataclasses.replace(self.state, deferred=deferred, stored_states=stored_state)
 
-    def destroy(self):
+    def destroy(self) -> None:
         # Must be run first, so that ops._main trace span is finished and can be read back.
         super().destroy()
         # _Manager.run() closes the framework in its finally block, but tests
@@ -366,7 +366,7 @@ class CapturingFramework(ops.Framework):
         """
         pass
 
-    def _emit(self, event: ops.EventBase):
+    def _emit(self, event: ops.EventBase) -> None:
         if self._context.capture_framework_events or not isinstance(
             event,
             (ops.PreCommitEvent, ops.CommitEvent, ops.CollectStatusEvent),
@@ -377,7 +377,7 @@ class CapturingFramework(ops.Framework):
 
         return super()._emit(event)
 
-    def _reemit(self, single_event_path: str | None = None):
+    def _reemit(self, single_event_path: str | None = None) -> None:
         if not self._context.capture_deferred_events or single_event_path is not None:
             return super()._reemit(single_event_path)
 

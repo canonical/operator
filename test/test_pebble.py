@@ -1750,11 +1750,11 @@ class TestMultipartParser:
                     if not data:
                         break
                     parser.feed(data)
-            except Exception as err:
+            except Exception as err:  # ruff: ignore[blind-except]  # Cases may expect an error.
                 if not test.error:
                     pytest.fail(f'unexpected error: {err}')
                     break
-                assert test.error == str(err)
+                assert test.error == str(err)  # ruff: ignore[pytest-assert-in-except]
             else:
                 if test.error:
                     pytest.fail(f'missing expected error: {test.error!r}')

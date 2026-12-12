@@ -162,11 +162,11 @@ class Tracing(ops.Object):
             else:
                 self._certificate_transfer = None
 
-    def _reconcile(self, _event: ops.EventBase):
+    def _reconcile(self, _event: ops.EventBase) -> None:
         dst = self._get_destination()
         ops.tracing.set_destination(url=dst.url, ca=dst.ca)
 
-    def _on_commit(self, event: ops.CommitEvent):
+    def _on_commit(self, event: ops.CommitEvent) -> None:
         # The other observed events set the destination, so only a new buffer needs it
         # restored, and checking on every dispatch would cost several hook commands.
         if not _backend._buffer_created():
