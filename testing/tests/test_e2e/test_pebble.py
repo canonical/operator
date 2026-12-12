@@ -2296,3 +2296,68 @@ def test_service_shutdown_stops_the_running_services(ok_status: ops.pebble.Servi
         'ok': ops.pebble.ServiceStatus.INACTIVE,
         'svc': ops.pebble.ServiceStatus.ERROR,
     }
+
+
+def test_service_shutdown_stops_a_service_that_fails_in_the_same_batch():
+    layer = ops.pebble.Layer({
+        'services': {
+            'b': {'override': 'replace', 'command': '/bin/false', 'startup': 'enabled'},
+            'svc': {
+                'override': 'replace',
+                'command': '/bin/false',
+                'startup': 'enabled',
+                'on-failure': 'shutdown',
+            },
+        }
+    })
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': layer},
+        service_behaviours={
+            ServiceBehaviour('b', start=ServiceStart.FAILS),
+            ServiceBehaviour('svc', start=ServiceStart.FAILS),
+        },
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        with pytest.raises(ops.pebble.ChangeError):
+            workload.start('b', 'svc')
+        state_out = mgr.run()
+    # Pebble puts b in backoff, then stops it when it shuts down.
+    assert state_out.get_container('foo').service_statuses == {
+        'b': ops.pebble.ServiceStatus.INACTIVE,
+        'svc': ops.pebble.ServiceStatus.ERROR,
+    }
+
+
+def test_service_shutdown_stops_a_service_in_backoff():
+    layer = ops.pebble.Layer({
+        'services': {
+            'b': {'override': 'replace', 'command': '/bin/false', 'startup': 'enabled'},
+            'svc': {
+                'override': 'replace',
+                'command': '/bin/false',
+                'startup': 'enabled',
+                'on-failure': 'shutdown',
+            },
+        }
+    })
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': layer},
+        service_statuses={'b': 'backoff'},
+        service_behaviours={ServiceBehaviour('svc', start=ServiceStart.FAILS)},
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        with pytest.raises(ops.pebble.ChangeError):
+            workload.start('svc')
+        state_out = mgr.run()
+    assert state_out.get_container('foo').service_statuses == {
+        'b': ops.pebble.ServiceStatus.INACTIVE,
+        'svc': ops.pebble.ServiceStatus.ERROR,
+    }
