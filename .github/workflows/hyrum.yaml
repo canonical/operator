@@ -49,11 +49,12 @@ permissions: {}
 
 env:
   # Pinned so that a run is repeatable, and so that the code that runs the
-  # charms is the code that was reviewed here. Both are the same hyrum commit,
-  # so the tool is the one the charm list was written for: bump them together.
-  HYRUM: git+https://github.com/canonical/hyrum@f4f53c26fc1d775f26c0dc82c2d1bf8dd2753f4d
+  # charms is the code that was reviewed here. The charm list is from the
+  # commit v1.1.0 was tagged at, so the tool is the one the list was written
+  # for: bump them together.
+  HYRUM: hyrum==1.1.0
   HYRUM_CHARM_LIST: >-
-    https://raw.githubusercontent.com/canonical/hyrum/f4f53c26fc1d775f26c0dc82c2d1bf8dd2753f4d/charm-list/charms.csv
+    https://raw.githubusercontent.com/canonical/hyrum/9a395210bc85122ca3d5b3577851498ee12cae4d/charm-list/charms.csv
 
 jobs:
   check:
