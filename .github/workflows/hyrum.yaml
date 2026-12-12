@@ -16,8 +16,9 @@ name: Hyrum
 # - The two check jobs run every charm's test suite, which is third-party
 #   code. They can read this repository and nothing else: no secrets, no
 #   environment, no write access, and they hand on only the results files.
-#   The compare job, which is the only one that can comment, runs no charm
-#   code; it reads the two results files.
+#   The compare job runs hyrum on the two results files, with no token
+#   permissions. The comment job, the only one that can write, runs neither
+#   charm code nor hyrum: it posts the file the compare job wrote.
 # - ops-scenario and ops-tracing come from the same ref as ops: hyrum rewrites
 #   the `testing` and `tracing` extras to the matching subdirectories.
 # - The build packages are the ones hyrum's own workshop installs, so that a
