@@ -59,6 +59,7 @@ jobs:
     permissions:
       contents: write  # To push the release-prep branch.
       pull-requests: write  # To open the pull request.
+      actions: write  # To start the release checks on the branch.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -245,6 +246,7 @@ jobs:
               f.write(summary)
 
       - name: Commit, push, and open the pull request
+        id: open
         if: ${{ !inputs.dry_run }}
         env:
           VERSION: ${{ steps.propose.outputs.version }}
@@ -278,3 +280,43 @@ jobs:
             || echo "::warning::Couldn't put $number into the next steps; use this pull request's own number."
           echo "Opened $url"
           printf '\n### Pull request\n\n%s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+
+      # The checks that don't run on every pull request, started on the
+      # release branch so that their results are in by the time it is
+      # reviewed. A dispatch is the one event the workflow's own token can
+      # start a workflow with. None of them blocks the release: a check that
+      # can't be started is a warning, and the pull request description links
+      # the runs.
+      - name: Start the release checks
+        if: ${{ !inputs.dry_run }}
+        env:
+          VERSION: ${{ steps.propose.outputs.version }}
+          PREVIOUS: ${{ steps.propose.outputs.previous }}
+          NUMBER: ${{ steps.open.outputs.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          head_branch="release-prep-$VERSION"
+          # The integration and charmcraft profile tests run from the release
+          # branch itself, so only the ones that branch has. Maintenance
+          # branches have no example charm integration tests before 3.8, and
+          # run their profile tests only inside the broad compatibility tests,
+          # which aren't started here: start those by hand if you want them.
+          for workflow in integration.yaml example-charm-integration-tests.yaml \
+              charmcraft-profile-tests.yaml; do
+            if [[ ! -f ".github/workflows/$workflow" ]]; then
+              echo "$head_branch has no $workflow, so it isn't started."
+            elif ! gh workflow run "$workflow" --repo "$GITHUB_REPOSITORY" --ref "$head_branch"; then
+              echo "::warning::Couldn't start $workflow on $head_branch; start it by hand."
+            fi
+          done
+          # Hyrum's workflow runs from this workflow's own ref, like the
+          # scripts in .github/release, so that a maintenance branch doesn't
+          # need a copy. It compares the release branch with the release it
+          # was counted from, and comments on the pull request when it's done.
+          if ! gh workflow run hyrum.yaml --repo "$GITHUB_REPOSITORY" \
+              --ref "$GITHUB_REF_NAME" \
+              -f ref="$head_branch" -f baseline="$PREVIOUS" -f pr="$NUMBER"; then
+            echo "::warning::Couldn't start the Hyrum release check; start it by hand."
+          fi

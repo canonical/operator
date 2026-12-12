@@ -1,0 +1,229 @@
+---
+name: Hyrum
+
+# Runs the unit tests of the charms in hyrum's charm list twice, with ops from
+# the last release and with ops from the branch about to be released, and
+# posts the difference on the release pull request. propose-release starts it
+# once it has opened that pull request; it can also be run by hand.
+#
+# A charm whose tests pass against the last release and fail against the
+# release branch is a charm the release would break, which is what this is
+# for. Charms that fail against both are only noise here, and hyrum's compare
+# leaves them out of the changes.
+#
+# Worth knowing:
+#
+# - The two check jobs run every charm's test suite, which is third-party
+#   code. They can read this repository and nothing else: no secrets, no
+#   environment, no write access, and they hand on only the results files.
+#   The compare job, which is the only one that can comment, runs no charm
+#   code; it reads the two results files.
+# - ops-scenario and ops-tracing come from the same ref as ops: hyrum rewrites
+#   the `testing` and `tracing` extras to the matching subdirectories.
+# - The build packages are the ones hyrum's own workshop installs, so that a
+#   charm that compiles an extension fails for a real reason rather than for
+#   a missing compiler.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: >-
+          The ops to check: a branch, tag or commit of canonical/operator, such
+          as release-prep-3.11.0.
+        required: true
+        type: string
+      baseline:
+        description: The release to compare it with, as its tag, such as 3.10.1.
+        required: true
+        type: string
+      pr:
+        description: >-
+          The pull request to post the comparison on. Leave it empty for the
+          run summary only.
+        required: false
+        type: string
+
+permissions: {}
+
+env:
+  # Pinned so that a run is repeatable, and so that the code that runs the
+  # charms is the code that was reviewed here. Both are the same hyrum commit,
+  # so the tool is the one the charm list was written for: bump them together.
+  HYRUM: git+https://github.com/canonical/hyrum@f4f53c26fc1d775f26c0dc82c2d1bf8dd2753f4d
+  HYRUM_CHARM_LIST: >-
+    https://raw.githubusercontent.com/canonical/hyrum/f4f53c26fc1d775f26c0dc82c2d1bf8dd2753f4d/charm-list/charms.csv
+
+jobs:
+  check:
+    name: Hyrum (${{ matrix.side }})
+    runs-on: ubuntu-latest
+    # A job can run for six hours. If a side comes close, split the charm
+    # list across more jobs with hyrum's --repo filter. In a trial run, the
+    # slower side took about 75 minutes.
+    timeout-minutes: 350
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [baseline, candidate]
+    steps:
+      # Every charm gets its own tox environments, which add up to tens of
+      # gigabytes across the list: more than a runner has free to start with.
+      - name: Make room on the disk
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Install the build packages the charms need
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -yqq build-essential git libffi-dev libmariadb-dev \
+            libpq-dev pkg-config python3-dev
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        with:
+          enable-cache: false
+
+      - name: Install hyrum, tox and poetry
+        run: |
+          uv tool install "$HYRUM"
+          uv tool install tox
+          uv tool install poetry
+
+      - name: Clone the charms
+        run: |
+          set -euo pipefail
+          curl -fsSL "$HYRUM_CHARM_LIST" -o "$RUNNER_TEMP/charms.csv"
+          hyrum get-charms --source "$RUNNER_TEMP/charms.csv" --dest "$RUNNER_TEMP/charms" --quiet
+
+      - name: Run the unit tests
+        env:
+          SIDE: ${{ matrix.side }}
+          REF: ${{ matrix.side == 'baseline' && inputs.baseline || inputs.ref }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/logs"
+          # --no-fail: a failing charm is a result, not a failed job. Whether
+          # it matters is the compare job's to say. --timeout: the slowest
+          # charm in a trial took about eight minutes, and a charm that hangs
+          # would otherwise hold a worker for hyrum's default of half an hour.
+          hyrum check unit \
+            --charms-dir "$RUNNER_TEMP/charms" \
+            --patch "ops @ git+https://github.com/canonical/operator@$REF" \
+            --workers 4 \
+            --timeout 900 \
+            --save "$RUNNER_TEMP/results/$SIDE.json" \
+            --log-dir "$RUNNER_TEMP/logs" \
+            --no-fail
+          df -h /
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: hyrum-${{ matrix.side }}
+          path: |
+            ${{ runner.temp }}/results/
+            ${{ runner.temp }}/logs/
+          if-no-files-found: ignore
+
+  compare:
+    name: Compare and report
+    needs: check
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    # hyrum and its dependencies run here, so this job has no token
+    # permissions: the comment job posts what it writes.
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: hyrum-*
+          path: hyrum
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        with:
+          enable-cache: false
+
+      - name: Compare the two runs
+        env:
+          REF: ${{ inputs.ref }}
+          BASELINE: ${{ inputs.baseline }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -uo pipefail
+          baseline=hyrum/hyrum-baseline/results/baseline.json
+          candidate=hyrum/hyrum-candidate/results/candidate.json
+          {
+            echo "## Hyrum: charm unit tests with ops \`$REF\` compared with \`$BASELINE\`"
+            echo
+            if [[ -f "$baseline" && -f "$candidate" ]] \
+                && uvx --from "$HYRUM" hyrum compare "$baseline" "$candidate" --format markdown > raw.md; then
+              # Most of hyrum's table is charms that fail the same way with
+              # both, which say nothing about this release. Show the rows
+              # that changed, and fold the rest away. Its heading is replaced
+              # by the one above.
+              awk '
+                /^# / { next }
+                /^\| Charm \|/ { header = $0; getline; header = header "\n" $0; next }
+                /\| same \|$/ { same = same $0 "\n"; next }
+                /^\| / { if (header) { print header; header = "" } print; next }
+                { print }
+                END {
+                  if (same) {
+                    print "\n<details><summary>Charms that fail the same way with both</summary>\n"
+                    print "| Charm | Baseline | Current |\n| --- | --- | --- |"
+                    printf "%s", same
+                    print "\n</details>"
+                  }
+                }
+              ' raw.md
+            elif [[ -f "$baseline" && -f "$candidate" ]]; then
+              echo "_hyrum compare failed: see [the run]($RUN_URL)._"
+            else
+              echo "_One of the two runs left no results, so there is nothing to compare: see [the run]($RUN_URL)._"
+            fi
+            echo
+            echo "Each charm's log is in [the run's artefacts]($RUN_URL)."
+          } > comparison.md
+          # The failure summaries come from the charms' own test output. Break
+          # anything that looks like a mention, so that a comment here can't
+          # notify someone.
+          sed -i -E 's/(^|[^[:alnum:]_.`/-])@([[:alnum:]])/\1@\xE2\x80\x8B\2/g' comparison.md
+          cat comparison.md >> "$GITHUB_STEP_SUMMARY"
+          # A comment can be at most 65,536 characters. A release that breaks
+          # most charms gives a table longer than that, so then the comment
+          # keeps what comes before the table (the pass rates and the lists of
+          # charms that changed) and points at the run for the rest.
+          if (( $(wc -c < comparison.md) > 60000 )); then
+            {
+              awk '/^\| Charm \|/ || /^<details>/ { exit } { print }' comparison.md
+              echo "_The table is too long for a comment: see [the run's summary]($RUN_URL)._"
+            } > comment.md
+          else
+            cp comparison.md comment.md
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: comparison
+          path: comment.md
+
+  comment:
+    name: Comment on the pull request
+    needs: compare
+    if: ${{ !cancelled() && inputs.pr != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write  # To comment on the release pull request.
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: comparison
+
+      - name: Comment on the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+        run: gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file comment.md
