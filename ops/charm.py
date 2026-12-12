@@ -1063,20 +1063,27 @@ class SecretEvent(HookEvent):
         super().__init__(handle)
         self._id = id
         self._label = label
+        self._secret: model.Secret | None = None
 
     @property
     def secret(self) -> model.Secret:
         """The secret instance this event refers to.
 
+        This is the same :class:`Secret <ops.Secret>` object each time, so a
+        change made through it, such as a new label, is seen by later calls
+        in the same handler.
+
         Note that the secret content is not retrieved from the secret storage
         until :meth:`Secret.get_content()` is called.
         """
-        backend = self.framework.model._backend
-        return model.Secret(
-            backend=backend,
-            id=self._id,
-            label=self._label,
-        )
+        if self._secret is None:
+            backend = self.framework.model._backend
+            self._secret = model.Secret(
+                backend=backend,
+                id=self._id,
+                label=self._label,
+            )
+        return self._secret
 
     def snapshot(self) -> dict[str, Any]:
         """Used by the framework to serialize the event to disk.
@@ -1092,6 +1099,7 @@ class SecretEvent(HookEvent):
         """
         self._id = cast('str', snapshot['id'])
         self._label = cast('str | None', snapshot['label'])
+        self._secret = None
 
 
 class SecretChangedEvent(SecretEvent):
