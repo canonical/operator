@@ -4982,7 +4982,8 @@ class TestExec:
         """
         thread_errors: list[threading.ExceptHookArgs] = []
         monkeypatch.setattr(threading, 'excepthook', thread_errors.append)
-        stdio, stderr, _ = self.add_responses(client, '123', 0)
+        # The exit code of a process killed with SIGKILL.
+        stdio, stderr, control = self.add_responses(client, '123', 137)
         stdio.receives.append('{"command":"end"}')
         stderr.receives.append('{"command":"end"}')
 
@@ -5022,8 +5023,68 @@ class TestExec:
             with pytest.raises(expected):
                 getattr(process, method)()
 
+        assert control.sends == [('TXT', '{"command": "signal", "signal": {"name": "SIGKILL"}}')]
         assert stdio.sends[-1] == ('TXT', '{"command":"end"}')
         assert thread_errors == []
+
+    def test_wait_stdin_error_after_exit(
+        self, client: MockClient, monkeypatch: pytest.MonkeyPatch
+    ):
+        """An error from input that a process which finished by itself never read isn't raised."""
+        thread_errors: list[threading.ExceptHookArgs] = []
+        monkeypatch.setattr(threading, 'excepthook', thread_errors.append)
+        # The process exits normally, so the kill sent after the error came too late.
+        stdio, stderr, control = self.add_responses(client, '123', 0)
+        stdio.receives.append('{"command":"end"}')
+        stderr.receives.append('{"command":"end"}')
+
+        process = client.exec(['head', '-c', '10'], stdin=io.StringIO('é'), encoding='ascii')
+        process.wait()
+
+        assert control.sends == [('TXT', '{"command": "signal", "signal": {"name": "SIGKILL"}}')]
+        assert stdio.sends[-1] == ('TXT', '{"command":"end"}')
+        assert thread_errors == []
+
+    def test_wait_stdin_error_change_err(self, client: MockClient):
+        self.add_responses(client, '123', -1, change_err='timed out')
+
+        process = client.exec(['cat'], stdin=io.StringIO('é'), encoding='ascii')
+        with pytest.raises(pebble.ChangeError) as excinfo:
+            process.wait()
+        assert isinstance(excinfo.value.__cause__, UnicodeEncodeError)
+
+    def test_wait_stdin_error_ends_input_after_finish(
+        self, client: MockClient, monkeypatch: pytest.MonkeyPatch
+    ):
+        """After a stdin error, the input is only ended once the killed process has finished."""
+        stdio, _, control = self.add_responses(client, '123', 137)
+        events: list[str] = []
+        killed = threading.Event()
+
+        def kill(msg: str):
+            events.append('kill')
+            killed.set()
+
+        def end(msg: str):
+            events.append('end')
+
+        wait_change = client.wait_change
+
+        def record_wait_change(*args: typing.Any, **kwargs: typing.Any) -> pebble.Change:
+            change = wait_change(*args, **kwargs)
+            events.append('finished')
+            return change
+
+        monkeypatch.setattr(pebble, '_END_AFTER_KILL_TIMEOUT', 30)
+        monkeypatch.setattr(control, 'send', kill)
+        monkeypatch.setattr(stdio, 'send', end)
+        monkeypatch.setattr(client, 'wait_change', record_wait_change)
+
+        process = client.exec(['cat'], stdin=io.StringIO('é'), encoding='ascii')
+        assert killed.wait(5)
+        with pytest.raises(UnicodeEncodeError):
+            process.wait()
+        assert events == ['kill', 'finished', 'end']
 
     @pytest.mark.parametrize('stdin_kind', ['bytes', 'file'])
     @pytest.mark.parametrize('method', ['wait', 'wait_output'])

@@ -519,6 +519,39 @@ def test_exec_writer_errors_preserve_first():
         assert calls == ['stdout', 'stderr']
 
 
+@pytest.mark.parametrize('stdin_kind', ['encode', 'read'])
+@pytest.mark.parametrize('method', ['wait', 'wait_output'])
+def test_exec_stdin_error(stdin_kind: str, method: str):
+    class ReadRaises(io.StringIO):
+        def read(self, size: int | None = -1) -> str:
+            raise ValueError('I/O operation on closed file.')
+
+    stdin, expected, recorded = {
+        'encode': (io.StringIO('héllo'), UnicodeEncodeError, 'héllo'),
+        'read': (ReadRaises(), ValueError, None),
+    }[stdin_kind]
+    state = State(
+        containers=[Container(name='foo', can_connect=True, execs={Exec(['foo'], stdout='out')})]
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), state) as mgr:
+        container = mgr.charm.unit.get_container('foo')
+        proc = container.exec(['foo'], stdin=stdin, encoding='ascii')
+        assert ctx.exec_history['foo'][0].stdin == recorded
+        with pytest.raises(expected):
+            getattr(proc, method)()
+
+
+def test_exec_stdin_str_encode_error():
+    state = State(containers=[Container(name='foo', can_connect=True, execs={Exec(['foo'])})])
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), state) as mgr:
+        container = mgr.charm.unit.get_container('foo')
+        # The real client encodes str input in exec(), not in a thread.
+        with pytest.raises(UnicodeEncodeError):
+            container.exec(['foo'], stdin='héllo', encoding='ascii')
+
+
 def test_pebble_custom_notice():
     notices = [
         Notice(key='example.com/foo'),
