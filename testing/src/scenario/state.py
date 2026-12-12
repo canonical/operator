@@ -1287,6 +1287,168 @@ class CheckInfo:
         )
 
 
+class ServiceStart(Enum):
+    """What happens when the charm asks Pebble to start a service."""
+
+    RUNS = 'runs'
+    """The service comes up and stays up. This is the default, so nothing
+    changes for existing tests that don't declare a :class:`ServiceBehaviour`."""
+
+    FAILS = 'fails'
+    """The service never comes up. :meth:`ops.Container.start`,
+    :meth:`ops.Container.restart`, :meth:`ops.Container.replan`, and
+    :meth:`ops.Container.autostart` all raise :class:`ops.pebble.ChangeError`
+    when asked to start this service, matching what real Pebble raises. As in
+    Pebble, ``start``, ``replan`` and ``autostart`` leave a service that's
+    already running alone, so only ``restart`` fails it then."""
+
+    EXITS = 'exits'
+    """The service comes up, and exits some time later.
+    :meth:`ops.Container.start`, :meth:`ops.Container.restart`,
+    :meth:`ops.Container.replan`, and :meth:`ops.Container.autostart` all
+    succeed for this service, because Pebble treats a start as successful once
+    the service has stayed up for one second. The exit happens as soon as the
+    call returns, so the charm's next Pebble call in the same hook already
+    sees it in the service's status, which depends on
+    :attr:`ServiceBehaviour.exit_code` and the service's ``on-success`` or
+    ``on-failure`` policy. As in Pebble, ``start``, ``replan`` and
+    ``autostart`` leave a service that's already running alone, so only
+    ``restart`` makes it exit again then.
+
+    If that policy is a shutdown (``shutdown``, ``success-shutdown`` or
+    ``failure-shutdown``), the status is
+    :attr:`ops.pebble.ServiceStatus.ERROR`, the call still succeeds, and then
+    Pebble shuts itself down: every later Pebble call in the run raises
+    :class:`ops.pebble.ConnectionError`, and the output state's container has
+    ``can_connect=False``."""
+
+
+class ServiceFailureMode(Enum):
+    """How a :attr:`ServiceStart.FAILS` service fails to start.
+
+    Only meaningful when :attr:`ServiceBehaviour.start` is
+    :attr:`ServiceStart.FAILS`.
+    """
+
+    CRASH = 'crash'
+    """The command execs, then exits immediately with
+    :attr:`ServiceBehaviour.exit_code`. Pebble fails the start whatever the
+    code, and applies the service's ``on-failure`` policy to a nonzero code
+    and its ``on-success`` policy to 0. The resulting status is
+    :attr:`ops.pebble.ServiceStatus.ERROR` for ``ignore`` after a nonzero
+    code, :attr:`ops.pebble.ServiceStatus.INACTIVE` for ``ignore`` after 0,
+    or the raw string ``'backoff'`` for ``restart`` (Pebble's default).
+    ``'backoff'`` has no :class:`ops.pebble.ServiceStatus` member, so
+    ``ServiceInfo.current`` is a plain :class:`str` in that case, exactly as
+    with real Pebble.
+
+    If that policy is a shutdown (``shutdown``, ``success-shutdown`` or
+    ``failure-shutdown``), the status is
+    :attr:`ops.pebble.ServiceStatus.ERROR`, the start still raises
+    :class:`ops.pebble.ChangeError` (its text names the action), and then
+    Pebble shuts itself down. The output state's container has
+    ``can_connect=False``, and later Pebble calls in the run behave as they do
+    for any container with ``can_connect=False``: most raise
+    :class:`ops.pebble.ConnectionError`, but getting checks or notices, and
+    recording a notice, still work. Juju restarts the container afterwards, so
+    to test the next hook, set ``can_connect=True`` again in its input state."""
+
+    EXEC_ERROR = 'exec-error'
+    """The configured command can't be exec'd at all (for example, the
+    binary doesn't exist). The resulting status is always
+    :attr:`ops.pebble.ServiceStatus.INACTIVE`: the process never started, so
+    Pebble's restart policy never engages."""
+
+
+@dataclasses.dataclass(frozen=True)
+class ServiceBehaviour:
+    """Mock data for how a Pebble service behaves when the charm starts it.
+
+    Mirrors :class:`Exec`: the test declares the outcome, and Scenario does
+    not derive it from the plan. A service with no declared
+    ``ServiceBehaviour`` comes up when started, as it did before, so existing
+    tests are unaffected.
+
+    For example, to simulate a service that fails to start::
+
+        Container(
+            "workload",
+            can_connect=True,
+            layers={"base": layer},
+            service_behaviours={
+                ServiceBehaviour("myapp", start=ServiceStart.FAILS),
+            },
+        )
+    """
+
+    service_name: str
+    """The name of the service this behaviour applies to."""
+
+    start: ServiceStart = ServiceStart.RUNS
+    """What happens when the charm asks Pebble to start this service."""
+
+    failure_mode: ServiceFailureMode = ServiceFailureMode.CRASH
+    """Which way a ``FAILS`` service fails to start. Ignored unless
+    :attr:`start` is :attr:`ServiceStart.FAILS`."""
+
+    exit_code: int = 1
+    """The code a ``FAILS`` or ``EXITS`` service exits with.
+
+    As in Pebble, 0 selects the service's ``on-success`` policy and any other
+    code its ``on-failure`` policy. Ignored for :attr:`ServiceStart.RUNS`,
+    and for a ``FAILS`` service whose :attr:`failure_mode` is
+    :attr:`ServiceFailureMode.EXEC_ERROR`, since that one never runs."""
+
+    emits: Sequence[Notice] = ()
+    """Notices the workload sends when this service starts.
+
+    The notices are recorded whenever the service starts, through
+    :meth:`ops.Container.start`, :meth:`ops.Container.restart`,
+    :meth:`ops.Container.replan` or :meth:`ops.Container.autostart`, and are
+    visible both to the charm during that run and in the output state. The
+    charm gets the ``pebble_custom_notice`` event in a later run, as it would
+    from Juju, so to test the handler, run the output state with
+    ``ctx.on.pebble_custom_notice``.
+    A :attr:`ServiceStart.FAILS` service never starts, so it emits nothing; a
+    :attr:`ServiceStart.EXITS` service does start, so it does. Pebble leaves a
+    service that's already running alone unless it's restarted, so only
+    :meth:`ops.Container.restart` makes a running service emit again.
+
+    Only the type, key and data are taken from each declared notice. The ID,
+    timestamps and occurrence count are assigned as Pebble assigns them, so
+    starting the service twice gives one notice with two occurrences.
+
+    For example::
+
+        Container(
+            "workload",
+            can_connect=True,
+            layers={"base": layer},
+            service_behaviours={
+                ServiceBehaviour("myapp", emits=[Notice("example.com/started")]),
+            },
+        )
+    """
+
+    def __post_init__(self):
+        object.__setattr__(self, 'emits', tuple(self.emits))
+        custom = (pebble.NoticeType.CUSTOM, pebble.NoticeType.CUSTOM.value)
+        for notice in self.emits:
+            if notice.type not in custom:
+                raise StateValidationError(
+                    f'service {self.service_name!r} emits notice {notice.key!r} of type '
+                    f'{notice.type!r}, but a workload can only send custom notices'
+                )
+
+    def __hash__(self) -> int:
+        # A Notice carries a mapping, so the generated field-wise hash won't
+        # do. Hash on the service name instead, as CheckInfo does on its name.
+        # Equality still compares every field, emits included. Each Notice
+        # gets its own ID, so two behaviours built separately with the same
+        # notices aren't equal.
+        return hash(self.service_name)
+
+
 @dataclasses.dataclass(frozen=True, init=False)
 class Container:
     """A Kubernetes container where a charm's workload runs."""
@@ -1314,8 +1476,14 @@ class Container:
     this means adding them in the order of the API calls.
     """
 
-    service_statuses: Mapping[str, pebble.ServiceStatus]
-    """The current status of each Pebble service running in the container."""
+    service_statuses: Mapping[str, pebble.ServiceStatus | str]
+    """The current status of each Pebble service running in the container.
+
+    Usually one of the :class:`ops.pebble.ServiceStatus` members. Real Pebble
+    can also report statuses that aren't in that enum, such as ``'backoff'``
+    for a service waiting to restart. In that case, this is the raw string,
+    matching :class:`ops.pebble.ServiceInfo`'s ``current``.
+    """
 
     mounts: Mapping[str, Mount]
     """Provides access to the contents of the simulated container filesystem.
@@ -1367,6 +1535,24 @@ class Container:
     check_infos: frozenset[CheckInfo]
     """All Pebble health checks that have been added to the container."""
 
+    service_behaviours: frozenset[ServiceBehaviour]
+    """Simulate what happens when the charm asks Pebble to start a service.
+
+    Specify a :class:`ServiceBehaviour` for each service whose start outcome
+    the test needs to control, at most one per service. A service with no
+    declared behaviour, or with :attr:`ServiceBehaviour.start` left at the
+    default :attr:`ServiceStart.RUNS`, behaves as it always has: it comes up.
+
+    For example::
+
+        container = Container(
+            name='foo',
+            service_behaviours={
+                ServiceBehaviour('myapp', start=ServiceStart.FAILS),
+            },
+        )
+    """
+
     def __init__(
         self,
         name: str,
@@ -1378,11 +1564,12 @@ class Container:
         # charm.
         _base_plan: Mapping[str, Any] = {},
         layers: Mapping[str, pebble.Layer] = {},
-        service_statuses: Mapping[str, pebble.ServiceStatus] = {},
+        service_statuses: Mapping[str, pebble.ServiceStatus | str] = {},
         mounts: Mapping[str, Mount] = {},
         execs: Iterable[Exec] = (),
         notices: Iterable[Notice] = (),
         check_infos: Iterable[CheckInfo] = (),
+        service_behaviours: Iterable[ServiceBehaviour] = (),
     ):
         # Juju passes the charm container name verbatim through to Kubernetes,
         # so the Kubernetes naming rules (RFC 1123 DNS label) apply.
@@ -1406,6 +1593,7 @@ class Container:
         # Stored as list for backwards compatibility.
         object.__setattr__(self, 'notices', list(notices))
         object.__setattr__(self, 'check_infos', frozenset(check_infos))
+        object.__setattr__(self, 'service_behaviours', frozenset(service_behaviours))
 
     def __hash__(self) -> int:
         return hash(self.name)
@@ -1452,10 +1640,20 @@ class Container:
                 startup = pebble.ServiceStartup.DISABLED
             else:
                 startup = pebble.ServiceStartup(service.startup)
+            if isinstance(status, pebble.ServiceStatus):
+                current: pebble.ServiceStatus | str = status
+            else:
+                # Real Pebble can report a status with no ServiceStatus member
+                # (for example 'backoff'); ServiceInfo.from_dict falls back to
+                # the raw string in that case, and so do we.
+                try:
+                    current = pebble.ServiceStatus(status)
+                except ValueError:
+                    current = status
             info = pebble.ServiceInfo(
                 name,
                 startup=startup,
-                current=pebble.ServiceStatus(status),
+                current=current,
             )
             infos[name] = info
         return infos

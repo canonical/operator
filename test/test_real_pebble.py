@@ -1064,8 +1064,6 @@ _NO_CONNECTION_CALLS: dict[str, _PebbleCase] = {
 }
 
 _NO_CONNECTION_XFAILS = {
-    'get_plan': _NO_CONNECTION,
-    'exec': _NO_CONNECTION,
     'get_checks': _NO_CONNECTION,
     'notify': _NO_CONNECTION,
     'get_notice': _NO_CONNECTION,
