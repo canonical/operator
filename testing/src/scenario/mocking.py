@@ -736,28 +736,41 @@ class _MockModelBackend(_ModelBackend):
     @_hook_command('secret-grant', 'id', 'relation_id', 'unit')
     def secret_grant(self, id: str, relation_id: int, *, unit: str | None = None):
         self._check_secrets_available('secret-grant')
+        # Juju checks the relation, and that the unit is in the remote
+        # application, before it looks at the secret.
+        remote_app = self.relation_remote_app_name(relation_id, _raise_on_error=True)
+        assert remote_app is not None  # guaranteed by _raise_on_error=True
+        if unit is not None and unit.split('/')[0] != remote_app:
+            raise ModelError(
+                f'ERROR cannot specify unit "{unit}" in relation to application "{remote_app}"\n'
+            )
         secret = self._get_secret(id)
+        if secret.owner == 'app' and not self.is_leader():
+            # Juju only looks in the secrets that the unit can manage, so to a
+            # follower the application's secrets are not found.
+            raise SecretNotFoundError(
+                f'App-owned secret {secret.id!r} can only be granted by the leader.',
+            )
         self._check_can_manage_secret(secret)
 
-        grantee = unit or self.relation_remote_app_name(
-            relation_id,
-            _raise_on_error=True,
-        )
-        assert grantee is not None  # guaranteed by _raise_on_error=True
+        grantee = unit or remote_app
         grants = cast('dict[int, frozenset[str]]', secret.remote_grants)
         grants[relation_id] = grants.get(relation_id, frozenset()).union({grantee})
 
     @_hook_command('secret-revoke', 'id', 'relation_id', 'unit')
     def secret_revoke(self, id: str, relation_id: int, *, unit: str | None = None):
         self._check_secrets_available('secret-revoke')
+        # Juju checks the relation before it looks at the secret.
+        remote_app = self.relation_remote_app_name(relation_id, _raise_on_error=True)
+        assert remote_app is not None  # guaranteed by _raise_on_error=True
+        # Juju accepts revoking a secret that the unit can't manage, and fails
+        # the hook when it commits the changes. Raising here instead is
+        # deliberate, so that the test fails where the hook would. (For a secret
+        # that doesn't exist, Juju 3.6 also fails the hook, and Juju 4.0 doesn't.)
         secret = self._get_secret(id)
         self._check_can_manage_secret(secret)
 
-        grantee = unit or self.relation_remote_app_name(
-            relation_id,
-            _raise_on_error=True,
-        )
-        assert grantee is not None  # guaranteed by _raise_on_error=True
+        grantee = unit or remote_app
         grants = cast('dict[int, frozenset[str]]', secret.remote_grants)
         # Juju accepts revoking a grant that was never made.
         if relation_id not in grants:
