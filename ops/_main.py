@@ -507,7 +507,7 @@ class _Manager:
         """Finalise the manager."""
         self._finalise()
 
-    def _finalise(self):
+    def _finalise(self) -> None:
         """Restore the breakpoint hook, end the root span, and shut tracing down."""
         # A subclass can catch an exception from __init__ and still call destroy().
         if self._finalised:
