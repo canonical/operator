@@ -214,7 +214,9 @@ jobs:
   comment:
     name: Comment on the pull request
     needs: compare
-    if: ${{ !cancelled() && inputs.pr != '' }}
+    # Only post what compare wrote. If compare failed, a comparison artifact
+    # could have come from a check job, which runs third-party code.
+    if: ${{ !cancelled() && needs.compare.result == 'success' && inputs.pr != '' }}
     runs-on: ubuntu-latest
     permissions:
       pull-requests: write  # To comment on the release pull request.
