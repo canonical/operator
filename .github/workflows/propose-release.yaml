@@ -99,9 +99,10 @@ jobs:
       - name: Update the version files
         env:
           VERSION: ${{ steps.propose.outputs.version }}
+          DATE: ${{ steps.propose.outputs.date }}
         run: |
           set -euo pipefail
-          python3 release-tools/.github/release/update-release-versions.py --version "$VERSION"
+          python3 release-tools/.github/release/update-release-versions.py --version "$VERSION" --date "$DATE"
           uv lock
           git --no-pager diff --stat
 

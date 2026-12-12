@@ -17,7 +17,7 @@ it needs comes from the environment the workflow sets:
 
 It writes the changelog entry for the commits since the last tag to
 `$RUNNER_TEMP/changes-entry.md`, for the later steps, and sets `previous`,
-`version` and `newest` as step outputs.
+`version`, `newest` and `date` (the entry's date) as step outputs.
 Every refusal is a workflow error annotation and a non-zero exit.
 """
 
@@ -195,6 +195,9 @@ def main() -> None:
     print(f'Releasing {version}, from the {count} commits since {previous}.')
     with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
         f.write(f'previous={previous}\nversion={version}\nnewest={newest_release()}\n')
+        # The versions table is dated by a later step, which must use the same
+        # date as the changelog entry.
+        f.write(f'date={today.isoformat()}\n')
 
 
 if __name__ == '__main__':
