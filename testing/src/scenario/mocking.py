@@ -1300,8 +1300,12 @@ class _MockPebbleClient(_TestingPebbleClient):
             behaviour = failing_by_name.get(name)
             if behaviour is None:
                 # Pebble emits a Done task for services that did start, not
-                # only for the failures.
-                tasks.append(_task(name, 'start', 'Done'))
+                # only for the failures. For one that was already running, it
+                # also logs that on the task.
+                log = None
+                if name in running:
+                    log = [f'{_rfc3339_now()} INFO Service "{name}" already started.']
+                tasks.append(_task(name, 'start', 'Done', log))
                 continue
             reason, status, log = self._service_failure_detail(known_services[name], behaviour)
             self._service_status[name] = status
