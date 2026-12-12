@@ -1246,7 +1246,7 @@ class _MockPebbleClient(_TestingPebbleClient):
             proc_stdout = None
             try:
                 stdout.write(handler.stdout)
-            except Exception as exc:
+            except Exception as exc:  # ruff: ignore[blind-except]  # Raised when the caller waits.
                 writer_error = exc
         if stderr is None:
             proc_stderr = self._transform_exec_handler_output(handler.stderr, encoding)
@@ -1254,7 +1254,7 @@ class _MockPebbleClient(_TestingPebbleClient):
             proc_stderr = None
             try:
                 stderr.write(handler.stderr)
-            except Exception as exc:
+            except Exception as exc:  # ruff: ignore[blind-except]  # Raised when the caller waits.
                 if writer_error is None:
                     writer_error = exc
 
