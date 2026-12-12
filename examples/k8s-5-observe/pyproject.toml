@@ -25,27 +25,27 @@ requires-python = ">=3.10"
 # then inspect the libraries for dependencies specified in PYDEPS. List those dependencies here.
 dependencies = [
     "cosl>=1.9.1,<2",
-    "ops~=3.8",
+    "ops~=3.10",
 ]
 
 [dependency-groups]
 # Dependencies of linting and static type checks
 lint = [
-    "ruff~=0.16",
+    "ruff~=0.17",
     "codespell>=2.4,<3",
     "pyright>=1.1,<2",
 ]
 # Dependencies of unit tests
 unit = [
-    "coverage[toml]>=7.15,<8",
+    "coverage[toml]>=7.16,<8",  # Minimum is 7.16 to be compatible with Python 3.10.
     "ops[testing]",  # uv will use the correct version based on the 'ops' dependency.
-    "pytest>=9.1,<10",
+    "pytest>=9.2,<10",
 ]
 # Dependencies of integration tests
 integration = [
-    "jubilant>=1.11,<2",
-    "pytest>=9.1,<10",
-    "pytest-jubilant>=2.1,<3",
+    "jubilant>=1.15,<2",
+    "pytest>=9.2,<10",
+    "pytest-jubilant>=2.3,<3",
     "PyYAML>=6.0,<7",
 ]
 
