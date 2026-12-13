@@ -72,7 +72,7 @@ def test_pebble_ready_writes_config_file():
     """Test that on pebble-ready, a config file is written."""
     # Arrange: setting up the inputs
     ctx = testing.Context(MyCharm)
-    container = testing.Container(name='some-container', can_connect=True)
+    container = testing.Container(name='workload', can_connect=True)
     state_in = testing.State(
         containers=[container],
         leader=True,
@@ -82,7 +82,7 @@ def test_pebble_ready_writes_config_file():
     state_out = ctx.run(ctx.on.pebble_ready(container=container), state_in)
 
     # Assert:
-    container_fs = state_out.get_container('some-container').get_filesystem(ctx)
+    container_fs = state_out.get_container('workload').get_filesystem(ctx)
     cfg_file = container_fs / 'etc' / 'config.yaml'
     config = yaml.safe_load(cfg_file.read_text())
     assert config['message'] == 'Hello, world!'
