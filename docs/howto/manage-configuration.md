@@ -42,7 +42,7 @@ IDE know what Python type the options should be, and provides a place to do
 additional validation.
 
 The following example uses [Pydantic](https://docs.pydantic.dev) to validate the
-options from above. Add `pydantic` to your charm's dependencies. For example, run
+`name` and `skin` options. Add `pydantic` to your charm's dependencies. For example, run
 `uv add pydantic`.
 
 ```python
