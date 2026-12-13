@@ -50,7 +50,7 @@ This follows the typical test structure:
 - Act by calling `Context.run`
 - Assert expected outputs or function calls.
 
-For example, suppose that `MyCharm` uses `Container.Push` to write a YAML config file on the pebble-ready event:
+For example, suppose that `MyCharm` uses [`Container.push`](ops.Container.push) to write a YAML config file on the pebble-ready event:
 
 ```python
 def _on_pebble_ready(self, event: ops.PebbleReadyEvent):
