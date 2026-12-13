@@ -52,20 +52,19 @@ _INT64_MAX = 2**63 - 1
 
 _names = st.text(min_size=1, max_size=20)
 _keys = st.text(min_size=1, max_size=10)
-# Integers outside int64 (test_out_of_range_int_attribute) and floats that
-# aren't finite (test_non_finite_float_attribute) are known differences.
+# Integers outside int64 are a known difference (test_out_of_range_int_attribute).
 _scalars = st.one_of(
     st.text(max_size=20),
     st.booleans(),
     st.integers(_INT64_MIN, _INT64_MAX),
-    st.floats(allow_nan=False, allow_infinity=False),
+    st.floats(),
 )
 # The SDK only keeps sequences whose items all have the same type.
 _sequences = st.one_of(
     st.lists(st.text(max_size=10), max_size=4),
     st.lists(st.booleans(), max_size=4),
     st.lists(st.integers(_INT64_MIN, _INT64_MAX), max_size=4),
-    st.lists(st.floats(allow_nan=False, allow_infinity=False), max_size=4),
+    st.lists(st.floats(), max_size=4),
 ).map(tuple)
 _attributes = st.dictionaries(_keys, st.one_of(_scalars, _sequences), max_size=5)
 # Nanoseconds since the epoch, from 1970 to about 2262.
@@ -86,6 +85,17 @@ _remote_parents = st.builds(
     is_remote=st.just(True),
     trace_flags=st.just(trace.TraceFlags(1)),
 )
+_links = st.builds(
+    trace.Link,
+    st.builds(
+        trace.SpanContext,
+        trace_id=_trace_ids,
+        span_id=_span_ids,
+        is_remote=st.booleans(),
+        trace_flags=st.sampled_from([trace.TraceFlags(0), trace.TraceFlags(1)]),
+    ),
+    _attributes,
+)
 
 
 class _DrawnIds(id_generator.IdGenerator):
@@ -105,8 +115,7 @@ class _DrawnIds(id_generator.IdGenerator):
 def _spans(draw: st.DrawFn) -> list[sdk_trace.ReadableSpan]:
     """Spans from one or two providers and a few tracers, some of them children of earlier ones.
 
-    The spans have no links, which are a known difference (test_links). Each
-    provider's resource starts with its own ``provider.number``, which is too
+    Each provider's resource starts with its own ``provider.number``, which is too
     long for ``_keys`` to draw, so no two resources are alike: resources that
     share a key are known differences (test_resources_with_a_key_of_different_types
     and test_equal_resources_of_different_types).
@@ -131,6 +140,7 @@ def _spans(draw: st.DrawFn) -> list[sdk_trace.ReadableSpan]:
             context=trace.set_span_in_context(parent) if parent is not None else None,
             kind=draw(st.sampled_from(trace.SpanKind)),
             attributes=draw(_attributes),
+            links=draw(st.lists(_links, max_size=2)),
             start_time=start,
         )
         for _ in range(draw(st.integers(0, 2))):
@@ -147,8 +157,9 @@ def _spans(draw: st.DrawFn) -> list[sdk_trace.ReadableSpan]:
 
 
 _ID_FIELDS = ('traceId', 'spanId', 'parentSpanId')
-# The low byte of a span's flags holds the W3C trace flags, which OTLP specifies
-# (SPAN_FLAGS_TRACE_FLAGS_MASK) and the official Python encoder leaves out.
+# The low byte of the flags of a span or link holds the W3C trace flags, which
+# OTLP specifies (SPAN_FLAGS_TRACE_FLAGS_MASK) and the official Python encoder
+# leaves out.
 _TRACE_FLAGS_MASK = 0xFF
 
 
@@ -181,12 +192,19 @@ def _parse(payload: bytes) -> trace_service_pb2.ExportTraceServiceRequest:
     )
 
 
+def _mask_trace_flags(item: dict[str, Any]):
+    if 'flags' in item:
+        item['flags'] = int(item['flags']) & ~_TRACE_FLAGS_MASK
+        if not item['flags']:
+            del item['flags']
+
+
 def _comparable(request: trace_service_pb2.ExportTraceServiceRequest) -> dict[str, Any]:
     """The request as a dict, in an order and with flags that both encoders agree on.
 
     Our encoder sorts resources and scopes, and the official one keeps them in
     the order it meets them, so both are sorted here. The trace flags in the low
-    byte of ``flags`` are masked out (see ``_TRACE_FLAGS_MASK``).
+    byte of each span's and link's ``flags`` are masked out (see ``_TRACE_FLAGS_MASK``).
     """
     data = json_format.MessageToDict(request)
     resource_spans = cast('list[dict[str, Any]]', data.get('resourceSpans', []))
@@ -194,10 +212,9 @@ def _comparable(request: trace_service_pb2.ExportTraceServiceRequest) -> dict[st
         scope_spans = cast('list[dict[str, Any]]', resource_span.get('scopeSpans', []))
         for scope_span in scope_spans:
             for span in cast('list[dict[str, Any]]', scope_span.get('spans', [])):
-                if 'flags' in span:
-                    span['flags'] = int(span['flags']) & ~_TRACE_FLAGS_MASK
-                    if not span['flags']:
-                        del span['flags']
+                _mask_trace_flags(span)
+                for link in cast('list[dict[str, Any]]', span.get('links', [])):
+                    _mask_trace_flags(link)
         scope_spans.sort(key=lambda item: json.dumps(item.get('scope', {}), sort_keys=True))
     resource_spans.sort(key=lambda item: json.dumps(item.get('resource', {}), sort_keys=True))
     return data
@@ -287,12 +304,6 @@ def test_out_of_range_int_attribute(value: int):
     assert [attribute.key for attribute in encoded.attributes] == ['small']
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=json_format.ParseError,
-    reason='a float that is not finite is written as a bare Infinity, -Infinity or NaN, '
-    'which is not JSON, so the whole payload fails to parse',
-)
 @pytest.mark.parametrize('value', [float('inf'), float('-inf'), float('nan')])
 def test_non_finite_float_attribute(value: float):
     tracer = sdk_trace.TracerProvider().get_tracer('test')
@@ -301,7 +312,6 @@ def test_non_finite_float_attribute(value: float):
     _assert_same_as_official([_span(tracer, attributes={'x': value})])
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason='span links are never sent')
 def test_links():
     tracer = sdk_trace.TracerProvider().get_tracer('test')
     link = trace.Link(trace.SpanContext(trace_id=1, span_id=2, is_remote=True), {'a': 'b'})
