@@ -111,19 +111,17 @@ peers:
     interface: gossip
 ```
 
-Using `State.from_context` will automatically add in a `testing.Container` and `testing.PeerRelation`. For example:
+Using `State.from_context` will automatically add in a `testing.Container`, and a `testing.PeerRelation` unless you pass one. For example:
 
 ```python
 def test_peer_changed():
     ctx = testing.Context(MyCharm)
+    peer = testing.PeerRelation('group-chat', peers_data={1: {}})
     # We can pass in all of the arguments for `State()` as well.
-    state_in = testing.State.from_context(ctx, leader=True)
-    rel_in = state_in.get_relations('group-chat')[0]
-    state_out = ctx.run(
-        ctx.on.relation_changed(rel_in, remote_unit=1), state_in
-    )
-    rel_out = state_out.get_relation(rel_in.id)
-    assert rel_out.peers_data == ...
+    state_in = testing.State.from_context(ctx, leader=True, relations={peer})
+    state_out = ctx.run(ctx.on.relation_changed(peer, remote_unit=1), state_in)
+    rel_out = state_out.get_relation(peer.id)
+    # Check what the charm wrote, for example in rel_out.local_app_data.
 ```
 
 See more: [](ops.testing.State.from_context)
