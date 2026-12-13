@@ -527,6 +527,33 @@ def test_exec_bytes_wait_output_error():
         assert exc_info.value.stderr == b'err'  # type: ignore
 
 
+def test_exec_text_writer_without_encoding():
+    # With encoding=None, Pebble writes bytes, so a text writer fails, and the
+    # error is raised from wait().
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), _bytes_exec_state()) as mgr:
+        container = mgr.charm.unit.get_container('foo')
+        proc = container.exec(['foo'], stdout=io.StringIO(), encoding=None)  # type: ignore
+        with pytest.raises(TypeError):
+            proc.wait()  # type: ignore
+
+
+@pytest.mark.parametrize(
+    ('stdin', 'encoding', 'message'),
+    [
+        ('input', None, 'encoding must be set if stdin is str'),
+        (b'input', 'utf-8', 'encoding must be None if stdin is bytes'),
+    ],
+)
+def test_exec_stdin_encoding_mismatch(stdin: str | bytes, encoding: str | None, message: str):
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), _bytes_exec_state()) as mgr:
+        container = mgr.charm.unit.get_container('foo')
+        with pytest.raises(ValueError, match=message):
+            container.exec(['foo'], stdin=stdin, encoding=encoding)  # type: ignore
+        assert ctx.exec_history.get('foo', []) == []
+
+
 def test_exec_writer_errors_preserve_first():
     # Real Pebble writes each stream in its own thread, so which error it raises when
     # both writers fail depends on timing. Failing stdout first is only what the mock does.

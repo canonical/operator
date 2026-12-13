@@ -1217,6 +1217,12 @@ class _MockPebbleClient(_TestingPebbleClient):
         combine_stderr: bool = False,
         **kwargs: Any,
     ):
+        # Real Pebble checks these before it sends anything.
+        if isinstance(stdin, str) and encoding is None:
+            raise ValueError('encoding must be set if stdin is str')
+        if isinstance(stdin, bytes) and encoding is not None:
+            raise ValueError('encoding must be None if stdin is bytes')
+
         handler = self._find_exec_handler(command)
         if not handler:
             raise ExecError(
