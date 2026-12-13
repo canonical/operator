@@ -8,7 +8,7 @@ See also: [](#testing)
 First of all, install the Ops testing framework and pytest. To do this in a virtual environment while we're developing, use `pip` or a different package manager. For example:
 
 ```
-pip install ops[testing] pytest
+pip install 'ops[testing]' pytest
 ```
 
 Or using `pyproject.toml`:
