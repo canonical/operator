@@ -250,6 +250,25 @@ peers:
                 with pytest.raises(FileNotFoundError, match='state-get'):
                     self._check(ops.CharmBase, use_juju_for_storage=True)
 
+    def test_juju_storage_skips_restricted_context(self):
+        # Controller storage can't be used in a restricted context, so the
+        # dispatch stops before the charm is created.
+        initialised: list[bool] = []
+
+        class MyCharm(ops.CharmBase):
+            def __init__(self, framework: ops.Framework):
+                super().__init__(framework)
+                initialised.append(True)
+
+        environ = {'JUJU_DISPATCH_PATH': 'hooks/collect-metrics', 'JUJU_VERSION': '3.6.0'}
+        with patch('ops.storage.juju_backend_available') as juju_backend_available:
+            juju_backend_available.return_value = True
+            with pytest.warns(DeprecationWarning, match='Controller storage'):
+                with pytest.raises(SystemExit) as exc_info:
+                    self._check(MyCharm, use_juju_for_storage=True, extra_environ=environ)
+        assert exc_info.value.code == 0
+        assert initialised == []
+
 
 @patch('sys.argv', new=('hooks/config-changed',))
 @patch('ops._main._Manager._setup_root_logging', new=lambda *a, **kw: None)  # type: ignore
