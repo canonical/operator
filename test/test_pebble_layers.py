@@ -23,6 +23,28 @@ from ops._private import pebble_layers
 
 
 class TestMergeService:
+    def test_merge_unknown_fields(self):
+        # Each unknown field replaces the one with the same name, and the
+        # others are kept.
+        base = pebble.Service(
+            'svc',
+            typing.cast(
+                'pebble.ServiceDict',
+                {'override': 'replace', 'foo': 'a', 'keep': {'x': 1}, 'swap': [1]},
+            ),
+        )
+        other = pebble.Service(
+            'svc',
+            typing.cast('pebble.ServiceDict', {'override': 'merge', 'foo': 'b', 'swap': [2]}),
+        )
+        pebble_layers.merge_service(base, other)
+        assert base.to_dict() == {
+            'override': 'replace',
+            'foo': 'b',
+            'keep': {'x': 1},
+            'swap': [2],
+        }
+
     def test_merge(self):
         s = pebble.Service(
             'Name 1',
@@ -102,6 +124,16 @@ class TestMergeService:
 
 
 class TestMergeCheck:
+    def test_merge_unknown_fields(self):
+        base = pebble.Check(
+            'chk', typing.cast('pebble.CheckDict', {'override': 'replace', 'keep': 1, 'swap': 'a'})
+        )
+        other = pebble.Check(
+            'chk', typing.cast('pebble.CheckDict', {'override': 'merge', 'swap': 'b', 'new': 'c'})
+        )
+        pebble_layers.merge_check(base, other)
+        assert base.to_dict() == {'override': 'replace', 'keep': 1, 'swap': 'b', 'new': 'c'}
+
     def test_merge_keeps_level(self):
         base = pebble.Check(
             'chk', {'override': 'replace', 'level': 'alive', 'http': {'url': 'http://a/'}}
@@ -144,6 +176,17 @@ class TestMergeCheck:
 
 
 class TestMergeLogTarget:
+    def test_merge_unknown_fields(self):
+        base = pebble.LogTarget(
+            'tgt',
+            typing.cast('pebble.LogTargetDict', {'override': 'replace', 'keep': 1, 'swap': 'a'}),
+        )
+        other = pebble.LogTarget(
+            'tgt', typing.cast('pebble.LogTargetDict', {'override': 'merge', 'swap': 'b'})
+        )
+        pebble_layers.merge_log_target(base, other)
+        assert base.to_dict() == {'override': 'replace', 'keep': 1, 'swap': 'b'}
+
     def test_merge_keeps_override(self):
         base = pebble.LogTarget(
             'tgt', {'override': 'replace', 'type': 'loki', 'location': 'http://a/'}
@@ -252,6 +295,26 @@ class TestCombineLayers:
         combined = pebble_layers.combine_layers([('first', first), ('last', last)])
         assert combined.summary == 'last'
         assert combined.description == ''
+
+    def test_unknown_sections(self):
+        # Each entry of a section we don't model replaces the entry with the same name, and
+        # any other value replaces the existing one.
+        base = pebble.Layer(
+            typing.cast(
+                'pebble.LayerDict',
+                {'foos': {'a': {'x': 1}, 'b': {'x': 2}}, 'bar': 1, 'baz': [1]},
+            )
+        )
+        over = pebble.Layer(typing.cast('pebble.LayerDict', {'foos': {'b': {'x': 3}}, 'baz': [2]}))
+        base_dict, over_dict = base.to_dict(), over.to_dict()
+        combined = pebble_layers.combine_layers([('base', base), ('over', over)])
+        assert combined.to_dict() == {
+            'foos': {'a': {'x': 1}, 'b': {'x': 3}},
+            'bar': 1,
+            'baz': [2],
+        }
+        assert base.to_dict() == base_dict
+        assert over.to_dict() == over_dict
 
     def test_layers_not_changed(self):
         # Pebble only changes its copies of the entries.

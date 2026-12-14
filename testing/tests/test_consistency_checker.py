@@ -7,7 +7,11 @@ import dataclasses
 from typing import Any
 
 import pytest
-from scenario._consistency_checker import check_consistency
+from scenario._consistency_checker import (
+    _config_value_has_type,
+    check_consistency,
+    check_relation_consistency,
+)
 from scenario.context import Context
 from scenario.errors import InconsistentScenarioError
 from scenario.state import (
@@ -22,6 +26,7 @@ from scenario.state import (
     Notice,
     PeerRelation,
     Relation,
+    RelationBase,
     Resource,
     Secret,
     State,
@@ -365,7 +370,7 @@ def test_bad_config_option_type():
     (
         ('string', 'foo', 1),
         ('int', 1, '1'),
-        ('float', 1.0, 1),
+        ('float', 1.0, '1.0'),
         ('boolean', False, 'foo'),
     ),
 )
@@ -383,6 +388,54 @@ def test_config_types(config_type: tuple[str, Any, Any]):
     )
 
 
+@pytest.mark.parametrize(
+    'type_name,value,consistent',
+    [
+        # Juju's int doesn't accept a bool, and its float accepts an int.
+        ('int', True, False),
+        ('int', 1.0, False),
+        ('float', 1, True),
+        ('float', False, False),
+        ('boolean', 1, False),
+        ('string', True, False),
+    ],
+)
+def test_config_types_match_juju(type_name: str, value: Any, consistent: bool):
+    asserter = assert_consistent if consistent else assert_inconsistent
+    asserter(
+        State(config={'foo': value}),
+        Event('bar'),
+        _CharmSpec(MyCharm, {}, config={'options': {'foo': {'type': type_name}}}),
+    )
+
+
+@pytest.mark.parametrize(
+    'type_name,value,expected',
+    [
+        ('string', 'x', True),
+        ('string', 1, False),
+        ('secret', 'secret:co28kefmp25c77utl3n0', True),
+        ('secret', 1, False),
+        ('boolean', False, True),
+        ('boolean', 0, False),
+        ('int', 1, True),
+        ('int', True, False),
+        ('int', 1.0, False),
+        ('float', 1.5, True),
+        ('float', 1, True),
+        ('float', True, False),
+        ('float', '1.5', False),
+    ],
+)
+def test_config_value_has_type(type_name: str, value: object, expected: bool):
+    assert _config_value_has_type(value, type_name) is expected
+
+
+def test_config_value_has_type_unknown_type():
+    with pytest.raises(ValueError):
+        _config_value_has_type(1, 'unknown')
+
+
 @pytest.mark.parametrize('juju_version', ('3.4', '3.5', '4.0'))
 def test_config_secret(juju_version: str):
     assert_consistent(
@@ -395,21 +448,25 @@ def test_config_secret(juju_version: str):
         State(config={'foo': 1}),
         Event('bar'),
         _CharmSpec(MyCharm, {}, config={'options': {'foo': {'type': 'secret'}}}),
+        juju_version=juju_version,
     )
     assert_inconsistent(
         State(config={'foo': 'co28kefmp25c77utl3n0'}),
         Event('bar'),
         _CharmSpec(MyCharm, {}, config={'options': {'foo': {'type': 'secret'}}}),
+        juju_version=juju_version,
     )
     assert_inconsistent(
         State(config={'foo': 'secret:secret'}),
         Event('bar'),
         _CharmSpec(MyCharm, {}, config={'options': {'foo': {'type': 'secret'}}}),
+        juju_version=juju_version,
     )
     assert_inconsistent(
         State(config={'foo': 'secret:co28kefmp25c77utl3n!'}),
         Event('bar'),
         _CharmSpec(MyCharm, {}, config={'options': {'foo': {'type': 'secret'}}}),
+        juju_version=juju_version,
     )
 
 
@@ -573,6 +630,39 @@ def test_relation_changed_without_available_remote_unit_is_inconsistent():
     )
 
 
+def _departed_relation_results(relation: RelationBase, departing_unit: int):
+    event = Event(
+        f'{relation.endpoint}_relation_departed',
+        _relation=relation,
+        _relation_departed_unit_id=departing_unit,
+    )
+    meta = {'requires': {'foo': {'interface': 'bar'}}, 'peers': {'peers': {'interface': 'p'}}}
+    return check_relation_consistency(
+        state=State(relations={relation}),
+        event=event,
+        charm_spec=_CharmSpec(MyCharm, meta),
+        juju_version=ops.JujuVersion('3.6.0'),
+        unit_id=0,
+    )
+
+
+@pytest.mark.parametrize('remote_units', [{}, {0: {}, 1: {}}])
+def test_relation_departed_uses_the_departing_unit_as_the_remote_unit(
+    remote_units: dict[int, dict[str, str]],
+):
+    # No error for a missing remote unit, and no warning about picking one.
+    results = _departed_relation_results(Relation('foo', remote_units_data=remote_units), 2)
+    assert results.errors == []
+    assert results.warnings == []
+
+
+def test_peer_relation_departed_by_this_unit_still_needs_a_remote_unit():
+    results = _departed_relation_results(PeerRelation('peers'), 0)
+    assert results.errors == [
+        "'peers_relation_departed' must provide a remote unit. Pass in `remote_unit`."
+    ]
+
+
 def test_action_not_in_meta_inconsistent():
     ctx = Context(MyCharm, meta={'name': 'foo'}, actions={'foo': {}})
     assert_inconsistent(
@@ -690,18 +780,16 @@ def test_action_params_no_type_is_not_missing():
 
 
 @pytest.mark.parametrize(
-    'juju_version,additional_properties,warns',
+    'juju_version,additional_properties',
     [
-        ('3.6', True, False),
-        ('3.6', None, True),
-        ('4.0', True, False),
+        ('3.6', True),
+        ('3.6', None),
+        ('4.0', True),
     ],
 )
 def test_action_params_not_declared_allowed(
     juju_version: str,
     additional_properties: bool | None,
-    warns: bool,
-    caplog: pytest.LogCaptureFixture,
 ):
     action_spec: dict[str, Any] = {'params': {}}
     if additional_properties is not None:
@@ -710,7 +798,6 @@ def test_action_params_not_declared_allowed(
     spec = _CharmSpec(MyCharm, meta={}, actions={'foo': action_spec})
     event = ctx.on.action('foo', params={'bar': 'baz'})
     assert_consistent(State(), event, spec, juju_version=juju_version)
-    assert ('Set `additionalProperties`' in caplog.text) == warns
 
 
 @pytest.mark.parametrize(
@@ -732,6 +819,43 @@ def test_action_params_not_declared_rejected(
     event = ctx.on.action('foo', params={'bar': 'baz'})
     with pytest.raises(InconsistentScenarioError, match='missing from action specification'):
         check_consistency(State(), event, spec, juju_version, 0)
+
+
+@pytest.mark.parametrize(
+    'env_version,juju_version,consistent',
+    [('4.0', '3.6', True), ('3.6', '4.0', False)],
+)
+def test_action_params_not_declared_uses_the_context_juju_version(
+    monkeypatch: pytest.MonkeyPatch, env_version: str, juju_version: str, consistent: bool
+):
+    # The default for additionalProperties comes from the Juju version the
+    # test runs under, not from the test runner's JUJU_VERSION.
+    monkeypatch.setenv('JUJU_VERSION', env_version)
+    ctx = Context(MyCharm, meta={'name': 'foo'}, actions={'foo': {}})
+    spec = _CharmSpec(MyCharm, meta={}, actions={'foo': {'params': {}}})
+    event = ctx.on.action('foo', params={'bar': 'baz'})
+    asserter = assert_consistent if consistent else assert_inconsistent
+    asserter(State(), event, spec, juju_version=juju_version)
+
+
+@pytest.mark.parametrize(
+    'param_type,value,consistent',
+    [
+        # JSON Schema's integer and number don't accept a boolean.
+        ('integer', True, False),
+        ('number', False, False),
+        ('integer', 1, True),
+        ('number', 1.5, True),
+        (['integer', 'boolean'], True, True),
+        ('boolean', True, True),
+    ],
+)
+def test_action_param_bool_is_not_a_number(param_type: Any, value: Any, consistent: bool):
+    ctx = Context(MyCharm, meta={'name': 'foo'}, actions={'foo': {}})
+    spec = _CharmSpec(MyCharm, meta={}, actions={'foo': {'params': {'bar': {'type': param_type}}}})
+    event = ctx.on.action('foo', params={'bar': value})
+    asserter = assert_consistent if consistent else assert_inconsistent
+    asserter(State(), event, spec)
 
 
 @pytest.mark.parametrize('juju_version', ['3.6-beta1', '3.6.9.1', '4.0-rc2'])

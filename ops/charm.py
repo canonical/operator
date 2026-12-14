@@ -1705,6 +1705,10 @@ def _juju_fields(cls: type[object]) -> dict[str, str]:
     juju_to_arg: dict[str, str] = {}
     if dataclasses.is_dataclass(cls):
         for field in dataclasses.fields(cls):
+            # A field that isn't an __init__ argument, such as one that
+            # __post_init__ derives from the others, can't be passed to the class.
+            if not field.init:
+                continue
             alias = field.metadata.get('alias', field.name)
             # If this a Pydantic dataclass, then it handles the alias.
             # Using pydantic.dataclasses.is_pydantic_dataclass() would be best
@@ -2267,9 +2271,9 @@ class ActionMeta:
         self.description = raw.get('description', '')
         self.parameters = raw.get('params', {})  # {<parameter name>: <JSON Schema definition>}
         self.required = raw.get('required', [])  # [<parameter name>, ...]
-        # The default in Juju 4 is False. The default in earlier Juju versions is True.
-        juju_version = JujuVersion(os.environ.get('JUJU_VERSION', '0.0.0'))
-        self.additional_properties = raw.get('additionalProperties', juju_version < '4.0.0')
+        self.additional_properties = raw.get(
+            'additionalProperties', _default_additional_properties()
+        )
 
 
 @dataclasses.dataclass(frozen=True)
@@ -2287,6 +2291,17 @@ class ConfigMeta:
 
     description: str | None
     """Description of the config option."""
+
+
+def _default_additional_properties(juju_version: JujuVersion | None = None) -> bool:
+    """Report whether an action that doesn't set ``additionalProperties`` allows extra parameters.
+
+    The default in Juju 4 is ``False``. The default in earlier Juju versions
+    is ``True``. Without a version, the one in ``JUJU_VERSION`` is used.
+    """
+    if juju_version is None:
+        juju_version = JujuVersion(os.environ.get('JUJU_VERSION', '0.0.0'))
+    return juju_version < '4.0.0'
 
 
 @dataclasses.dataclass(frozen=True)
