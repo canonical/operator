@@ -8,6 +8,7 @@ import os
 import pathlib
 from tempfile import TemporaryDirectory
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 from scenario import ActiveStatus, Context
@@ -236,6 +237,24 @@ def test_ops_raises_abort(exit_code: int, monkeypatch: pytest.MonkeyPatch):
         assert exc.value.__cause__.exit_code == exit_code
 
 
+def test_ops_raises_abort_zero_in_manager(monkeypatch: pytest.MonkeyPatch):
+    class MyCharm(ops.CharmBase):
+        def __init__(self, framework: ops.Framework):
+            super().__init__(framework)
+            framework.observe(self.on.start, self._on_start)
+
+        def _on_start(self, _: ops.StartEvent):
+            self.unit.status = ops.ActiveStatus()
+            raise _Abort(0)
+
+    monkeypatch.setenv('SCENARIO_BARE_CHARM_ERRORS', 'false')
+    ctx = Context(MyCharm, meta={'name': 'foo'})
+    # A clean early exit is normal completion for the manager, as for ctx.run().
+    with ctx(ctx.on.start(), State()) as mgr:
+        state_out = mgr.run()
+    assert state_out.unit_status == ActiveStatus()
+
+
 @dataclasses.dataclass
 class PortConfig:
     port: int
@@ -279,6 +298,18 @@ def test_load_config_blocked_in_init_manager():
         state_out = mgr.run()
     assert not ctx.emitted_events
     assert state_out.unit_status == ops.BlockedStatus('Invalid config: port out of range')
+
+
+def test_load_config_blocked_in_init_finalises_once(monkeypatch: pytest.MonkeyPatch):
+    shutdown = Mock()
+    monkeypatch.setattr(ops.tracing, '_shutdown', shutdown)
+    ctx = Context(
+        LoadConfigBlockedCharm,
+        meta={'name': 'foo'},
+        config={'options': {'port': {'type': 'int', 'default': 8080}}},
+    )
+    ctx.run(ctx.on.config_changed(), State(config={'port': 0}))
+    shutdown.assert_called_once()
 
 
 @pytest.mark.parametrize('exit_code', (-1, 1, 42))

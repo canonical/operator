@@ -57,7 +57,7 @@ from ..charm import CharmBase, CharmMeta, RelationRole
 from ..jujucontext import JujuContext
 from ..model import Container, RelationNotFoundError, _StatusName
 from ..pebble import ExecProcess
-from . import yaml
+from . import pebble_layers, yaml
 
 if typing.TYPE_CHECKING:
     from ..model import _NetworkDict
@@ -3321,7 +3321,7 @@ class _TestingPebbleClient:
         if isinstance(services, str):
             raise TypeError(f'stop_services should take a list of names, not just "{services}"')
         if not services:
-            raise self._api_error(400, 'must specify services for start action')
+            raise self._api_error(400, 'must specify services for stop action')
 
         self._check_connection()
 
@@ -3343,7 +3343,7 @@ class _TestingPebbleClient:
         if isinstance(services, str):
             raise TypeError(f'restart_services should take a list of names, not just "{services}"')
         if not services:
-            raise self._api_error(400, 'must specify services for start action')
+            raise self._api_error(400, 'must specify services for restart action')
 
         self._check_connection()
 
@@ -3406,12 +3406,12 @@ class _TestingPebbleClient:
             raise RuntimeError(f'400 Bad Request: layer "{label}" already exists')
         # Pebble checks the overrides in a new layer, not only when combining into an existing one.
         try:
-            pebble._combine_layers([(label, layer_obj)], check_override=True)
+            pebble_layers.combine_layers([(label, layer_obj)], check_override=True)
         except ValueError as e:
             raise RuntimeError(f'400 Bad Request: {e}') from None
         if label in self._layers:
             existing = (label, self._layers[label])
-            self._layers[label] = pebble._combine_layers([existing, (label, layer_obj)])
+            self._layers[label] = pebble_layers.combine_layers([existing, (label, layer_obj)])
         else:
             self._layers[label] = layer_obj
 
@@ -3449,14 +3449,14 @@ class _TestingPebbleClient:
         # the order is the order in which the API calls were made. If using this
         # testing class to simulate the former, then care must be taken to run
         # the add_layer calls in alphabetical (by filename) order.
-        return pebble._combine_layers(self._layers.items()).services
+        return pebble_layers.combine_layers(self._layers.items()).services
 
     def _render_checks(self) -> dict[str, pebble.Check]:
-        return pebble._combine_layers(self._layers.items()).checks
+        return pebble_layers.combine_layers(self._layers.items()).checks
 
     def get_plan(self) -> pebble.Plan:
         self._check_connection()
-        combined = pebble._combine_layers(self._layers.items())
+        combined = pebble_layers.combine_layers(self._layers.items())
         plan = pebble.Plan('{}')
         plan.services.update(combined.services)
         plan.checks.update(combined.checks)
@@ -3470,7 +3470,8 @@ class _TestingPebbleClient:
         self._check_connection()
         services = self._render_services()
         infos: list[pebble.ServiceInfo] = []
-        if names is None:
+        # Pebble treats an empty list of names the same as no names: return all services.
+        if not names:
             names = sorted(services.keys())
         for name in sorted(names):
             try:
@@ -3587,7 +3588,9 @@ class _TestingPebbleClient:
         if pattern is not None:
             files = [file for file in files if fnmatch.fnmatch(file.name, pattern)]
 
-        file_infos = [Container._build_fileinfo(file) for file in files]
+        # Like Pebble, report what a link points to when the path itself is listed, but
+        # keep the SYMLINK type for links listed inside a directory.
+        file_infos = [Container._build_fileinfo(file, follow_symlinks=itself) for file in files]
         for file_info in file_infos:
             rel_path = os.path.relpath(file_info.path, start=self._root)
             rel_path = '/' if rel_path == '.' else '/' + rel_path
@@ -3828,10 +3831,11 @@ class _TestingPebbleClient:
     ) -> list[pebble.CheckInfo]:
         if names is not None:
             names = frozenset(names)
+        # Pebble treats an empty set of names the same as no names: return all checks.
         return [
             info
             for info in self._check_infos.values()
-            if (level is None or level == info.level) and (names is None or info.name in names)
+            if (level is None or level == info.level) and (not names or info.name in names)
         ]
 
     def start_checks(self, names: list[str]) -> list[str]:
@@ -3981,16 +3985,17 @@ class _TestingPebbleClient:
         types: set[str] | None = None,
         keys: set[str] | None = None,
     ) -> bool:
-        # Same logic as NoticeFilter.matches in Pebble.
+        # Same logic as NoticeFilter.matches in Pebble, which treats an empty
+        # list of types or keys the same as no filter.
         # For example: if user_id filter is set and it doesn't match, return False.
         if user_id is not None and not (notice.user_id is None or user_id == notice.user_id):
             return False
         notice_type = (
             notice.type.value if isinstance(notice.type, pebble.NoticeType) else notice.type
         )
-        if types is not None and notice_type not in types:
+        if types and notice_type not in types:
             return False
-        if keys is not None and notice.key not in keys:
+        if keys and notice.key not in keys:
             return False
         return True
 
