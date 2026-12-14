@@ -225,9 +225,9 @@ peers:
 
     def test_podspec_charm_runs_in_restricted_context(self):
         # Controller storage can't be used in a restricted context such as
-        # collect-metrics, so when a podspec charm without local state was
-        # assumed to use it, the dispatch was skipped before the charm was
-        # created.
+        # collect-metrics. Previously, a podspec charm without local state was
+        # assumed to use it, so the dispatch was skipped before the charm was
+        # created. Check that the charm is now created.
         initialised: list[bool] = []
 
         class MyCharm(ops.CharmBase):
