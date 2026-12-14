@@ -665,6 +665,16 @@ def test_actions_additional_properties(
     assert action.additional_properties == additional_properties
 
 
+@pytest.mark.parametrize('juju_version,additional_properties', [('3.6', True), ('4.0', False)])
+def test_default_additional_properties_given_juju_version(
+    monkeypatch: pytest.MonkeyPatch, juju_version: str, additional_properties: bool
+):
+    # A version that is passed in wins over the environment's.
+    monkeypatch.setenv('JUJU_VERSION', '4.0' if additional_properties else '3.6')
+    default = ops.charm._default_additional_properties(ops.JujuVersion(juju_version))
+    assert default is additional_properties
+
+
 def _setup_test_action(fake_script: FakeScript):
     fake_script.write('action-get', """echo '{"foo-name": "name", "silent": true}'""")
     fake_script.write('action-set', '')
@@ -741,6 +751,16 @@ def test_action_events(request: pytest.FixtureRequest, fake_script: FakeScript):
         {'a': {(1, 2): 'c'}},
         {'a': {None: 'c'}},
         {'aBc': 'd'},
+        # Juju checks each dot-separated part of the key.
+        {'a..b': 'c'},
+        {'a-.c': 'd'},
+        {'x.-y': 'z'},
+        {'a.': 'b'},
+        {'.a': 'b'},
+        {'a': {'b..c': 'd'}},
+        # Python's $ would match before this trailing newline, but Juju's doesn't.
+        {'a\n': 'b'},
+        {'a': {'b\n': 'c'}},
     ],
 )
 def test_invalid_action_results(
@@ -763,6 +783,21 @@ def test_invalid_action_results(
     charm.res = bad_res
     with pytest.raises(ValueError):
         charm.on.foo_bar_action.emit(id='1')
+
+
+def test_invalid_action_result_key_names_part():
+    with pytest.raises(ValueError, match=r"key 'a\.b-\.c' is invalid: part 'b-'"):
+        ops.model._format_action_result_dict({'a.b-.c': 'd'})
+
+
+@pytest.mark.parametrize('key', ['stdout', 'stderr', 'stdout-encoding', 'stderr-encoding'])
+def test_reserved_action_result_keys_left_to_juju(key: str):
+    # Juju rejects the reserved names with an error, which reaches the charm
+    # as a ModelError, so ops doesn't check them itself.
+    assert ops.model._format_action_result_dict({key: 'x', 'a': {key: 'y'}}) == {
+        key: 'x',
+        f'a.{key}': 'y',
+    }
 
 
 @pytest.mark.parametrize(
@@ -1600,6 +1635,20 @@ def test_config_with_secret(charm_class: type[ops.CharmBase], request: pytest.Fi
     assert secret.get_content() == content
 
 
+@pytest.mark.parametrize('charm_class', _test_config_classes)
+def test_config_with_empty_secret(
+    charm_class: type[ops.CharmBase], request: pytest.FixtureRequest
+):
+    # `juju config app my-secret=""` is accepted, and the charm gets the empty string.
+    harness = testing.Harness(charm_class, config=_config)
+    request.addfinalizer(harness.cleanup)
+    harness.update_config({'my-secret': ''})
+    harness.begin()
+    typed_config = harness.charm.typed_config  # type: ignore
+    typed_config = typing.cast('_ConfigProtocol', typed_config)
+    assert typed_config.my_secret is None
+
+
 def test_config_extra_args(request: pytest.FixtureRequest):
     @dataclasses.dataclass
     class Config:
@@ -1626,6 +1675,38 @@ options:
     assert typed_config.a == 10
     assert typed_config.b == 3.14
     assert typed_config.c == 'foo'
+
+
+def test_config_init_false_field(request: pytest.FixtureRequest):
+    @dataclasses.dataclass
+    class Config:
+        a: int
+        double_a: int = dataclasses.field(init=False)
+
+        def __post_init__(self):
+            self.double_a = self.a * 2
+
+    class Charm(ops.CharmBase):
+        def __init__(self, framework: ops.Framework):
+            super().__init__(framework)
+            self.typed_config = self.load_config(Config)
+
+    # A config option with the same name as a field that isn't an __init__
+    # argument is not passed to the class.
+    schema = """
+options:
+    a:
+        type: int
+    double-a:
+        type: int
+"""
+    harness = testing.Harness(Charm, config=schema)
+    request.addfinalizer(harness.cleanup)
+    harness.update_config({'a': 2, 'double-a': 5})
+    harness.begin()
+    typed_config = harness.charm.typed_config
+    assert isinstance(typed_config, Config)
+    assert typed_config.double_a == 4
 
 
 class SmallConfig:

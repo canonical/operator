@@ -325,14 +325,14 @@ Run the ["Propose a release"](https://github.com/canonical/operator/actions/work
 
 The workflow writes the `CHANGES.md` entry, updates the version strings across `ops`, `ops-scenario`, `ops-tracing` and the tool-versions table, runs `uv lock`, drafts the release title and notes, and opens a draft PR from a `release-prep-X.Y.Z` branch, titled "chore: update changelog and versions for X.Y.Z release". The PR's description lists the next steps, with the PR's number ready for the next workflow.
 
-The PR is a draft so that you can tidy it up before asking anyone else to look: resolve the **Unsure:** notes the model left, cut anything a reader doesn't need, and fix the changelog entry if it needs it. Then mark it ready for review and ask for one.
+The PR is a draft so that you can tidy it up before asking anyone else to look: resolve the **Unsure:** notes the model left, cut anything a reader doesn't need, and fix the changelog entry if it needs it. Below the notes there should be a second draft from the same prompt, collapsed: something in both drafts probably comes from the prompt (so it's worth fixing there if it's wrong), and something in only one is more likely to be that draft's own doing. Then mark it ready for review and ask for one.
 
 Review both halves of it, because they are different jobs:
 
 - The diff: the version strings, the changelog entry, and the lockfile.
 - The release title and notes, which are in the PR description under the "Release title" and "Release notes" headings. The title is the version followed by the summary between `<!-- release-title:start -->` and `<!-- release-title:end -->`: write only the summary, since the version is added for you, and leave the placeholder in if you want the title to be just the version. The notes are between `<!-- release-notes:start -->` and `<!-- release-notes:end -->`. Edit both there, in the description: that is where the next workflow reads them from. Everything outside the markers is for reviewers and goes no further.
 
-> The PR is opened with the workflow's own token, so GitHub won't start the usual checks on it. Close and reopen the PR to get them to run.
+> The PR is opened with the workflow's own token, so GitHub holds the usual checks on it for approval. Approve the workflows, with the button near the bottom of the PR, to get them to run.
 
 Wait for the checks to pass, then merge. If they don't pass at the tip of the branch, don't continue.
 
@@ -342,7 +342,7 @@ Once the PR is merged, run the ["Create the draft release"](https://github.com/c
 
 The workflow then takes the notes out of the merged PR's description, adds this version's section of `CHANGES.md` underneath, and creates a **draft** release titled with the version and your summary, such as "3.8.3: fix how duplicate events are identified". After the changelog come an "All commits" link comparing this release with the previous one, and a line thanking the contributors that the changelog section credits. A version with an `a`, `b` or `rc` in it is marked as a pre-release. Nothing is published and the tag doesn't exist yet.
 
-It also opens a PR titled "chore: adjust versions after the X.Y.Z release" that puts the branch back onto a development version. Review and merge it. It doesn't matter whether that happens before or after you publish the draft, because the draft is pinned to the commit that was reviewed rather than to the branch. The same token caveat applies, so close and reopen it if you want the checks to run.
+It also opens a PR titled "chore: adjust versions after the X.Y.Z release" that puts the branch back onto a development version. Review and merge it. It doesn't matter whether that happens before or after you publish the draft, because the draft is pinned to the commit that was reviewed rather than to the branch. The same token caveat applies, so approve the workflows on it if you want the checks to run.
 
 > The version in that PR is a placeholder rather than a prediction. Nothing counts from it, because the next release is counted from the last tag, so it doesn't matter if the next release turns out to be a different version. `main` sat at `3.9.0.dev0` through both the 3.8.1 and the 3.8.2 releases.
 

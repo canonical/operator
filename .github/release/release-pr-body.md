@@ -15,12 +15,14 @@ Prepares the ${version} release from `${branch}`.
 
 The GitHub release is titled `${version}: ` followed by the summary under "Release title", and its body is the notes under "Release notes". Edit both here: this description is where they are read from. Each is wrapped in hidden markers, which you will see when you edit; keep them.
 
+Under the notes, the release also gets this version's `CHANGES.md` entry, an "All commits" link, and ${thanks}. They are added when the draft release is created, so they aren't below.
+
 ## Next steps
 
 This pull request starts as a draft, for whoever ran the workflow to tidy up before anyone else looks at it.
 
-1. Edit the release title and notes below. A model drafted them: resolve every **Unsure:** note, and cut anything a reader doesn't need. Fix the changelog entry in `CHANGES.md` too, if it needs it.
-2. Close and reopen the pull request so that the checks run (it was opened with the workflow's own token, so they don't start by themselves).
+1. Edit the release title and notes below. A model drafted them: resolve every **Unsure:** note in the first set of notes, and cut anything a reader doesn't need. Fix the changelog entry in `CHANGES.md` too, if it needs it.
+2. Approve the workflows so that the checks run, with the button near the bottom of the pull request (it was opened with the workflow's own token, so GitHub holds them for approval).
 3. Mark the pull request ready for review, and ask for a review.
 4. Once it's approved and the checks pass, merge it.
 5. Run [Create the draft release](${repo_url}/actions/workflows/create-draft-release.yaml) with **@PR_NUMBER@** as the pull request number. It creates the draft release and opens the pull request that moves `${branch}` back to a development version.
@@ -41,3 +43,5 @@ ${title}
 
 ${notes}
 <!-- release-notes:end -->
+
+${second_draft}
