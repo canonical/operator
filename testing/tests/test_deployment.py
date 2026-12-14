@@ -471,6 +471,66 @@ def test_a_container_can_be_connected_to_from_its_pebble_ready(juju: Juju):
     assert app.leader.state.unit_status == ActiveStatus('workload_pebble_ready: connected')
 
 
+class _PebbleReadyFirst:
+    """Picks a pebble-ready whenever one is a candidate, the first one listed."""
+
+    def choose(self, candidates: Sequence[_Candidate]) -> int:
+        for index, candidate in enumerate(candidates):
+            if candidate.event.name.endswith('_pebble_ready'):
+                return index
+        return 0
+
+
+def test_pebble_ready_is_a_candidate_from_deploy_on(juju: Juju):
+    juju.deploy(CharmSpec(WaitingCharm, meta=EXEC_META))
+    candidates = juju._candidates()
+    assert [(c.event.name, c.position) for c in candidates] == [
+        ('install', 0),
+        ('workload_pebble_ready', 4),
+    ]
+
+
+def test_a_scheduler_can_run_pebble_ready_before_install(juju: Juju):
+    # Juju runs pebble-ready when the unit agent sees the container's Pebble
+    # come up, which isn't ordered against install or the other startup
+    # hooks.
+    app = juju.deploy(CharmSpec(WaitingCharm, meta=EXEC_META))
+    juju._scheduler = _PebbleReadyFirst()
+    trace = juju.settle()
+    assert [(d.event.name, connectable(d)) for d in trace] == [
+        ('workload_pebble_ready', {'workload': True}),
+        ('install', {'workload': True}),
+        ('leader_elected', {'workload': True}),
+        ('config_changed', {'workload': True}),
+        ('start', {'workload': True}),
+    ]
+    assert trace[0]._candidates[trace[0]._chosen].position == 4
+    assert app.leader.state.unit_status == ActiveStatus('start: connected')
+
+
+def test_each_pebble_ready_can_run_ahead_on_its_own(juju: Juju):
+    meta: dict[str, Any] = {'name': 'two', 'containers': {'first': {}, 'second': {}}}
+    juju.deploy(CharmSpec(MyCharm, meta={**meta, 'config': CONFIG}))
+
+    class SecondFirst:
+        def choose(self, candidates: Sequence[_Candidate]) -> int:
+            names = [c.event.name for c in candidates]
+            if 'second_pebble_ready' in names:
+                return names.index('second_pebble_ready')
+            return 0
+
+    juju._scheduler = SecondFirst()
+    trace = juju.settle()
+    assert [(d.event.name, connectable(d)) for d in trace][:2] == [
+        ('second_pebble_ready', {'first': False, 'second': True}),
+        ('install', {'first': False, 'second': True}),
+    ]
+    assert [(d.event.name, connectable(d)) for d in trace][-1] == (
+        'first_pebble_ready',
+        {'first': True, 'second': True},
+    )
+
+
 def test_a_charm_that_calls_pebble_in_install_fails(juju: Juju):
     juju.deploy(CharmSpec(UnguardedCharm, meta=EXEC_META))
     with pytest.raises(UncaughtCharmError, match='Cannot connect to Pebble'):
