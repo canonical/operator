@@ -117,7 +117,9 @@ class Handle:
     def __hash__(self):
         return hash((self.parent, self.kind, self.key))
 
-    def __eq__(self, other: Handle) -> bool:
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Handle):
+            return NotImplemented
         return (self.parent, self.kind, self.key) == (other.parent, other.kind, other.key)
 
     def __str__(self):
@@ -511,6 +513,10 @@ class PrefixedEvents:
         self._prefix = key.replace('-', '_') + '_'
 
     def __getattr__(self, name: str) -> BoundEvent:
+        if '_prefix' not in self.__dict__:
+            # Looking up attributes (as copy and pickle do) before __init__
+            # has run must not recurse through self._emitter and self._prefix.
+            raise AttributeError(name)
         return getattr(self._emitter, self._prefix + name)
 
 
@@ -574,7 +580,7 @@ https://documentation.ubuntu.com/juju/3.6/reference/juju-cli/list-of-juju-cli-co
 
 """
 
-_event_regex = r'^(|.*/)on/[a-zA-Z_]+\[\d+\]$'
+_event_regex = r'^(|.*/)on/\w+\[\d+\]$'
 
 
 class Framework(Object):
@@ -787,6 +793,8 @@ class Framework(Object):
 
         Raises:
             TypeError: if bound_event or observer are the wrong type.
+            ValueError: if a handle key in the path of the object that emits
+                bound_event contains ``/`` or ``[``.
         """
         if not isinstance(bound_event, BoundEvent):
             raise TypeError(
@@ -808,6 +816,17 @@ class Framework(Object):
         else:
             raise TypeError(
                 f'event emitter {type(emitter).__name__} must have a "handle" attribute'
+            )
+        # When the event is emitted, its path is parsed back into handles, which
+        # fails if a key on the emitter's path contains a separator.
+        try:
+            restored_path = Handle.from_path(emitter_path).path
+        except RuntimeError:
+            restored_path = None
+        if restored_path != emitter_path:
+            raise ValueError(
+                f'cannot observe events emitted by {emitter_path!r}: a handle key in '
+                'that path contains "/" or "["'
             )
 
         method_name = observer.__name__
@@ -920,7 +939,7 @@ class Framework(Object):
         if saved:
             from . import tracing  # break circular import
 
-            if tracing:
+            if tracing and not isinstance(event, LifecycleEvent):
                 # To ensure that the trace data collected during the processing of early events
                 # (such as install or start) are not evicted from the tracing buffer before the
                 # tracing relation is established, we mark any dispatch where the Juju event has an
@@ -928,6 +947,8 @@ class Framework(Object):
                 # This increases the priority of those trace entries within the buffer, preserving
                 # the initial trace data longer and helping charm developers analyze the charm's
                 # behavior during application startup.
+                # Framework events such as commit and collect-status are observed in nearly
+                # every dispatch (StoredState observes commit), so they do not count.
                 tracing._mark_observed()
             self._reemit(event_path)
 
@@ -987,6 +1008,8 @@ class Framework(Object):
         last_event_path = None
         deferred = True
         notices = tuple(self._storage.notices(single_event_path))
+        # An event has a notice per observer that deferred it; warn once per event.
+        warned_unknown: set[str] = set()
         for i, (event_path, observer_path, method_name) in enumerate(notices):
             event_handle = Handle.from_path(event_path)
 
@@ -999,6 +1022,14 @@ class Framework(Object):
             try:
                 event = self.load_snapshot(event_handle)
             except NoTypeError:
+                if event_path not in warned_unknown:
+                    warned_unknown.add(event_path)
+                    logger.warning(
+                        'Dropping the deferred event %s: its type is no longer registered. '
+                        'For deferred events to be re-emitted, create the object that '
+                        'defines the event on every dispatch.',
+                        event_path,
+                    )
                 self._storage.drop_notice(event_path, observer_path, method_name)
                 continue
 
@@ -1215,6 +1246,10 @@ class BoundStoredState:
         parent.framework.observe(parent.framework.on.commit, self._data.on_commit)
 
     def __getattr__(self, key: str) -> Any:
+        if '_data' not in self.__dict__:
+            # Looking up attributes (as copy and pickle do) before __init__
+            # has run must not recurse through self._data.
+            raise AttributeError(key)
         # "on" is the only reserved key that can't be used in the data map.
         if key == 'on':
             raise AttributeError("attribute 'on' is reserved")
@@ -1240,7 +1275,7 @@ class BoundStoredState:
         """Set the value of any given key if it has not already been set."""
         for k, v in kwargs.items():
             if k not in self._data:
-                self._data[k] = v
+                self._data[k] = _unwrap_stored(self._data, v)
 
 
 class StoredState:
@@ -1415,8 +1450,11 @@ class StoredList(typing.MutableSequence[Any]):
     def __getitem__(self, index: int) -> Any:
         return _wrap_stored(self._stored_data, self._under[index])
 
-    def __setitem__(self, index: int, value: Any):
-        self._under[index] = _unwrap_stored(self._stored_data, value)
+    def __setitem__(self, index: int | slice, value: Any):
+        if isinstance(index, slice):
+            self._under[index] = [_unwrap_stored(self._stored_data, v) for v in value]
+        else:
+            self._under[index] = _unwrap_stored(self._stored_data, value)
         self._stored_data.dirty = True
 
     def __delitem__(self, index: int):
@@ -1428,12 +1466,12 @@ class StoredList(typing.MutableSequence[Any]):
 
     def insert(self, index: int, value: Any) -> None:
         """Insert value before index."""
-        self._under.insert(index, value)
+        self._under.insert(index, _unwrap_stored(self._stored_data, value))
         self._stored_data.dirty = True
 
     def append(self, value: Any) -> None:
         """Append value to the end of the list."""
-        self._under.append(value)
+        self._under.append(_unwrap_stored(self._stored_data, value))
         self._stored_data.dirty = True
 
     def __eq__(self, other: object) -> bool:
