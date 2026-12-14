@@ -21,13 +21,13 @@ import logging
 import opentelemetry.trace
 import ops
 
+from . import _backend
 from ._buffer import Destination
 from .vendor.charms.certificate_transfer_interface.v1.certificate_transfer import (
     CertificateTransferRequires,
 )
 from .vendor.charms.tempo_coordinator_k8s.v0.tracing import (
     AmbiguousRelationUsageError,
-    ProtocolNotRequestedError,
     TracingEndpointRequirer,
 )
 
@@ -133,6 +133,9 @@ class Tracing(ops.Object):
             ):
                 self.framework.observe(event, self._reconcile)
 
+            # The destination is stored in the buffer file, so is lost if that is recreated.
+            self.framework.observe(self.framework.on.commit, self._on_commit)
+
             if ca_relation_name:
                 relation = self.charm.meta.relations.get(ca_relation_name)
                 if not relation:
@@ -162,14 +165,33 @@ class Tracing(ops.Object):
         dst = self._get_destination()
         ops.tracing.set_destination(url=dst.url, ca=dst.ca)
 
+    def _on_commit(self, event: ops.CommitEvent):
+        # The other observed events set the destination, so only a new buffer needs it
+        # restored, and checking on every dispatch would cost several hook commands.
+        if not _backend._buffer_created():
+            return
+        try:
+            self._reconcile(event)
+        except ops.ModelError as e:
+            # Most hook commands are unavailable in restricted contexts, such as collect-metrics.
+            logger.debug('Could not check the tracing destination: %s', e)
+
     def _get_destination(self) -> Destination:
         try:
-            if not self._tracing.is_ready():
+            endpoints = self._tracing.get_all_endpoints()
+            if endpoints is None:
                 return Destination(None, None)
 
-            base_url = self._tracing.get_endpoint('otlp_http')
+            # Don't use get_endpoint(): when the receiver is missing, it reads this
+            # app's databag, which only the leader can do.
+            base_url = None
+            for receiver in endpoints.receivers:
+                if receiver.protocol.name == 'otlp_http':
+                    base_url = receiver.url
+                    break
 
             if not base_url:
+                logger.debug("The tracing provider doesn't offer an 'otlp_http' receiver")
                 return Destination(None, None)
 
             if not base_url.startswith(('http://', 'https://')):
@@ -192,10 +214,8 @@ class Tracing(ops.Object):
         except (
             ops.TooManyRelatedAppsError,
             AmbiguousRelationUsageError,
-            ProtocolNotRequestedError,
         ):
-            # These should not really happen, as we've set up a single relation
-            # and requested the protocol explicitly.
+            # These should not really happen, as we've set up a single relation.
             logger.exception('Error getting the tracing destination')
             return Destination(None, None)
 

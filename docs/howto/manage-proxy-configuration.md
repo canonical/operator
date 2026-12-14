@@ -3,6 +3,7 @@
 
 Juju users can set the `juju-http-proxy`, `juju-https-proxy`, and `juju-no-proxy` {external+juju:ref}`model configuration keys <list-of-model-configuration-keys>` to control how a charm and its workload make HTTP requests. A {ref}`mature charm <charm-maturity>` should respect this proxy configuration.
 
+(manage-proxy-configuration-read)=
 ## Read the proxy configuration
 
 Use [](ops.Model.proxy_config) to get the model's proxy configuration. This returns an [](ops.ProxyConfig) instance:
