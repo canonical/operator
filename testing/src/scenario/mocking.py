@@ -1154,7 +1154,7 @@ class _MockPebbleClient(_TestingPebbleClient):
         if isinstance(services, str):
             raise TypeError(f'start_services should take a list of names, not just "{services}"')
         if self._has_failing_behaviour(self._not_running(services)):
-            return self._start_with_behaviours(services, skip_running=True)
+            return self._start_with_behaviours('start', services, skip_running=True)
         return super().start_services(services, timeout=timeout, delay=delay)
 
     def restart_services(
@@ -1166,14 +1166,13 @@ class _MockPebbleClient(_TestingPebbleClient):
         if isinstance(services, str):
             raise TypeError(f'restart_services should take a list of names, not just "{services}"')
         if self._has_failing_behaviour(services):
-            return self._start_with_behaviours(services)
+            return self._start_with_behaviours('restart', services)
         return super().restart_services(services, timeout=timeout, delay=delay)
 
     def autostart_services(self, timeout: float = 30.0, delay: float = 0.1):
-        self._check_connection()
         enabled = self._enabled_service_names()
         if self._has_failing_behaviour(self._not_running(enabled)):
-            return self._start_with_behaviours(enabled, skip_running=True)
+            return self._start_with_behaviours('autostart', enabled, skip_running=True)
         return super().autostart_services(timeout=timeout, delay=delay)
 
     def _enabled_service_names(self) -> list[str]:
@@ -1205,7 +1204,7 @@ class _MockPebbleClient(_TestingPebbleClient):
         return False
 
     def _start_with_behaviours(
-        self, services: list[str], *, skip_running: bool = False
+        self, action: str, services: list[str], *, skip_running: bool = False
     ) -> NoReturn:
         """Apply declared ``ServiceBehaviour``s for a start/restart/autostart request.
 
@@ -1220,12 +1219,12 @@ class _MockPebbleClient(_TestingPebbleClient):
         alone, as Pebble does for a start, autostart or replan.
         """
         self._check_connection()
-        if not services:
-            raise self._api_error(400, 'must specify services for start action')
         known_services = self._render_services()
         for name in services:
             if name not in known_services:
-                raise self._api_error(400, f'cannot start services: service {name} does not exist')
+                raise self._api_error(
+                    400, f'cannot {action} services: service {name} does not exist'
+                )
 
         if skip_running:
             services = self._not_running(services)
@@ -1285,7 +1284,7 @@ class _MockPebbleClient(_TestingPebbleClient):
         if behaviour.failure_mode is ServiceFailureMode.EXEC_ERROR:
             # Pebble splits the command with shell rules, and Go only looks a
             # name without a slash up on the PATH, with a different error.
-            command = shlex.split(service.command)[0] if service.command else service.name
+            command = shlex.split(service.command)[0]
             if '/' in command:
                 reason = f'cannot start service: fork/exec {command}: no such file or directory'
             else:

@@ -1613,6 +1613,52 @@ def test_service_fails_unsupported_on_failure_policy_raises():
 
 
 @pytest.mark.parametrize('method', ['start', 'restart'])
+def test_service_fails_unknown_service_names_the_action(method: str):
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': _crash_layer()},
+        service_behaviours={ServiceBehaviour('svc', start=ServiceStart.FAILS)},
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        with pytest.raises(ops.pebble.APIError) as exc_info:
+            getattr(workload.pebble, f'{method}_services')(['svc', 'nope'])
+        assert exc_info.value.code == 400
+        assert exc_info.value.message == f'cannot {method} services: service nope does not exist'
+        assert workload.get_service('svc').current == ops.pebble.ServiceStatus.INACTIVE
+
+
+@pytest.mark.parametrize('method', ['start_services', 'restart_services'])
+def test_service_fails_rejects_a_single_name(method: str):
+    """A bare string is rejected before its characters are read as service names."""
+    layer = ops.pebble.Layer({
+        'services': {'x': {'override': 'replace', 'command': '/bin/false', 'startup': 'enabled'}}
+    })
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': layer},
+        service_behaviours={ServiceBehaviour('x', start=ServiceStart.FAILS)},
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        client = mgr.charm.unit.get_container('foo').pebble
+        with pytest.raises(TypeError, match='should take a list of names'):
+            getattr(client, method)('x')
+
+
+def test_container_services_keeps_an_unknown_status():
+    container = Container(
+        'foo',
+        layers={'base': _crash_layer()},
+        service_statuses={'svc': 'backoff'},
+    )
+    assert container.services['svc'].current == 'backoff'
+
+
+@pytest.mark.parametrize('method', ['start', 'restart'])
 def test_service_fails_raises_connection_error_when_container_cannot_connect(method: str):
     container = Container(
         'foo',
