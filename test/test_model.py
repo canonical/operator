@@ -2304,7 +2304,8 @@ containers:
         with pytest.raises(pebble.APIError) as excinfo:
             container.restart('foo', 'bar')
         assert excinfo.value.code == 400
-        # The fallback must not stop 'foo', which Pebble has left running.
+        # container.pebble.requests should only contain the `restart` service action.
+        # It must not contain the `stop` service action for 'foo', which Pebble has left running.
         assert container.pebble.requests == [('restart', ('foo', 'bar'))]  # type: ignore
 
     def test_restart_no_arguments(self, container: ops.Container):
