@@ -535,7 +535,7 @@ class Juju:
         self._check_deployed(app)
         return self._add_unit(app)
 
-    def settle(self) -> Sequence[Dispatch]:
+    def settle(self, *, max_events: int | None = None) -> Sequence[Dispatch]:
         """Run events until the model converges.
 
         The model has converged when no unit has an event left to run: every
@@ -556,6 +556,17 @@ class Juju:
         ``relation-changed`` events are merged, which has so far kept that
         from happening.
 
+        Juju itself has no limit, but a charm that writes a new value to its
+        relation data on every event would make this run for ever, so
+        ``settle()`` stops after a number of events that grows with the
+        number of units and of pairs of peers. A cascade that is long but
+        would finish, such as a game played out between applications, can
+        need more: pass ``max_events`` to allow it.
+
+        Args:
+            max_events: The most events to dispatch before deciding the
+                model won't converge, in place of the default limit.
+
         Returns:
             The events dispatched, in order, each with the unit it went to and
             that unit's :class:`State` before and after.
@@ -565,18 +576,26 @@ class Juju:
                 the same unit with the same :class:`State` twice is a loop,
                 and is reported as soon as it happens; otherwise, the limit
                 grows with the number of units in the model, and with the
-                number of pairs of peers. The message ends with the last
-                events dispatched.
+                number of pairs of peers, unless ``max_events`` is given.
+                The message ends with the last events dispatched.
         """
         self._check_open()
+        if max_events is not None and max_events < 1:
+            raise JujuError(f'max_events must be at least 1, not {max_events}.')
         self._trace = []
         seen: dict[tuple[str, int, str], list[tuple[Event, State]]] = {}
         while (next_unit := self._next_unit()) is not None:
-            if len(self._trace) >= self._settle_limit():
+            limit = self._settle_limit() if max_events is None else max_events
+            if len(self._trace) >= limit:
+                # The loop check below didn't fire, so no unit has seen the
+                # same event with the same State twice: the cascade may just
+                # be long.
                 raise JujuError(
-                    f'Did not converge after {len(self._trace)} events. Check for charms '
-                    'that write a new value to a databag on every event.'
-                    f'{self._trace_tail()}'
+                    f'Did not converge after {len(self._trace)} events, though no unit '
+                    'saw the same event with the same State twice. If the charms are '
+                    'still making progress, pass a larger max_events to settle(). '
+                    'Otherwise, check for a charm that writes a new value to its '
+                    f'relation data on every event.{self._trace_tail()}'
                 )
             app = self._apps[next_unit[0]]
             unit = app._units[next_unit[1]]

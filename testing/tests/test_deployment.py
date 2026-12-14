@@ -128,6 +128,24 @@ class ChattyCharm(ops.CharmBase):
         relation.data[self.unit]['counter'] = str(previous + 1)
 
 
+class CountingCharm(ops.CharmBase):
+    """Counts up with its peer on every change, then stops: long, but it converges."""
+
+    LAST = 300
+
+    def __init__(self, framework: ops.Framework):
+        super().__init__(framework)
+        framework.observe(self.on['replicas'].relation_changed, self._on_changed)
+        framework.observe(self.on.start, self._on_changed)
+
+    def _on_changed(self, _: ops.EventBase):
+        relation = self.model.get_relation('replicas')
+        assert relation is not None
+        counts = [int(relation.data[u].get('counter', '0')) for u in (self.unit, *relation.units)]
+        if max(counts) < self.LAST:
+            relation.data[self.unit]['counter'] = str(max(counts) + 1)
+
+
 class FlipFlopCharm(ops.CharmBase):
     """Flips its published flag whenever a peer changes: loops between two states."""
 
@@ -970,6 +988,37 @@ def test_settle_raises_when_the_model_does_not_converge(juju: Juju):
     with pytest.raises(JujuError, match='Did not converge after 208 events') as exc_info:
         juju.settle()
     assert 'replicas_relation_changed on myapp/' in str(exc_info.value)
+
+
+def test_settle_says_a_long_cascade_can_be_given_more_events(juju: Juju):
+    juju.deploy(spec(CountingCharm, PEER_META, config=None), num_units=2)
+    with pytest.raises(JujuError, match='pass a larger max_events to settle'):
+        juju.settle()
+
+
+def test_settle_takes_a_larger_limit_for_a_long_cascade(juju: Juju):
+    app = juju.deploy(spec(CountingCharm, PEER_META, config=None), num_units=2)
+    trace = juju.settle(max_events=1000)
+    assert len(trace) > 208
+    assert not any(juju._queues.values())
+    counters = {
+        r.local_unit_data.get('counter')
+        for unit in app.units.values()
+        for r in unit.state.relations
+        if r.endpoint == 'replicas'
+    }
+    assert str(CountingCharm.LAST) in counters
+
+
+def test_settle_takes_a_smaller_limit(juju: Juju):
+    juju.deploy(spec(PublishingCharm, PEER_META, config=None), num_units=2)
+    with pytest.raises(JujuError, match='Did not converge after 3 events'):
+        juju.settle(max_events=3)
+
+
+def test_settle_rejects_a_limit_below_one(juju: Juju):
+    with pytest.raises(JujuError, match='max_events must be at least 1'):
+        juju.settle(max_events=0)
 
 
 def test_settle_allows_for_peer_startup_growing_with_the_square_of_the_units(
