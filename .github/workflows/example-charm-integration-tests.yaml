@@ -101,6 +101,12 @@ jobs:
         with:
           charm-dir: ${{ matrix.dir }}
           patch-ops: ${{ github.event_name != 'pull_request' }}
+      - name: Add jubilant-prewire  # A plugin that pulls images from Charmhub before the deployment timer starts.
+        working-directory: ${{ matrix.dir }}
+        run: |
+          if grep -Eq "^requires:" charmcraft.yaml; then
+            uv add --group integration git+https://github.com/dwilding/jubilant-prewire@8f334bdc92c2f0328d5d9cee92180b8dbb4dac57
+          fi
       - name: Run integration tests
         working-directory: ${{ matrix.dir }}
         run: tox -e integration

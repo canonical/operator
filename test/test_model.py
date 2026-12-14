@@ -3424,6 +3424,19 @@ class TestModelBackend:
         description = json.loads(calls[1][-1])['description']
         assert description.startswith(f"Hook command 'config-get'{leadership} failed")
 
+    def test_juju_log_authz_failure_does_not_recurse(
+        self, fake_script: FakeScript, backend: _ModelBackend, root_logging: None
+    ):
+        # Security events are reported with juju-log, so a juju-log failure
+        # isn't reported as one.
+        fake_script.write('juju-log', 'echo "ERROR permission denied" >&2; exit 1')
+        fake_script.write('is-leader', 'echo false')
+        with pytest.raises(ops.ModelError) as excinfo:
+            backend.juju_log('INFO', 'hello')
+        assert str(excinfo.value) == 'ERROR permission denied\n'
+        calls = fake_script.calls(clear=True)
+        assert [call[0] for call in calls] == ['juju-log']
+
     def test_is_leader_authz_failure_is_reported_once(
         self, fake_script: FakeScript, backend: _ModelBackend, root_logging: None
     ):
@@ -3619,6 +3632,50 @@ class TestModelBackend:
 
         with pytest.raises(ops.RelationNotFoundError):
             backend.network_get('db1', 2)
+
+    @pytest.mark.parametrize('cmd', ['secret-grant', 'secret-revoke'])
+    @pytest.mark.parametrize(
+        ('stderr', 'returncode', 'error', 'security_event'),
+        [
+            # Juju 3.6.29 and 4.0.16 when the relation has been removed, for
+            # example when a deferred relation event is re-emitted afterwards.
+            (
+                'ERROR invalid value "2" for option --relation: relation not found',
+                2,
+                ops.RelationNotFoundError,
+                False,
+            ),
+            # Juju 3.6 and 4.0 don't say this from these commands (the controller
+            # only sees the grant when the hook commits), but if one does, it must
+            # not be taken for a gone relation.
+            ('ERROR permission denied', 1, ops.ModelError, True),
+            # Juju 3.6.29 and 4.0.16 for a secret that doesn't exist, and for a
+            # unit that doesn't manage the secret.
+            ('ERROR secret "123" not found', 1, ops.SecretNotFoundError, False),
+        ],
+    )
+    def test_secret_grant_revoke_errors(
+        self,
+        fake_script: FakeScript,
+        monkeypatch: pytest.MonkeyPatch,
+        root_logging: None,
+        cmd: str,
+        stderr: str,
+        returncode: int,
+        error: type[ops.ModelError],
+        security_event: bool,
+    ):
+        monkeypatch.setenv('JUJU_VERSION', '3.6.29')
+        backend = _ModelBackend('myapp/0')
+        fake_script.write(cmd, f"echo '{stderr}' >&2; exit {returncode}")
+        fake_script.write('juju-log', 'exit 0')
+
+        method = backend.secret_grant if cmd == 'secret-grant' else backend.secret_revoke
+        with pytest.raises(ops.ModelError) as excinfo:
+            method('secret:123', 2)
+        assert type(excinfo.value) is error
+        logged = [call for call in fake_script.calls(clear=True) if call[0] == 'juju-log']
+        assert bool(logged) is security_event
 
     def test_follower_reading_own_app_databag(
         self,
