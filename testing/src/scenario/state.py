@@ -2401,8 +2401,8 @@ class _CharmSpec(Generic[_CharmTypeCo]):
         extensions = meta.pop('extensions', None)
         if extensions:
             # The user's code called Context(), which called autoload(), which
-            # called this.
-            _apply_extensions(meta, extensions, stacklevel=4)
+            # called _load_metadata_or_legacy(), which called this.
+            _apply_extensions(meta, extensions, stacklevel=5)
 
         config = meta.pop('config', None)
         actions = meta.pop('actions', None)
