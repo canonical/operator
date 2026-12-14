@@ -1341,11 +1341,11 @@ class ServiceBehaviour:
     For example, to simulate a service that fails to start::
 
         Container(
-            "workload",
+            'workload',
             can_connect=True,
-            layers={"base": layer},
+            layers={'base': layer},
             service_behaviours={
-                ServiceBehaviour("myapp", start=ServiceStart.FAILS),
+                ServiceBehaviour('myapp', start=ServiceStart.FAILS),
             },
         )
     """
@@ -1552,16 +1552,12 @@ class Container:
                 startup = pebble.ServiceStartup.DISABLED
             else:
                 startup = pebble.ServiceStartup(service.startup)
-            if isinstance(status, pebble.ServiceStatus):
-                current: pebble.ServiceStatus | str = status
-            else:
-                # Real Pebble can report a status with no ServiceStatus member
-                # (for example 'backoff'); ServiceInfo.from_dict falls back to
-                # the raw string in that case, and so do we.
-                try:
-                    current = pebble.ServiceStatus(status)
-                except ValueError:
-                    current = status
+            # Pebble reports some statuses, such as 'backoff', that have no
+            # ServiceStatus member, so keep those as the string.
+            try:
+                current: pebble.ServiceStatus | str = pebble.ServiceStatus(status)
+            except ValueError:
+                current = status
             info = pebble.ServiceInfo(
                 name,
                 startup=startup,
