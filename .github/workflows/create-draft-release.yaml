@@ -35,7 +35,7 @@ permissions: {}
 env:
   # The team's release tools, pinned to a commit rather than a branch.
   CHANGELOG: >-
-    git+https://github.com/canonical/charm-tech-code@3448471e74d1c99aa9e0425c198c1afba3a17350#subdirectory=changelog
+    git+https://github.com/canonical/charm-tech-code@a989a5fa7a580265da641e4a0b20e320a73bf7de#subdirectory=changelog
 
 # One run per pull request at a time. Drafts don't reserve their tag name, so
 # two runs of this could each create a draft for the same release.
@@ -95,7 +95,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
           enable-cache: false
 
@@ -238,8 +238,8 @@ jobs:
     # create the draft a second time.
     #
     # The pull request is opened with the workflow's own token, so GitHub
-    # will not start the usual checks on it: close and reopen it to get them
-    # to run. TODO: open it with a GitHub App token or a PAT instead; see the
+    # holds the usual checks on it until someone approves the workflows.
+    # TODO: open it with a GitHub App token or a PAT instead; see the
     # matching TODO in propose-release.yaml.
     needs: draft
     runs-on: ubuntu-latest
@@ -265,7 +265,7 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
           enable-cache: false
 

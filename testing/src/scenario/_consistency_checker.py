@@ -28,8 +28,11 @@ from collections.abc import Callable, Hashable, Iterable, Sequence
 from numbers import Number
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
-from ops import JujuVersion, pebble
+from ops import ActionMeta, JujuVersion, pebble
+from ops.charm import _default_additional_properties
 
+from . import _juju_unit_settings
+from ._runtime import _departing_unit_is_remote
 from ._runtime import logger as scenario_logger
 from .errors import InconsistentScenarioError
 from .state import (
@@ -359,7 +362,14 @@ def _check_action_param_types(
     }
     expected_param_type: dict[str, Any] = {}
     action_spec = cast('dict[str, Any]', actions[action.name] or {})
-    action_params = cast('dict[str, dict[str, Any]]', action_spec.get('params', {}))
+    action_meta = ActionMeta(action.name, action_spec)
+    # The default for additionalProperties depends on the Juju version the test
+    # runs under, not on the test runner's JUJU_VERSION. ActionMeta reads its
+    # default from the environment, so the checker derives the default separately.
+    additional_properties = action_spec.get(
+        'additionalProperties', _default_additional_properties(juju_version)
+    )
+    action_params = cast('dict[str, dict[str, Any]]', action_meta.parameters)
     for par_name, par_spec in action_params.items():
         value = par_spec.get('type')
         if not value:
@@ -379,24 +389,12 @@ def _check_action_param_types(
                 f'Cannot consistency-check.',
             )
 
-    # The default in Juju 4 is False. The default in earlier Juju versions is True.
-    declared_additional_properties = action_spec.get('additionalProperties')
-    if declared_additional_properties is None:
-        additional_properties = juju_version < '4.0.0'
-    else:
-        additional_properties = declared_additional_properties
     for provided_param_name, provided_param_value in action.params.items():
         if provided_param_name not in action_params:
             if not additional_properties:
                 errors.append(
                     f'param {provided_param_name} is not a valid parameter for {action.name}: '
                     'missing from action specification',
-                )
-            elif declared_additional_properties is None:
-                warnings.append(
-                    f'param {provided_param_name} is not declared for {action.name}. Juju '
-                    'accepts it only because `additionalProperties` is not set, and Juju 4 '
-                    'will reject it. Set `additionalProperties` in the action specification.',
                 )
             continue
         expected_type = expected_param_type.get(provided_param_name)
@@ -409,10 +407,14 @@ def _check_action_param_types(
                     f'type={declared_type}',
                 )
             continue
-        if not isinstance(provided_param_value, expected_type):
+        # bool is a subclass of int, but JSON Schema's integer and number
+        # don't accept a boolean.
+        if not isinstance(provided_param_value, expected_type) or (
+            isinstance(provided_param_value, bool) and bool not in expected_type
+        ):
             expected = ' or '.join(t.__name__ for t in expected_type)
             errors.append(
-                f'param {provided_param_name} is of type {type(provided_param_value)}: '
+                f'param {provided_param_name} is of type {type(provided_param_value).__name__}: '
                 f'expecting {expected}',
             )
 
@@ -454,6 +456,36 @@ def _is_secret_identifier(value: str | int | float | bool) -> bool:
     return bool(re.match(r'secret:[0-9a-z]{20}$', str(value)))
 
 
+# The config option types, each with a check for the values a charm can get
+# from Juju for an option of that type.
+# https://github.com/juju/schema/blob/v1.2.0/numeric.go
+_CONFIG_TYPE_CHECKS: dict[str, Callable[[object], bool]] = {
+    'boolean': lambda value: isinstance(value, bool),
+    'string': lambda value: isinstance(value, str),
+    'secret': lambda value: isinstance(value, str),
+    'int': lambda value: isinstance(value, int) and not isinstance(value, bool),
+    'float': lambda value: isinstance(value, (int, float)) and not isinstance(value, bool),
+}
+
+
+def _config_value_has_type(value: object, type_name: str) -> bool:
+    """Report whether a charm can get this value for a config option of this type.
+
+    The rules match what a charm gets from Juju: an ``int`` option doesn't
+    accept a bool (although ``bool`` is a subclass of ``int`` in Python), and
+    a ``float`` option accepts an int. A ``secret`` option only needs to be a
+    string here; whether it is a valid secret URI is checked separately.
+
+    Raises:
+        ValueError: if ``type_name`` is not a Juju config option type.
+    """
+    try:
+        check = _CONFIG_TYPE_CHECKS[type_name]
+    except KeyError:
+        raise ValueError(f'unknown config option type {type_name!r}') from None
+    return check(value)
+
+
 def check_config_consistency(
     *,
     state: State,
@@ -474,38 +506,26 @@ def check_config_consistency(
             )
             continue
 
-        converters = {
-            'string': str,
-            'int': int,
-            'float': float,
-            'boolean': bool,
-        }
-        if juju_version >= '3.4':
-            converters['secret'] = str
-
-        validators = {
-            'secret': _is_secret_identifier,
-        }
-
         expected_type_name = meta_config[key].get('type', None)
         if not expected_type_name:
             errors.append(f"config.yaml invalid; option {key!r} has no 'type'.")
             continue
-        validator = validators.get(expected_type_name)
 
-        expected_type = converters.get(expected_type_name)
-        if not expected_type:
+        known_types = set(_CONFIG_TYPE_CHECKS)
+        if juju_version < '3.4':
+            known_types.discard('secret')
+        if expected_type_name not in known_types:
             errors.append(
                 f"config invalid for option {key!r}: 'type' {expected_type_name} unknown",
             )
 
-        elif not isinstance(value, expected_type):
+        elif not _config_value_has_type(value, expected_type_name):
             errors.append(
-                f'config invalid; option {key!r} should be of type {expected_type} '
-                f'but is of type {type(value)}.',
+                f'config invalid; option {key!r} should be of type {expected_type_name} '
+                f'but is of type {type(value).__name__}.',
             )
 
-        elif validator and not validator(value):
+        elif expected_type_name == 'secret' and not _is_secret_identifier(value):
             errors.append(
                 f'config invalid: option {key!r} value {value!r} is not valid.',
             )
@@ -557,21 +577,15 @@ def check_network_consistency(
     # having to declare a relation for it in metadata
     implicit_bindings = {'juju-info'}
     all_relations = charm_spec.get_all_relations()
-    non_sub_relations = {
-        endpoint
-        for endpoint, metadata in all_relations
-        if metadata.get('scope') != 'container'  # mark of a sub
-    }
+    # Juju binds every relation endpoint, including container-scoped ones.
+    endpoints = {endpoint for endpoint, _ in all_relations}
 
     state_bindings = {network.binding_name for network in state.networks}
-    if diff := state_bindings.difference(
-        meta_bindings.union(non_sub_relations).union(implicit_bindings),
-    ):
+    if diff := state_bindings.difference(meta_bindings.union(endpoints).union(implicit_bindings)):
         errors.append(
             f'Some network bindings defined in State are not in the metadata: {diff}.',
         )
 
-    endpoints = {endpoint for endpoint, _ in all_relations}
     if collisions := endpoints.intersection(meta_bindings):
         errors.append(
             f'Extra bindings and relation endpoints cannot share the same name: {collisions}.',
@@ -585,6 +599,7 @@ def check_relation_consistency(
     state: State,
     event: Event,
     charm_spec: _CharmSpec[CharmType],
+    juju_version: JujuVersion,
     unit_id: int,
     **_kwargs: Any,
 ) -> Results:
@@ -661,13 +676,34 @@ def check_relation_consistency(
                 f'`peers_data={{other_unit: y}}, local_unit_data=x`.',
             )
 
+    # The charm can't change some of the keys that Juju writes to its own unit
+    # data, so if they're in the input state, they must have the values that
+    # Juju would have written.
+    for relation in state.relations:
+        expected = _juju_unit_settings.local_unit_keys(state, relation.endpoint, juju_version)
+        for key, value in relation.local_unit_data.items():
+            if key not in _juju_unit_settings.JUJU_MANAGED_KEYS:
+                continue
+            if _juju_unit_settings.charm_can_write(key, juju_version):
+                continue
+            if _juju_unit_settings.same_value(key, value, expected.get(key)):
+                continue
+            from_network = f'would be {expected[key]!r}' if key in expected else "wouldn't be set"
+            warnings.append(
+                f'the local unit data for relation {relation.id} has {key}={value!r}, '
+                f'but on Juju {juju_version} only Juju sets that key, from the network '
+                f'for {relation.endpoint!r}, so it {from_network}. To change the '
+                f'address, put a Network for {relation.endpoint!r} in State.networks.',
+            )
+
     # relation-joined, relation-changed, and relation-departed must all provide
     # a remote unit, either explicitly or by having at least one remote unit
-    # with data.
+    # with data. relation-departed can also get it from the departing unit.
     if (
         event.name.endswith(('_relation_joined', '_relation_changed', '_relation_departed'))
         and event._relation_remote_unit_id is None
         and event._relation is not None  # Another check will have complained if it is None.
+        and not _departing_unit_is_remote(event, unit_id)
     ):
         try:
             relation = state.get_relation(event._relation.id)
@@ -832,6 +868,22 @@ def check_storedstate_consistency(
         if len(owner_names) != len(set(owner_names)):
             errors.append(
                 f'{owner} has multiple StoredState objects with the same name.',
+            )
+
+    # A StoredState with no owner (None or '') is the framework's own, which
+    # must have the framework's content. It's much more likely that the
+    # owner_path was left out by mistake.
+    for ss in state.stored_states:
+        if (
+            not ss.owner_path
+            and ss.name == '_stored'
+            and not isinstance(ss.content.get('event_count'), int)
+        ):
+            errors.append(
+                f"{ss} has no owner_path, so it is the framework's own stored state, "
+                "but it doesn't have the framework's content. To provide stored state "
+                'for the charm, set owner_path to the name of the charm class, '
+                "such as owner_path='MyCharm'.",
             )
 
     # The content must be marshallable.

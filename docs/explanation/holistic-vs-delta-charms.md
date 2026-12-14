@@ -10,6 +10,7 @@ The charming community has developed two approaches to writing robust, stateless
 We recommend the holistic approach for most charms. Holistic charms are easier to make robust and easier to test well.
 ```
 
+(handling-events-holistically)=
 ## Handling events holistically
 
 A typical holistic charm subscribes the same observer method, often called `_reconcile`, to all interesting Juju events.
