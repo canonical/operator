@@ -125,11 +125,14 @@ class CharmSpec(Generic[CharmType]):
 
 
 class _Candidate(NamedTuple):
-    """A unit with events pending, and the first of them: one possible next dispatch."""
+    """A unit with events pending, and one of them: one possible next dispatch."""
 
     app_name: str
     unit_id: int
     event: Event
+    # Where the event is in the unit's queue: 0, its first pending event,
+    # unless it's a pebble-ready that can run ahead of the events before it.
+    position: int = 0
 
 
 @dataclasses.dataclass(frozen=True)
@@ -763,7 +766,9 @@ class Juju:
             chosen = self._scheduler.choose(candidates)
             app = self._apps[candidates[chosen].app_name]
             unit = app._units[candidates[chosen].unit_id]
-            queued = self._queues[app.name, unit.id].popleft()
+            queue = self._queues[app.name, unit.id]
+            queued = queue[candidates[chosen].position]
+            del queue[candidates[chosen].position]
             self._turn = (app._order, unit.id)
             event = self._bind(app, unit, queued)
             if event is None:
@@ -781,7 +786,19 @@ class Juju:
         return list(self._trace)
 
     def _candidates(self) -> list[_Candidate]:
-        """The first pending event of each unit, starting from the unit after the last turn."""
+        """The possible next dispatches, starting from the unit after the last turn.
+
+        That's the first pending event of each unit, then each
+        ``pebble-ready`` that is waiting further back. Juju runs a unit's
+        other events in the order they were caused, but it runs
+        ``pebble-ready`` when the unit agent sees the container's Pebble come
+        up, which isn't ordered against the unit's other hooks, not even
+        ``install`` (the workload resolver is one of the optional resolvers
+        that come before the ``install`` check in
+        ``internal/worker/uniter/resolver.go``). The default order takes the
+        first candidate, so a ``pebble-ready`` runs where it was queued unless
+        another scheduler picks it.
+        """
         pending = sorted(
             ((self._apps[app_name]._order, unit_id), app_name, unit_id, queue[0].event)
             for (app_name, unit_id), queue in self._queues.items()
@@ -797,7 +814,13 @@ class Juju:
             for position, app_name, unit_id, event in pending
             if self._turn is not None and position <= self._turn
         ]
-        return after + before
+        ready = [
+            _Candidate(c.app_name, c.unit_id, queued.event, position)
+            for c in after + before
+            for position, queued in enumerate(self._queues[c.app_name, c.unit_id])
+            if position > 0 and queued.event.name.endswith('_pebble_ready')
+        ]
+        return after + before + ready
 
     def _bind(self, app: App, unit: Unit, queued: _Queued) -> Event | None:
         """The event to dispatch for a queue entry, or ``None`` if it no longer applies."""
@@ -998,9 +1021,9 @@ class Juju:
         # the charm can install onto its storage. In a Kubernetes model the
         # storage is provisioned with the pod, and Juju runs storage-attached
         # some time after start. Here it's straight after start, before
-        # pebble-ready, every time. Juju can also run pebble-ready any time
-        # after install, whenever the workload's Pebble comes up. Putting
-        # both after start is deliberate, so that every run is the same.
+        # pebble-ready, every time. Juju runs pebble-ready whenever the unit
+        # agent sees the workload's Pebble come up, so by default it's queued
+        # after start, and a scheduler can pick it earlier (see _candidates).
         if not is_k8s:
             startup[:0] = attached
         startup.extend((
