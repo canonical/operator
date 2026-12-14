@@ -665,6 +665,16 @@ def test_actions_additional_properties(
     assert action.additional_properties == additional_properties
 
 
+@pytest.mark.parametrize('juju_version,additional_properties', [('3.6', True), ('4.0', False)])
+def test_default_additional_properties_given_juju_version(
+    monkeypatch: pytest.MonkeyPatch, juju_version: str, additional_properties: bool
+):
+    # A version that is passed in wins over the environment's.
+    monkeypatch.setenv('JUJU_VERSION', '4.0' if additional_properties else '3.6')
+    default = ops.charm._default_additional_properties(ops.JujuVersion(juju_version))
+    assert default is additional_properties
+
+
 def _setup_test_action(fake_script: FakeScript):
     fake_script.write('action-get', """echo '{"foo-name": "name", "silent": true}'""")
     fake_script.write('action-set', '')
@@ -1665,6 +1675,38 @@ options:
     assert typed_config.a == 10
     assert typed_config.b == 3.14
     assert typed_config.c == 'foo'
+
+
+def test_config_init_false_field(request: pytest.FixtureRequest):
+    @dataclasses.dataclass
+    class Config:
+        a: int
+        double_a: int = dataclasses.field(init=False)
+
+        def __post_init__(self):
+            self.double_a = self.a * 2
+
+    class Charm(ops.CharmBase):
+        def __init__(self, framework: ops.Framework):
+            super().__init__(framework)
+            self.typed_config = self.load_config(Config)
+
+    # A config option with the same name as a field that isn't an __init__
+    # argument is not passed to the class.
+    schema = """
+options:
+    a:
+        type: int
+    double-a:
+        type: int
+"""
+    harness = testing.Harness(Charm, config=schema)
+    request.addfinalizer(harness.cleanup)
+    harness.update_config({'a': 2, 'double-a': 5})
+    harness.begin()
+    typed_config = harness.charm.typed_config
+    assert isinstance(typed_config, Config)
+    assert typed_config.double_a == 4
 
 
 class SmallConfig:

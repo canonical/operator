@@ -864,6 +864,9 @@ class Context(Generic[CharmType]):
         self.action_results: dict[str, Any] | None = None
         self._action_failure_message: str | None = None
 
+        # Set by the isolated worker, to tell the charm's exceptions from Scenario's.
+        self._mark_charm_errors = False
+
         self.on = CharmEvents()
 
     @property

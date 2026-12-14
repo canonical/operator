@@ -221,29 +221,6 @@ class _Dispatcher:
         return self.event_name in ('collect_metrics', 'meter_status_changed')
 
 
-def _should_use_controller_storage(
-    db_path: Path, meta: _charm.CharmMeta, juju_context: JujuContext
-) -> bool:
-    """Figure out whether we want to use controller storage or not."""
-    # if local state has been used previously, carry on using that
-    if db_path.exists():
-        return False
-
-    # only use controller storage for Kubernetes podspec charms
-    is_podspec = 'kubernetes' in meta.series
-    if not is_podspec:
-        logger.debug('Using local storage: not a Kubernetes podspec charm')
-        return False
-
-    # are we in a new enough Juju?
-    if juju_context.version.has_controller_storage():
-        logger.debug('Using controller storage: JUJU_VERSION=%s', juju_context.version)
-        return True
-    else:
-        logger.debug('Using local storage: JUJU_VERSION=%s', juju_context.version)
-        return False
-
-
 class _Abort(Exception):  # ruff: ignore[error-suffix-on-exception-name]
     """Raised when something happens that should interrupt ops execution."""
 
@@ -273,6 +250,7 @@ class _Manager:
 
     _framework_class = _framework.Framework
     _saved_breakpointhook: Any = None
+    _finalised = False
 
     def __init__(
         self,
@@ -297,37 +275,42 @@ class _Manager:
             tracing._setup(juju_context, name)
         self._tracing_context = tracer.start_as_current_span('ops.main')
         self._tracing_context.__enter__()
-        self._charm_state_path = charm_state_path
-        self._charm_class = charm_class
-        if model_backend is None:
-            model_backend = _model._ModelBackend(juju_context=self._juju_context)
-        self._model_backend = model_backend
-
-        # Do this as early as possible to be sure to catch the most logs.
-        self._setup_root_logging()
-
-        self._charm_root = self._juju_context.charm_dir
-        self._charm_meta = self._load_charm_meta()
-        # The backend is created before the metadata is loaded, so that logging
-        # is set up as early as possible. It needs the peer relations to tell
-        # whether "permission denied" from reading an application databag means
-        # the relation is gone.
-        self._model_backend._peer_endpoints = frozenset(self._charm_meta.peers)
-        self._use_juju_for_storage = use_juju_for_storage
-
-        # Set up dispatcher, framework and charm objects.
-        self.dispatcher = _Dispatcher(self._charm_root, self._juju_context)
-        self.dispatcher.run_any_legacy_hook()
-
-        self.framework = self._make_framework(self.dispatcher)
         try:
-            with self.framework._event_context('__init__'):
-                self.charm = self._charm_class(self.framework)
+            self._charm_state_path = charm_state_path
+            self._charm_class = charm_class
+            if model_backend is None:
+                model_backend = _model._ModelBackend(juju_context=self._juju_context)
+            self._model_backend = model_backend
+
+            # Do this as early as possible to be sure to catch the most logs.
+            self._setup_root_logging()
+
+            self._charm_root = self._juju_context.charm_dir
+            self._charm_meta = self._load_charm_meta()
+            # The backend is created before the metadata is loaded, so that logging
+            # is set up as early as possible. It needs the peer relations to tell
+            # whether "permission denied" from reading an application databag means
+            # the relation is gone.
+            self._model_backend._peer_endpoints = frozenset(self._charm_meta.peers)
+            self._use_juju_for_storage = use_juju_for_storage
+
+            # Set up dispatcher, framework and charm objects.
+            self.dispatcher = _Dispatcher(self._charm_root, self._juju_context)
+            self.dispatcher.run_any_legacy_hook()
+
+            self.framework = self._make_framework(self.dispatcher)
+            try:
+                with self.framework._event_context('__init__'):
+                    self.charm = self._charm_class(self.framework)
+            except BaseException:
+                # If charm construction fails, close the framework so that the
+                # underlying storage (SQLite) is released; main() only reaches
+                # the run()/destroy() path when __init__ completes successfully.
+                self.framework.close()
+                raise
         except BaseException:
-            # If charm construction fails, close the framework so that the
-            # underlying storage (SQLite) is released; main() only reaches
-            # the run()/destroy() path when __init__ completes successfully.
-            self.framework.close()
+            # main() does not call destroy() if construction fails, so flush the trace here.
+            self._finalise()
             raise
 
     def _load_charm_meta(self):
@@ -345,26 +328,21 @@ class _Manager:
         logger.debug('ops %s up and running.', version)
 
     def _make_storage(self, dispatcher: _Dispatcher):
-        charm_state_path = self._charm_root / self._charm_state_path
+        if not self._use_juju_for_storage:
+            return _storage.SQLiteStorage(self._charm_root / self._charm_state_path)
 
-        use_juju_for_storage = self._use_juju_for_storage
-        if use_juju_for_storage and not _storage.juju_backend_available():
+        if not _storage.juju_backend_available():
             # raise an exception; the charm is broken and needs fixing.
             msg = 'charm set use_juju_for_storage=True, but Juju version {} does not support it'
             raise RuntimeError(msg.format(self._juju_context.version))
 
-        if use_juju_for_storage is None:
-            use_juju_for_storage = _should_use_controller_storage(
-                charm_state_path, self._charm_meta, self._juju_context
-            )
-        elif use_juju_for_storage:
-            warnings.warn(
-                "Controller storage is deprecated; it's intended for "
-                'podspec charms and will be removed in a future release.',
-                category=DeprecationWarning,
-            )
+        warnings.warn(
+            "Controller storage is deprecated; it's intended for "
+            'podspec charms and will be removed in a future release.',
+            category=DeprecationWarning,
+        )
 
-        if use_juju_for_storage and dispatcher.is_restricted_context():
+        if dispatcher.is_restricted_context():
             # TODO: jam 2020-06-30 This unconditionally avoids running a collect metrics event
             #  Though we eventually expect that Juju will run collect-metrics in a
             #  non-restricted context. Once we can determine that we are running
@@ -377,11 +355,7 @@ class _Manager:
             # Note that we don't exit nonzero, because that would cause Juju to rerun the hook
             raise _Abort(0)
 
-        if self._use_juju_for_storage:
-            store = _storage.JujuStorage()
-        else:
-            store = _storage.SQLiteStorage(charm_state_path)
-        return store
+        return _storage.JujuStorage()
 
     def _make_framework(self, dispatcher: _Dispatcher):
         # If we are in a RelationBroken event, we want to know which relation is
@@ -497,11 +471,25 @@ class _Manager:
 
     def destroy(self):
         """Finalise the manager."""
+        self._finalise()
+
+    def _finalise(self):
+        """Restore the breakpoint hook, end the root span, and shut tracing down."""
+        # A subclass can catch an exception from __init__ and still call destroy().
+        if self._finalised:
+            return
+        self._finalised = True
+
         from . import tracing  # break circular import
 
         if self._saved_breakpointhook is not None:
             sys.breakpointhook = self._saved_breakpointhook
-        self._tracing_context.__exit__(*sys.exc_info())
+        exc_type, exc, tb = sys.exc_info()
+        if isinstance(exc, _Abort) and exc.exit_code == 0:
+            # A clean early exit, such as skipping a restricted hook, is not an
+            # error in the trace.
+            exc_type = exc = tb = None
+        self._tracing_context.__exit__(exc_type, exc, tb)
         if tracing:
             tracing._shutdown()
 
@@ -522,11 +510,13 @@ def main(charm_class: type[_charm.CharmBase], use_juju_for_storage: bool | None 
     """
     manager = None
     try:
-        manager = _Manager(charm_class, use_juju_for_storage=use_juju_for_storage)
-
-        manager.run()
+        # Destroy the manager before converting an _Abort to SystemExit, so that
+        # finalising can tell a clean early exit from an error.
+        try:
+            manager = _Manager(charm_class, use_juju_for_storage=use_juju_for_storage)
+            manager.run()
+        finally:
+            if manager:
+                manager.destroy()
     except _Abort as e:
         sys.exit(e.exit_code)
-    finally:
-        if manager:
-            manager.destroy()
