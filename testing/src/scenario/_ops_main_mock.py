@@ -5,19 +5,19 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import inspect
 import logging
 import marshal
 import re
 import sys
 import warnings
-from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any, Generic, cast
+from collections.abc import Iterator, Sequence
+from typing import TYPE_CHECKING, Any, Generic, TypeVar, cast
 
 import ops
 import ops.storage
 from ops._main import _Abort, _Dispatcher, _Manager
 from ops._main import logger as ops_logger
-from ops.framework import _event_regex
 from ops.log import JujuLogHandler, _get_juju_log_and_app_id
 
 from .context import Context
@@ -39,12 +39,13 @@ if TYPE_CHECKING:  # pragma: no cover
 
     from .state import Event, State, _CharmSpec
 
-EVENT_REGEX = re.compile(_event_regex)
 STORED_STATE_REGEX = re.compile(
     r'((?P<owner_path>.*)\/)?(?P<_data_type_name>\D+)\[(?P<name>.*)\]',
 )
 
 logger = scenario_logger.getChild('ops_main_mock')
+
+_T = TypeVar('_T')
 
 # pyright: reportPrivateUsage=false
 
@@ -59,10 +60,13 @@ class UnitStateDB:
         """Load any StoredState data structures from the db."""
         db = self._db
         stored_states: set[StoredState] = set()
+        # Every event snapshot has at least one notice, so skipping those leaves
+        # only stored state.
+        event_paths = {event_path for event_path, _, _ in db.notices()}
         for handle_path in db.list_snapshots():
-            if not EVENT_REGEX.match(handle_path) and (
-                match := STORED_STATE_REGEX.match(handle_path)
-            ):
+            if handle_path in event_paths:
+                continue
+            if match := STORED_STATE_REGEX.match(handle_path):
                 stored_state_snapshot = db.load_snapshot(handle_path)
                 kwargs = match.groupdict()
                 sst = StoredState(content=stored_state_snapshot, **kwargs)
@@ -74,22 +78,21 @@ class UnitStateDB:
         """Load any DeferredEvent data structures from the db."""
         db = self._db
         deferred: list[DeferredEvent] = []
-        for handle_path in db.list_snapshots():
-            if EVENT_REGEX.match(handle_path):
-                notices = db.notices(handle_path)
-                for handle, owner, observer in notices:
-                    try:
-                        snapshot_data = db.load_snapshot(handle)
-                    except ops.storage.NoSnapshotError:
-                        snapshot_data: dict[str, Any] = {}
+        # ops re-emits every notice, in the order they were deferred, so don't
+        # filter on the event regex or go via the snapshots.
+        for handle, owner, observer in db.notices():
+            try:
+                snapshot_data = db.load_snapshot(handle)
+            except ops.storage.NoSnapshotError:
+                snapshot_data: dict[str, Any] = {}
 
-                    event = DeferredEvent(
-                        handle_path=handle,
-                        owner=owner,
-                        observer=observer,
-                        snapshot_data=snapshot_data,
-                    )
-                    deferred.append(event)
+            event = DeferredEvent(
+                handle_path=handle,
+                owner=owner,
+                observer=observer,
+                snapshot_data=snapshot_data,
+            )
+            deferred.append(event)
 
         return deferred
 
@@ -108,6 +111,29 @@ class UnitStateDB:
 
         for stored_state in state.stored_states:
             db.save_snapshot(stored_state._handle_path, stored_state.content)
+
+
+def _stored_attrs_of_type(obj: object, attr_type: type[_T]) -> Iterator[_T]:
+    """Yield the attributes of obj whose stored value is of attr_type, without running getters."""
+    for name in dir(obj):
+        if isinstance(inspect.getattr_static(obj, name, None), attr_type):
+            # Use getattr so that descriptors such as ObjectEvents bind to obj.
+            yield getattr(obj, name)
+
+
+def _computed_attrs_of_type(obj: object, attr_type: type[_T]) -> Iterator[_T]:
+    """Yield the attributes of obj of attr_type that are only reachable by running a getter."""
+    for name in dir(obj):
+        if isinstance(inspect.getattr_static(obj, name, None), attr_type):
+            continue
+        try:
+            attr = getattr(obj, name)
+        except Exception:  # ruff: ignore[try-except-continue]
+            # A getter that raises can't be the event source, so it shouldn't
+            # stop the search from reaching one that is.
+            continue
+        if isinstance(attr, attr_type):
+            yield attr
 
 
 class Ops(_Manager, Generic[CharmType]):
@@ -207,17 +233,29 @@ class Ops(_Manager, Generic[CharmType]):
             emitter_type = type(self.event._custom_event.emitter)
             # We require the event source to be an attribute on the charm object.
             # Essentially, we are replacing the unbound event with a bound one.
-            for attr_name in dir(self.charm):
-                attr = getattr(self.charm, attr_name)
-                if not isinstance(attr, ops.Object):
-                    continue
-                for sub_attr_name in dir(attr):
-                    sub_attr = getattr(attr, sub_attr_name)
-                    if not isinstance(sub_attr, ops.ObjectEvents):
-                        continue
-                    if type(sub_attr) is not emitter_type:
-                        continue
-                    return getattr(sub_attr, self.event._custom_event.event_kind)
+            event_kind = self.event._custom_event.event_kind
+            # Real ops doesn't run properties on the charm and its objects at
+            # this point, and a getter can have side effects that leak into the
+            # output state (for example, logging or Pebble calls). Try the
+            # attributes that need no getter first. Either level can be behind
+            # a getter, so the fallback covers each combination. A computed
+            # object is searched for both kinds of events in one pass, so that
+            # its getter only runs once.
+            stored, computed = _stored_attrs_of_type, _computed_attrs_of_type
+
+            def any_(obj: object, attr_type: type[_T]) -> Iterator[_T]:
+                yield from stored(obj, attr_type)
+                yield from computed(obj, attr_type)
+
+            for find_obj, find_events in (
+                (stored, stored),
+                (stored, computed),
+                (computed, any_),
+            ):
+                for obj in find_obj(self.charm, ops.Object):
+                    for events in find_events(obj, ops.ObjectEvents):
+                        if type(events) is emitter_type:
+                            return getattr(events, event_kind)
 
         owner = (
             self._get_owner(self.charm, self.event._owner_path) if self.event else self.charm.on
