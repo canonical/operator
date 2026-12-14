@@ -1302,6 +1302,45 @@ class ServiceStart(Enum):
     Pebble, ``start``, ``replan`` and ``autostart`` leave a service that's
     already running alone, so only ``restart`` fails it then."""
 
+    EXITS = 'exits'
+    """The service comes up, and exits some time later.
+    :meth:`ops.Container.start`, :meth:`ops.Container.restart`,
+    :meth:`ops.Container.replan`, and :meth:`ops.Container.autostart` all
+    succeed for this service, because Pebble treats a start as successful once
+    the service has stayed up for one second. The exit shows up in the
+    service's status afterwards, which depends on
+    :attr:`ServiceBehaviour.exit_code` and the service's ``on-success`` or
+    ``on-failure`` policy; see :class:`ServiceExitCode`.
+
+    If that policy is a shutdown (``shutdown``, ``success-shutdown`` or
+    ``failure-shutdown``), the status is
+    :attr:`ops.pebble.ServiceStatus.ERROR`, the call still succeeds, and then
+    Pebble shuts itself down: every later Pebble call in the run raises
+    :class:`ops.pebble.ConnectionError`, and the output state's container has
+    ``can_connect=False``."""
+
+
+class ServiceExitCode(Enum):
+    """Whether a :attr:`ServiceStart.EXITS` service exits cleanly.
+
+    Only meaningful when :attr:`ServiceBehaviour.start` is
+    :attr:`ServiceStart.EXITS`. Pebble applies the service's ``on-success``
+    policy to a clean exit and its ``on-failure`` policy to any other, and
+    restarts the service by default either way.
+    """
+
+    SUCCESS = 'success'
+    """The service exits with code 0. The resulting status follows the
+    service's ``on-success`` policy: :attr:`ops.pebble.ServiceStatus.INACTIVE`
+    for ``ignore``, or the raw string ``'backoff'`` for ``restart`` (Pebble's
+    default)."""
+
+    FAILURE = 'failure'
+    """The service exits with a nonzero code. The resulting status follows the
+    service's ``on-failure`` policy: :attr:`ops.pebble.ServiceStatus.ERROR` for
+    ``ignore``, or the raw string ``'backoff'`` for ``restart`` (Pebble's
+    default)."""
+
 
 class ServiceFailureMode(Enum):
     """How a :attr:`ServiceStart.FAILS` service fails to start.
@@ -1366,6 +1405,10 @@ class ServiceBehaviour:
     failure_mode: ServiceFailureMode = ServiceFailureMode.CRASH
     """Which way a ``FAILS`` service fails to start. Ignored unless
     :attr:`start` is :attr:`ServiceStart.FAILS`."""
+
+    exit_code: ServiceExitCode = ServiceExitCode.FAILURE
+    """Whether an ``EXITS`` service exits cleanly. Ignored unless
+    :attr:`start` is :attr:`ServiceStart.EXITS`."""
 
 
 @dataclasses.dataclass(frozen=True, init=False)
