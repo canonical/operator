@@ -870,7 +870,6 @@ _NO_DEFAULT_SERVICES = "autostart_services with no enabled services returns None
 _SIGNAL_NO_SERVICES = "send_signal with no service names raises TypeError, not Pebble's 400"
 _CHECK_ORDER = 'checks are returned in layer or request order rather than by name'
 _CHECK_STARTUP = "a check's info has startup unset rather than enabled"
-_CHECK_SUCCESSES = "a check's info has successes None rather than 0"
 _CHECK_CHANGE_ID = "a check without a change has a change_id of ChangeID('') rather than None"
 _CHECK_NAME_ERRORS = "an unknown check name is a 404 with its own message, not Pebble's 400"
 _CHECK_NAMES_NOT_ATOMIC = (
@@ -897,7 +896,6 @@ _PEBBLE_XFAILS = {
     'checks-start-order': _CHECK_ORDER,
     'checks-stop-order': _CHECK_ORDER,
     'checks-get-startup': _CHECK_STARTUP,
-    'checks-get-successes': _CHECK_SUCCESSES,
     'checks-get-change-id': _CHECK_CHANGE_ID,
     'checks-start-an-unknown-check': _CHECK_NAME_ERRORS,
     'checks-start-a-known-and-an-unknown-check': _CHECK_NAMES_NOT_ATOMIC,
