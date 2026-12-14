@@ -949,6 +949,8 @@ def test_pebble_add_layer():
     state_out = ctx.run(ctx.on.pebble_ready(container), state=State(containers={container}))
     chk1_info = state_out.get_container('foo').get_check_info('chk1')
     assert chk1_info.status == ops.pebble.CheckStatus.UP
+    # Pebble 1.23 and later count successes, starting from 0.
+    assert chk1_info.successes == 0
 
 
 class StartCharm(ops.CharmBase):
