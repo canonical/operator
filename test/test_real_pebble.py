@@ -25,23 +25,35 @@ In another terminal, run the tests:
 $ source .tox/unit/bin/activate
 $ RUN_REAL_PEBBLE_TESTS=1 PEBBLE=~/pebble pytest test/test_real_pebble.py -v
 $ deactivate
+
+TestMockPebbleMatchesRealPebble doesn't use the PEBBLE or PEBBLE_SOCKET
+server. It starts a Pebble of its own for each test, so it needs the pebble
+binary on the PATH.
 """
 
 from __future__ import annotations
 
+import contextlib
+import functools
+import io
 import json
 import os
 import pathlib
 import shutil
+import subprocess
 import tempfile
 import threading
 import time
+import typing
 import urllib.error
 import urllib.request
 import uuid
+from collections.abc import Callable, Generator
 
 import pytest
 
+import ops
+import ops.testing
 from ops import pebble
 
 from .test_testing import PebbleNoticesMixin, PebbleStorageAPIsTestMixin
@@ -316,6 +328,41 @@ class TestRealPebble:
             thread.join(timeout=2)
         assert [t.name for t in process._threads if t.is_alive()] == []
 
+    def test_exec_stdin_not_read(self, client: pebble.Client):
+        # Regression test for canonical/operator#3006.
+        process = client.exec(['true'], stdin=b'x' * 10_000_000, encoding=None)
+        process.wait()
+        assert process._stdin_thread is not None
+        assert not process._stdin_thread.is_alive()
+
+    def test_exec_stdout_writer_raises(self, client: pebble.Client):
+        # Regression test for canonical/operator#3008.
+        class FullDisk(io.BytesIO):
+            def write(self, b: typing.Any) -> int:
+                raise OSError(28, 'No space left on device')
+
+        process = client.exec(
+            ['head', '-c', '5000000', '/dev/zero'], stdout=FullDisk(), encoding=None
+        )
+        with pytest.raises(OSError, match='No space left on device'):
+            process.wait()
+
+    def test_exec_timeout_keeps_writer_error(self, client: pebble.Client):
+        class FullDisk(io.BytesIO):
+            def write(self, b: typing.Any) -> int:
+                raise OSError(28, 'No space left on device')
+
+        process = client.exec(
+            ['/bin/sh', '-c', 'echo hi; exec sleep 10'],
+            stdout=FullDisk(),
+            encoding=None,
+            timeout=1,
+        )
+        with pytest.raises(pebble.ChangeError) as excinfo:
+            process.wait()
+        assert 'timed out' in excinfo.value.err
+        assert isinstance(excinfo.value.__cause__, OSError)
+
     def test_exec_working_dir(self, client: pebble.Client):
         with tempfile.TemporaryDirectory() as temp_dir:
             process = client.exec(['pwd'], working_dir=temp_dir)
@@ -485,3 +532,583 @@ class TestPebbleStorageAPIsUsingRealPebble(PebbleStorageAPIsTestMixin):
 )
 class TestNoticesUsingRealPebble(PebbleNoticesMixin):
     pass
+
+
+# The comparison below runs each case against a real Pebble and against
+# ops.testing's Pebble client, and compares what happened. A case takes a
+# client and returns what its last call returned.
+_PebbleCase = Callable[[pebble.Client], object]
+
+_SLEEP = 'sleep 1000'
+
+
+def _add_services(client: pebble.Client, startup: str = 'disabled') -> None:
+    """Add services a, b and c, where a requires b."""
+    client.add_layer(
+        'base',
+        {
+            'services': {
+                'a': {
+                    'override': 'replace',
+                    'command': _SLEEP,
+                    'startup': startup,
+                    'requires': ['b'],
+                },
+                'b': {'override': 'replace', 'command': _SLEEP, 'startup': startup},
+                'c': {'override': 'replace', 'command': _SLEEP, 'startup': startup},
+            }
+        },
+    )
+
+
+# A disabled check, a running one, and one with a threshold of 0. This is YAML
+# rather than a dict, because the client drops a threshold of 0 from a dict
+# layer, so the 0 would never reach Pebble ('off' is quoted because PyYAML
+# reads it as false). The period is in Pebble's own format, because
+# ops.testing returns the layers as they were added, without normalising them.
+# The checks are in name order, which is the order Pebble returns them in, so
+# that the checks-*-order cases are the only ones that compare the order.
+_CHECKS_LAYER = """
+checks:
+  'off':
+    override: replace
+    period: 1h0m0s
+    startup: disabled
+    exec: {command: 'true'}
+  up:
+    override: replace
+    period: 1h0m0s
+    exec: {command: 'true'}
+  zero:
+    override: replace
+    period: 1h0m0s
+    threshold: 0
+    exec: {command: 'true'}
+"""
+
+
+def _add_checks(client: pebble.Client) -> None:
+    client.add_layer('base', _CHECKS_LAYER)
+
+
+def _add_levelled_checks(client: pebble.Client) -> None:
+    """Add an alive check, a ready check, and a check without a level."""
+    client.add_layer(
+        'base',
+        """
+checks:
+  alive:
+    override: replace
+    period: 1h0m0s
+    level: alive
+    exec: {command: 'true'}
+  ready:
+    override: replace
+    period: 1h0m0s
+    level: ready
+    exec: {command: 'true'}
+  unset:
+    override: replace
+    period: 1h0m0s
+    exec: {command: 'true'}
+""",
+    )
+
+
+def _steps(*steps: _PebbleCase) -> _PebbleCase:
+    def run(client: pebble.Client) -> object:
+        result = None
+        for step in steps:
+            result = step(client)
+        return result
+
+    return run
+
+
+def _discard_result(call: _PebbleCase) -> _PebbleCase:
+    def run(client: pebble.Client) -> None:
+        call(client)
+
+    return run
+
+
+def _error_name(case: _PebbleCase, client: pebble.Client) -> str | None:
+    try:
+        case(client)
+    except Exception as error:
+        return type(error).__name__
+    return None
+
+
+def _error_class(call: _PebbleCase) -> _PebbleCase:
+    """Return the class of the error the call raises, without the code and message."""
+    return functools.partial(_error_name, call)
+
+
+_PEBBLE_CASES: dict[str, _PebbleCase] = {
+    # Layers and the plan.
+    'layer-add': _add_services,
+    'layer-second-layer-merges-into-a-service': _steps(
+        _add_services,
+        lambda c: c.add_layer(
+            'more', {'services': {'a': {'override': 'merge', 'environment': {'X': '1'}}}}
+        ),
+    ),
+    'layer-same-label-with-combine': _steps(
+        _add_services,
+        lambda c: c.add_layer(
+            'base',
+            {'services': {'a': {'override': 'merge', 'environment': {'X': '1'}}}},
+            combine=True,
+        ),
+    ),
+    'layer-same-label-without-combine': _steps(_add_services, _add_services),
+    'layer-service-without-override': lambda c: c.add_layer(
+        'l', {'services': {'s': {'command': _SLEEP}}}
+    ),
+    'layer-check-without-override': lambda c: c.add_layer(
+        'l', {'checks': {'k': {'exec': {'command': 'true'}}}}
+    ),
+    'layer-log-target-without-override': lambda c: c.add_layer(
+        'l', {'log-targets': {'t': {'type': 'loki', 'location': 'http://localhost:3100'}}}
+    ),
+    'layer-invalid-override': lambda c: c.add_layer(
+        'l', {'services': {'s': {'override': 'bogus', 'command': _SLEEP}}}
+    ),
+    'layer-service-without-command': lambda c: c.add_layer(
+        'l', {'services': {'s': {'override': 'replace', 'startup': 'enabled'}}}
+    ),
+    'layer-merge-into-a-service-that-does-not-exist': lambda c: c.add_layer(
+        'l',
+        {'services': {'s': {'override': 'merge', 'command': _SLEEP, 'environment': {'X': '1'}}}},
+    ),
+    'layer-service-requires-a-service-that-does-not-exist': lambda c: c.add_layer(
+        'l', {'services': {'s': {'override': 'replace', 'command': _SLEEP, 'requires': ['x']}}}
+    ),
+    'layer-check-without-http-tcp-or-exec': lambda c: c.add_layer(
+        'l', {'checks': {'k': {'override': 'replace', 'period': '1h0m0s'}}}
+    ),
+    'layer-check-with-threshold-0': _add_checks,
+    'layer-durations': lambda c: c.add_layer(
+        'l',
+        {
+            'services': {'s': {'override': 'replace', 'command': _SLEEP, 'kill-delay': '90s'}},
+            'checks': {'k': {'override': 'replace', 'period': '1h', 'exec': {'command': 'true'}}},
+        },
+    ),
+    # Services.
+    'services-start-a-which-requires-b': _steps(_add_services, lambda c: c.start_services(['a'])),
+    'services-stop-b-which-a-requires': _steps(
+        _add_services,
+        lambda c: c.start_services(['a', 'b']),
+        lambda c: c.stop_services(['b']),
+    ),
+    'services-replan-starts-what-an-enabled-service-requires': _steps(
+        lambda c: c.add_layer(
+            'base',
+            {
+                'services': {
+                    'a': {
+                        'override': 'replace',
+                        'command': _SLEEP,
+                        'startup': 'enabled',
+                        'requires': ['b'],
+                    },
+                    'b': {'override': 'replace', 'command': _SLEEP},
+                }
+            },
+        ),
+        _discard_result(lambda c: c.replan_services()),
+    ),
+    'services-start-an-active-service': _steps(
+        _add_services, lambda c: c.start_services(['c']), lambda c: c.start_services(['c'])
+    ),
+    'services-stop-a-running-service': _steps(
+        _add_services, lambda c: c.start_services(['c']), lambda c: c.stop_services(['c'])
+    ),
+    'services-stop-an-inactive-service': _steps(_add_services, lambda c: c.stop_services(['c'])),
+    'services-restart-a-running-service': _steps(
+        _add_services, lambda c: c.start_services(['c']), lambda c: c.restart_services(['c'])
+    ),
+    'services-restart-an-inactive-service': _steps(
+        _add_services, lambda c: c.restart_services(['c'])
+    ),
+    'services-start-no-services': _steps(_add_services, lambda c: c.start_services([])),
+    'services-stop-no-services': _steps(_add_services, lambda c: c.stop_services([])),
+    'services-restart-no-services': _steps(_add_services, lambda c: c.restart_services([])),
+    'services-start-an-unknown-service': _steps(_add_services, lambda c: c.start_services(['x'])),
+    'services-start-a-known-and-an-unknown-service': _steps(
+        _add_services, _error_class(lambda c: c.start_services(['c', 'x']))
+    ),
+    'services-stop-an-unknown-service': _steps(_add_services, lambda c: c.stop_services(['x'])),
+    'services-replan': _steps(
+        lambda c: _add_services(c, startup='enabled'),
+        _discard_result(lambda c: c.replan_services()),
+    ),
+    'services-replan-result': lambda c: c.replan_services(),
+    'services-autostart': _steps(
+        lambda c: _add_services(c, startup='enabled'),
+        _discard_result(lambda c: c.autostart_services()),
+    ),
+    'services-autostart-result': _steps(
+        lambda c: c.add_layer(
+            'l',
+            {'services': {'s': {'override': 'replace', 'command': _SLEEP, 'startup': 'enabled'}}},
+        ),
+        lambda c: c.autostart_services(),
+    ),
+    'services-autostart-with-every-service-disabled': _steps(
+        _add_services, lambda c: c.autostart_services()
+    ),
+    'services-get-by-name': _steps(_add_services, lambda c: c.get_services(['a', 'x'])),
+    'services-get-with-empty-names': _steps(_add_services, lambda c: c.get_services([])),
+    'services-signal-an-inactive-service': _steps(
+        _add_services, lambda c: c.send_signal('SIGHUP', ['c'])
+    ),
+    'services-signal-an-unknown-service': _steps(
+        _add_services, lambda c: c.send_signal('SIGHUP', ['x'])
+    ),
+    'services-signal-no-services': _steps(_add_services, lambda c: c.send_signal('SIGHUP', [])),
+    # Checks.
+    'checks-get': _steps(_add_checks, lambda c: c.get_checks()),
+    'checks-get-startup': _steps(
+        _add_checks, lambda c: {info.name: info.startup for info in c.get_checks()}
+    ),
+    'checks-get-successes': _steps(
+        _add_checks, lambda c: {info.name: info.successes for info in c.get_checks()}
+    ),
+    'checks-get-change-id': _steps(
+        _add_checks, lambda c: {info.name: info.change_id is None for info in c.get_checks()}
+    ),
+    'checks-get-by-name': _steps(
+        _add_checks, lambda c: [info.name for info in c.get_checks(names=['up', 'x'])]
+    ),
+    'checks-get-with-empty-names': _steps(
+        _add_checks, lambda c: [info.name for info in c.get_checks(names=[])]
+    ),
+    'checks-get-alive': _steps(
+        _add_levelled_checks,
+        lambda c: [info.name for info in c.get_checks(level=pebble.CheckLevel.ALIVE)],
+    ),
+    'checks-get-ready': _steps(
+        _add_levelled_checks,
+        lambda c: [info.name for info in c.get_checks(level=pebble.CheckLevel.READY)],
+    ),
+    'checks-get-order': _steps(
+        lambda c: c.add_layer(
+            'l',
+            {
+                'checks': {
+                    'b': {'override': 'replace', 'period': '1h0m0s', 'exec': {'command': 'true'}},
+                    'a': {'override': 'replace', 'period': '1h0m0s', 'exec': {'command': 'true'}},
+                }
+            },
+        ),
+        lambda c: [info.name for info in c.get_checks()],
+    ),
+    'checks-start-order': _steps(
+        _add_checks,
+        lambda c: c.stop_checks(['up', 'zero']),
+        lambda c: c.start_checks(['zero', 'up']),
+    ),
+    'checks-stop-order': _steps(_add_checks, lambda c: c.stop_checks(['zero', 'up'])),
+    'checks-start-a-disabled-check': _steps(_add_checks, lambda c: c.start_checks(['off'])),
+    'checks-start-a-running-check': _steps(_add_checks, lambda c: c.start_checks(['up'])),
+    'checks-stop-a-running-check': _steps(_add_checks, lambda c: c.stop_checks(['up'])),
+    'checks-stop-a-stopped-check': _steps(_add_checks, lambda c: c.stop_checks(['off'])),
+    'checks-start-an-unknown-check': _steps(_add_checks, lambda c: c.start_checks(['x'])),
+    'checks-start-a-known-and-an-unknown-check': _steps(
+        _add_checks, _error_class(lambda c: c.start_checks(['off', 'x']))
+    ),
+    'checks-stop-an-unknown-check': _steps(_add_checks, lambda c: c.stop_checks(['x'])),
+    'checks-stop-a-known-and-an-unknown-check': _steps(
+        _add_checks, _error_class(lambda c: c.stop_checks(['up', 'x']))
+    ),
+    'checks-start-no-checks': _steps(_add_checks, lambda c: c.start_checks([])),
+    'checks-stop-no-checks': _steps(_add_checks, lambda c: c.stop_checks([])),
+}
+
+# What each known difference is. A case that differs is marked
+# xfail(strict=True) with one of these, so the PR that fixes a difference
+# has to remove its cases from _PEBBLE_XFAILS. Each difference has cases of
+# its own, and the other cases leave it out (with _discard_result,
+# _error_class, or by returning only what they're about), so that an xfail
+# doesn't hide anything else in its case.
+_PLAN_NOT_VALIDATED = 'the combined plan is not validated when a layer is added'
+_DURATIONS = "the plan has durations as they were added, rather than in Pebble's format"
+_REQUIRES = 'starting and stopping services does not follow requires'
+_SERVICE_ERRORS = 'an unknown service name is not quoted in the error message'
+_REPLAN_RESULT = 'replan_services and autostart_services return None rather than a change ID'
+_NO_DEFAULT_SERVICES = "autostart_services with no enabled services returns None, not Pebble's 400"
+_SIGNAL_NO_SERVICES = "send_signal with no service names raises TypeError, not Pebble's 400"
+_CHECK_ORDER = 'checks are returned in layer or request order rather than by name'
+_CHECK_STARTUP = "a check's info has startup unset rather than enabled"
+_CHECK_SUCCESSES = "a check's info has successes None rather than 0"
+_CHECK_CHANGE_ID = "a check without a change has a change_id of ChangeID('') rather than None"
+_CHECK_NAME_ERRORS = "an unknown check name is a 404 with its own message, not Pebble's 400"
+_CHECK_NAMES_NOT_ATOMIC = (
+    'start_checks and stop_checks change the known checks before failing on an unknown one'
+)
+_EMPTY_CHECK_NAMES = 'start_checks and stop_checks accept an empty list of names'
+_NO_CONNECTION = 'does not check the connection'
+
+_PEBBLE_XFAILS = {
+    'layer-service-without-command': _PLAN_NOT_VALIDATED,
+    'layer-service-requires-a-service-that-does-not-exist': _PLAN_NOT_VALIDATED,
+    'layer-check-without-http-tcp-or-exec': _PLAN_NOT_VALIDATED,
+    'layer-durations': _DURATIONS,
+    'services-start-a-which-requires-b': _REQUIRES,
+    'services-stop-b-which-a-requires': _REQUIRES,
+    'services-replan-starts-what-an-enabled-service-requires': _REQUIRES,
+    'services-start-an-unknown-service': _SERVICE_ERRORS,
+    'services-stop-an-unknown-service': _SERVICE_ERRORS,
+    'services-replan-result': _REPLAN_RESULT,
+    'services-autostart-with-every-service-disabled': _NO_DEFAULT_SERVICES,
+    'services-signal-no-services': _SIGNAL_NO_SERVICES,
+    'services-autostart-result': _REPLAN_RESULT,
+    'checks-get-order': _CHECK_ORDER,
+    'checks-start-order': _CHECK_ORDER,
+    'checks-stop-order': _CHECK_ORDER,
+    'checks-get-startup': _CHECK_STARTUP,
+    'checks-get-successes': _CHECK_SUCCESSES,
+    'checks-get-change-id': _CHECK_CHANGE_ID,
+    'checks-start-an-unknown-check': _CHECK_NAME_ERRORS,
+    'checks-start-a-known-and-an-unknown-check': _CHECK_NAMES_NOT_ATOMIC,
+    'checks-stop-an-unknown-check': _CHECK_NAME_ERRORS,
+    'checks-stop-a-known-and-an-unknown-check': _CHECK_NAMES_NOT_ATOMIC,
+    'checks-start-no-checks': _EMPTY_CHECK_NAMES,
+    'checks-stop-no-checks': _EMPTY_CHECK_NAMES,
+}
+
+
+def _pebble_case_params(cases: dict[str, _PebbleCase], xfails: dict[str, str]):
+    params: list[object] = []
+    for name, case in cases.items():
+        reason = xfails.get(name)
+        if reason is None:
+            params.append(pytest.param(case, id=name))
+        else:
+            mark = pytest.mark.xfail(strict=True, raises=AssertionError, reason=reason)
+            params.append(pytest.param(case, id=name, marks=mark))
+    return params
+
+
+def _enum_value(value: object) -> object:
+    return getattr(value, 'value', value)
+
+
+def _comparable(value: object) -> object:
+    """Turn what a call returned into something to compare across the two clients."""
+    if isinstance(value, pebble.ChangeID):
+        # Pebble numbers its changes, and ops.testing uses UUIDs.
+        return 'ChangeID'
+    if isinstance(value, pebble.ServiceInfo):
+        return ('service', value.name, _enum_value(value.startup), _enum_value(value.current))
+    if isinstance(value, pebble.CheckInfo):
+        # The startup and successes fields are compared by their own cases, and
+        # so is whether change_id is None or ChangeID('').
+        return (
+            'check',
+            value.name,
+            _enum_value(value.level),
+            _enum_value(value.status),
+            value.failures,
+            value.threshold,
+            bool(value.change_id),
+        )
+    if isinstance(value, list):
+        items = typing.cast('list[object]', value)
+        return [_comparable(item) for item in items]
+    return value
+
+
+def _pebble_state(client: pebble.Client) -> tuple[object, ...]:
+    plan = client.get_plan().to_dict()
+    # Pebble fills in a check's default threshold in the plan. ops.testing
+    # deliberately returns the plan without it, so that charm tests can
+    # compare the plan with their own layers (see #2923).
+    for check in plan.get('checks', {}).values():
+        check.pop('threshold', None)
+    services = [
+        (info.name, _enum_value(info.startup), _enum_value(info.current))
+        for info in client.get_services()
+    ]
+    # The startup and successes fields, and whether change_id is None or
+    # ChangeID(''), are compared by the checks-get-startup, checks-get-successes
+    # and checks-get-change-id cases only, so that their differences don't hide
+    # the others.
+    checks = [
+        (
+            info.name,
+            _enum_value(info.level),
+            _enum_value(info.status),
+            info.failures,
+            info.threshold,
+            bool(info.change_id),
+        )
+        for info in client.get_checks()
+    ]
+    return plan, services, checks
+
+
+def _pebble_outcome(case: _PebbleCase, client: pebble.Client) -> tuple[object, ...]:
+    # The state afterwards is part of the outcome, so a case also fails if a
+    # call that raised changed something first.
+    try:
+        result = case(client)
+    except pebble.APIError as error:
+        return ('APIError', error.code, error.message, _pebble_state(client))
+    except Exception as error:
+        # ops.testing raises its layer errors as RuntimeError('400 Bad Request:
+        # ...') rather than APIError, and that's staying (see #2923), so compare
+        # them as Pebble's 400.
+        prefix = '400 Bad Request: '
+        if isinstance(error, RuntimeError) and str(error).startswith(prefix):
+            return ('APIError', 400, str(error).removeprefix(prefix), _pebble_state(client))
+        return (type(error).__name__, str(error), _pebble_state(client))
+    return ('ok', _comparable(result), _pebble_state(client))
+
+
+@contextlib.contextmanager
+def _testing_pebble_client(*, can_connect: bool = True) -> Generator[pebble.Client]:
+    """Yield ops.testing's Pebble client, as a charm's container gets it."""
+    ctx = ops.testing.Context(ops.CharmBase, meta={'name': 'charm', 'containers': {'c': {}}})
+    state = ops.testing.State(
+        containers={ops.testing.Container(name='c', can_connect=can_connect)}
+    )
+    with ctx(ctx.on.start(), state=state) as mgr:
+        mgr.run()
+        yield mgr.charm.unit.get_container('c').pebble
+
+
+@pytest.fixture
+def fresh_pebble() -> Generator[pebble.Client]:
+    """Start a Pebble of its own for the test, so that its plan starts empty.
+
+    The Pebble that `tox -e pebble` starts keeps every layer that earlier
+    tests added, and there's no way to remove a layer.
+    """
+    # pytest.fail rather than assert, because the xfail(raises=AssertionError)
+    # marks would also catch an AssertionError from this fixture.
+    pebble_bin = shutil.which('pebble')
+    if pebble_bin is None:
+        pytest.fail('pebble must be on the PATH')
+    with tempfile.TemporaryDirectory() as pebble_dir:
+        socket_path = os.path.join(pebble_dir, '.pebble.socket')
+        # PEBBLE_SOCKET would move the socket, and PEBBLE_COPY_ONCE would seed
+        # the plan, so neither is passed through from the environment.
+        env = {**os.environ, 'PEBBLE': pebble_dir, 'PEBBLE_SOCKET': socket_path}
+        env.pop('PEBBLE_COPY_ONCE', None)
+        log_path = os.path.join(pebble_dir, 'pebble.log')
+        with open(log_path, 'wb') as log:
+            process = subprocess.Popen(
+                [pebble_bin, 'run', '--create-dirs'],
+                env=env,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+            )
+        try:
+            client = pebble.Client(socket_path=socket_path)
+            deadline = time.monotonic() + 30
+            while True:
+                try:
+                    client.get_system_info()
+                    break
+                except pebble.ConnectionError:
+                    if process.poll() is not None:
+                        output = pathlib.Path(log_path).read_text(errors='replace')
+                        pytest.fail(f'pebble run exited with {process.returncode}:\n{output}')
+                    if time.monotonic() > deadline:
+                        output = pathlib.Path(log_path).read_text(errors='replace')
+                        pytest.fail(f'pebble run did not start in 30 seconds:\n{output}')
+                    time.sleep(0.05)
+            yield client
+        finally:
+            # Pebble stops the services it started before it exits.
+            process.terminate()
+            try:
+                process.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+                raise
+
+
+# Each call a charm can make, for the comparison without a connection. The
+# testing client doesn't implement warnings, changes (other than
+# get_change), or identities, so those calls are left out.
+_NO_CONNECTION_CALLS: dict[str, _PebbleCase] = {
+    'get_system_info': lambda c: c.get_system_info(),
+    'get_change': lambda c: c.get_change(pebble.ChangeID('1')),
+    'autostart_services': lambda c: c.autostart_services(),
+    'replan_services': lambda c: c.replan_services(),
+    'start_services': lambda c: c.start_services(['s']),
+    'stop_services': lambda c: c.stop_services(['s']),
+    'restart_services': lambda c: c.restart_services(['s']),
+    'add_layer': _add_services,
+    'get_plan': lambda c: c.get_plan(),
+    'get_services': lambda c: c.get_services(),
+    'pull': lambda c: c.pull('/x'),
+    'push': lambda c: c.push('/x', 'y'),
+    'list_files': lambda c: c.list_files('/'),
+    'make_dir': lambda c: c.make_dir('/d'),
+    'remove_path': lambda c: c.remove_path('/x'),
+    'exec': lambda c: c.exec(['true']),
+    'send_signal': lambda c: c.send_signal('SIGHUP', ['s']),
+    'get_checks': lambda c: c.get_checks(),
+    'start_checks': lambda c: c.start_checks(['k']),
+    'stop_checks': lambda c: c.stop_checks(['k']),
+    'notify': lambda c: c.notify(pebble.NoticeType.CUSTOM, 'example.com/x'),
+    'get_notice': lambda c: c.get_notice('1'),
+    'get_notices': lambda c: c.get_notices(),
+}
+
+_NO_CONNECTION_XFAILS = {
+    'get_plan': _NO_CONNECTION,
+    'exec': _NO_CONNECTION,
+    'get_checks': _NO_CONNECTION,
+    'notify': _NO_CONNECTION,
+    'get_notice': _NO_CONNECTION,
+    'get_notices': _NO_CONNECTION,
+}
+
+
+@pytest.mark.skipif(
+    os.getenv('RUN_REAL_PEBBLE_TESTS') != '1',
+    reason='RUN_REAL_PEBBLE_TESTS not set',
+)
+class TestMockPebbleMatchesRealPebble:
+    """Compare ops.testing's Pebble client with real Pebble, call by call.
+
+    Each case makes the same calls against a real Pebble with an empty plan
+    and against the client behind an ops.testing container, and compares the
+    outcome: what the last call returned, or the error it raised (the class,
+    and for an APIError the code and message), and then the plan, the
+    services and the checks. Real Pebble is the reference, so a new
+    difference fails without anyone having to anticipate it.
+
+    Files and notices are left to their own tests. Cases that currently
+    differ are marked xfail(strict=True) with the difference.
+    """
+
+    @pytest.mark.parametrize('case', _pebble_case_params(_PEBBLE_CASES, _PEBBLE_XFAILS))
+    def test_case(self, fresh_pebble: pebble.Client, case: _PebbleCase):
+        real = _pebble_outcome(case, fresh_pebble)
+        with _testing_pebble_client() as testing_client:
+            mock = _pebble_outcome(case, testing_client)
+        assert mock == real
+
+    @pytest.mark.parametrize(
+        'call', _pebble_case_params(_NO_CONNECTION_CALLS, _NO_CONNECTION_XFAILS)
+    )
+    def test_without_connection(self, call: _PebbleCase):
+        # A client for a Pebble that isn't running is what a charm has
+        # before its workload container is ready.
+        with tempfile.TemporaryDirectory() as pebble_dir:
+            socket_path = os.path.join(pebble_dir, '.pebble.socket')
+            real = _error_name(call, pebble.Client(socket_path=socket_path))
+        with _testing_pebble_client(can_connect=False) as testing_client:
+            mock = _error_name(call, testing_client)
+        if real != 'ConnectionError':
+            pytest.fail(f'expected ConnectionError from a Pebble that is not running, got {real}')
+        assert mock == real

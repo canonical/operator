@@ -5,7 +5,7 @@ These guides explain how Ops works.
 
 ## Interface definitions
 
-The `charm-relation-interfaces` repository contains specifications, schemas, and tests for Juju interfaces.
+Juju interface definitions are part of {external+charmlibs:doc}`Charmlibs <index>`.
 
 ```{toctree}
 :maxdepth: 1
@@ -15,7 +15,7 @@ charm-relation-interfaces
 
 ## Testing
 
-Your charm should have unit tests and integration tests. If your charm uses relations, it should also have interface tests.
+Your charm should have unit tests and integration tests.
 
 ```{toctree}
 :maxdepth: 1
@@ -39,7 +39,7 @@ tracing
 
 ## Handling events
 
-Charms typically either handle events holistically, using a shared reconciler method, or individually.
+Charms typically either handle events holistically, using a shared reconciler method, or individually. We recommend the holistic approach for most charms.
 
 ```{toctree}
 :maxdepth: 1
