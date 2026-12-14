@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import copy
 import datetime
 import functools
 import gc
@@ -26,7 +27,7 @@ import re
 import sys
 import typing
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -233,6 +234,11 @@ class TestFramework:
         framework2.observe(pub2.foo, obs2._on_foo)
         framework2.reemit()
         assert obs2._stored.calls == 2
+
+    def test_handle_eq_other_type(self):
+        handle = ops.Handle(None, 'kind', 'key')
+        assert handle != 'kind[key]'
+        assert handle != None  # ruff: ignore[none-comparison]
 
     def test_snapshot_roundtrip(self, request: pytest.FixtureRequest, tmp_path: pathlib.Path):
         class Foo:
@@ -971,11 +977,16 @@ class TestFramework:
             cause = str(excinfo.value.__cause__)
         assert cause == 'EventSource(MyEvent) reused as MyEvents.foo and MyNotifier.bar'
 
-    def test_reemit_ignores_unknown_event_type(self, request: pytest.FixtureRequest):
+    def test_reemit_ignores_unknown_event_type(
+        self,
+        request: pytest.FixtureRequest,
+        caplog: pytest.LogCaptureFixture,
+        tmp_path: pathlib.Path,
+    ):
         # The event type may have been gone for good, and nobody cares,
         # so this shouldn't be an error scenario.
 
-        framework = create_framework(request)
+        framework = create_framework(request, tmpdir=tmp_path)
 
         class MyEvent(ops.EventBase):
             handle_kind = 'test'
@@ -994,8 +1005,10 @@ class TestFramework:
 
         pub = MyNotifier(framework, '1')
         obs = MyObserver(framework, '1')
+        obs2 = MyObserver(framework, '2')
 
         framework.observe(pub.foo, obs._on_foo)
+        framework.observe(pub.foo, obs2._on_foo)
         pub.foo.emit()
 
         event_handle = obs.seen[0]
@@ -1004,10 +1017,15 @@ class TestFramework:
         framework.commit()
         framework.close()
 
-        framework_copy = create_framework(request)
+        framework_copy = create_framework(request, tmpdir=tmp_path)
 
-        # No errors on missing event types here.
-        framework_copy.reemit()
+        # No errors on missing event types here, but the dropped event is logged.
+        with caplog.at_level(logging.WARNING):
+            framework_copy.reemit()
+        assert 'Dropping the deferred event' in caplog.text
+        assert str(event_handle) in caplog.text
+        # Both observers deferred it, but it's one event, so one warning.
+        assert caplog.text.count('Dropping the deferred event') == 1
 
         # Register the type and check that the event is gone from storage.
         framework_copy.register_type(MyEvent, event_handle.parent, event_handle.kind)
@@ -1249,6 +1267,7 @@ class TestFramework:
             'Ubuntu/on/config_changed[7]',
             'on/commit[9]',
             'on/pre_commit[8]',
+            'Ubuntu/on/redis2_pebble_ready[3]',
         ]
         non_examples = [
             'StoredStateData[_stored]',
@@ -1305,6 +1324,27 @@ class TestFramework:
             'ObjectWithStorage[obj]/on/event[1]',
         ])
 
+    def test_remove_unreferenced_events_digits_in_kind(self, request: pytest.FixtureRequest):
+        # Event kinds derived from names such as 'redis2' contain digits.
+        framework = create_framework(request)
+
+        class Evt(ops.EventBase):
+            pass
+
+        class Events(ops.ObjectEvents):
+            redis2_ready = ops.EventSource(Evt)
+
+        class Obj(ops.Object):
+            on = Events()
+
+        o = Obj(framework, 'obj')
+        handle = ops.Handle(o.on, 'redis2_ready', '100')
+        framework.register_type(Evt, o.on, 'redis2_ready')
+        framework.save_snapshot(Evt(handle))
+        assert list(framework._storage.list_snapshots()) == [handle.path]
+        framework.remove_unreferenced_events()
+        assert list(framework._storage.list_snapshots()) == []
+
     def test_wrapped_handler(self, request: pytest.FixtureRequest):
         # It's fine to wrap the event handler, as long as the framework can
         # still call it with just the `event` argument.
@@ -1344,6 +1384,29 @@ class TestFramework:
         charm = BadCharm(framework)
         with pytest.raises(TypeError, match="only 'self' and the 'event'"):
             framework.observe(charm.on.start, charm._on_event)
+
+    def test_prefixed_events_copy(self, request: pytest.FixtureRequest):
+        class MyEvents(ops.ObjectEvents):
+            db_relation_changed = ops.EventSource(ops.EventBase)
+
+        class MyNotifier(ops.Object):
+            on = MyEvents()
+
+        framework = create_framework(request)
+        notifier = MyNotifier(framework, 'notifier')
+        prefixed = notifier.on['db']
+        assert copy.copy(prefixed).relation_changed.event_kind == 'db_relation_changed'
+
+    def test_prefixed_events_name_starting_with_underscore(self, request: pytest.FixtureRequest):
+        class MyEvents(ops.ObjectEvents):
+            db__private = ops.EventSource(ops.EventBase)
+
+        class MyNotifier(ops.Object):
+            on = MyEvents()
+
+        framework = create_framework(request)
+        notifier = MyNotifier(framework, 'notifier')
+        assert notifier.on['db']._private.event_kind == 'db__private'
 
 
 MutableTypesTestCase = tuple[
@@ -1393,6 +1456,18 @@ class TestStoredState:
     def test_stored_set_repr(self):
         assert repr(ops.StoredSet(None, set())) == 'ops.framework.StoredSet()'  # type: ignore
         assert repr(ops.StoredSet(None, {1})) == 'ops.framework.StoredSet({1})'  # type: ignore
+
+    def test_copy_bound_stored_state(self, request: pytest.FixtureRequest):
+        class SomeObject(ops.Object):
+            _stored = ops.StoredState()
+
+        framework = create_framework(request)
+        obj = SomeObject(framework, 'obj')
+        obj._stored._private = 1
+        obj._stored.set_default(_default=2)
+        stored_copy = copy.copy(obj._stored)
+        assert stored_copy._private == 1
+        assert stored_copy._default == 2
 
     def test_basic_state_storage(self, request: pytest.FixtureRequest, tmp_path: pathlib.Path):
         class SomeObject(ops.Object):
@@ -1612,6 +1687,39 @@ class TestStoredState:
         else:
             pytest.fail('AttributeError not raised')
 
+        framework.commit()
+
+    def test_stored_list_adds_stored_values(self, request: pytest.FixtureRequest):
+        # Values that are already wrapped are unwrapped before they are added,
+        # otherwise the error only appears later, in commit().
+        framework = create_framework(request)
+
+        class SomeObject(ops.Object):
+            _stored = ops.StoredState()
+
+        obj = SomeObject(framework, '1')
+        obj._stored.items = []
+        obj._stored.inner = {'a': 1}
+        items: typing.Any = obj._stored.items  # pyright: ignore[reportUnknownMemberType]
+        assert isinstance(items, ops.StoredList)
+        items.append(obj._stored.inner)
+        items.insert(0, obj._stored.inner)
+        items.extend([obj._stored.inner])
+        items[1:2] = [obj._stored.inner]
+        assert items == [{'a': 1}, {'a': 1}, {'a': 1}]
+        assert all(type(item) is dict for item in items._under)
+        framework.commit()
+
+    def test_set_default_with_stored_value(self, request: pytest.FixtureRequest):
+        framework = create_framework(request)
+
+        class SomeObject(ops.Object):
+            _stored = ops.StoredState()
+
+        obj = SomeObject(framework, '1')
+        obj._stored.inner = {'a': 1}
+        obj._stored.set_default(other=obj._stored.inner)
+        assert type(obj._stored._data['other']) is dict
         framework.commit()
 
     def test_mutable_types(self, tmp_path: pathlib.Path):
@@ -2423,3 +2531,36 @@ class TestDebugHook:
                 publisher.install.emit()
                 assert fake_stderr.getvalue() == _BREAKPOINT_WELCOME_MESSAGE
         assert mock.call_count == 2
+
+
+class TestTracingObserved:
+    def test_framework_events_do_not_mark_observed(
+        self, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+    ):
+        fake_tracing = MagicMock()
+        monkeypatch.setattr(ops, 'tracing', fake_tracing)
+        framework = create_framework(request)
+
+        class MyEvent(ops.EventBase):
+            pass
+
+        class MyNotifier(ops.Object):
+            foo = ops.EventSource(MyEvent)
+
+        class MyObserver(ops.Object):
+            def on_foo(self, event: ops.EventBase):
+                pass
+
+            def on_commit(self, event: ops.EventBase):
+                pass
+
+        pub = MyNotifier(framework, '1')
+        obs = MyObserver(framework, '1')
+        framework.observe(framework.on.commit, obs.on_commit)
+        framework.observe(pub.foo, obs.on_foo)
+
+        # Observed by StoredState in nearly every dispatch, so not a signal.
+        framework.commit()
+        assert fake_tracing._mark_observed.call_count == 0
+        pub.foo.emit()
+        assert fake_tracing._mark_observed.call_count == 1

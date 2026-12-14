@@ -434,6 +434,91 @@ def test_exec_wait_output_error():
             proc.wait_output()
 
 
+# Real Pebble doesn't allow wait_output() when stdout was passed to exec(), so the
+# wait_output() case only passes the failing stderr writer.
+@pytest.mark.parametrize(
+    ('stream', 'method'),
+    [('stdout', 'wait'), ('stderr', 'wait'), ('stderr', 'wait_output')],
+)
+@pytest.mark.parametrize('return_code', [0, 7])
+def test_exec_writer_error(stream: str, method: str, return_code: int):
+    error = OSError('disk full')
+
+    class FailingWriter(io.StringIO):
+        def write(self, value: str) -> int:
+            raise error
+
+    healthy = io.StringIO()
+    writers: dict[str, io.StringIO | None] = {'stdout': healthy, 'stderr': healthy}
+    writers[stream] = FailingWriter()
+    if method == 'wait_output':
+        writers['stdout'] = None
+    expected_healthy = 'err' if stream == 'stdout' else ('out' if method == 'wait' else '')
+    state = State(
+        containers=[
+            Container(
+                name='foo',
+                can_connect=True,
+                execs={Exec(['foo'], stdout='out', stderr='err', return_code=return_code)},
+            )
+        ]
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), state) as mgr:
+        container = mgr.charm.unit.get_container('foo')
+        proc = container.exec(['foo'], stdout=writers['stdout'], stderr=writers['stderr'])
+        assert healthy.getvalue() == expected_healthy
+        assert len(ctx.exec_history['foo']) == 1
+        assert ctx.exec_history['foo'][0].command == ['foo']
+        assert proc.stdin is not None
+        proc.stdin.write('input')
+        with pytest.raises(OSError) as exc_info:
+            getattr(proc, method)()
+        assert exc_info.value is error
+        assert ctx.exec_history['foo'][0].stdin == 'input'
+        assert len(ctx.exec_history['foo']) == 1
+        assert healthy.getvalue() == expected_healthy
+
+
+def test_exec_writer_errors_preserve_first():
+    # Real Pebble writes each stream in its own thread, so which error it raises when
+    # both writers fail depends on timing. Failing stdout first is only what the mock does.
+    calls: list[str] = []
+    first = RuntimeError('stdout failed')
+    second = OSError('stderr failed')
+
+    class FailingWriter(io.StringIO):
+        def __init__(self, name: str, error: Exception):
+            super().__init__()
+            self.name = name
+            self.error = error
+
+        def write(self, value: str) -> int:
+            calls.append(self.name)
+            raise self.error
+
+    state = State(
+        containers=[
+            Container(
+                name='foo',
+                can_connect=True,
+                execs={Exec(['foo'], stdout='out', stderr='err', return_code=7)},
+            )
+        ]
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), state) as mgr:
+        proc = mgr.charm.unit.get_container('foo').exec(
+            ['foo'], stdout=FailingWriter('stdout', first), stderr=FailingWriter('stderr', second)
+        )
+        assert calls == ['stdout', 'stderr']
+        assert len(ctx.exec_history['foo']) == 1
+        with pytest.raises(RuntimeError) as exc_info:
+            proc.wait()
+        assert exc_info.value is first
+        assert calls == ['stdout', 'stderr']
+
+
 def test_pebble_custom_notice():
     notices = [
         Notice(key='example.com/foo'),
