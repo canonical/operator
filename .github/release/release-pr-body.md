@@ -21,7 +21,7 @@ Under the notes, the release also gets this version's `CHANGES.md` entry, an "Al
 
 This pull request starts as a draft, for whoever ran the workflow to tidy up before anyone else looks at it.
 
-1. Edit the release title and notes below. A model drafted them: resolve every **Unsure:** note in the first set of notes, and cut anything a reader doesn't need. Fix the changelog entry in `CHANGES.md` too, if it needs it.
+1. Edit the release title and notes below. A model drafted them: resolve every **Unsure:** note in the notes under "Release notes", and cut anything a reader doesn't need. Fix the changelog entry in `CHANGES.md` too, if it needs it.
 2. Approve the workflows so that the checks run, with the button near the bottom of the pull request (it was opened with the workflow's own token, so GitHub holds them for approval).
 3. Mark the pull request ready for review, and ask for a review.
 4. Once it's approved and the checks pass, merge it.
@@ -44,4 +44,4 @@ ${title}
 ${notes}
 <!-- release-notes:end -->
 
-${second_draft}
+${first_draft}${second_draft}
