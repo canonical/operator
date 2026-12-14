@@ -792,7 +792,7 @@ class Framework(Object):
             framework.observe(someobj.something_happened, self._on_something_happened)
 
         Raises:
-            RuntimeError: if bound_event or observer are the wrong type.
+            TypeError: if bound_event or observer are the wrong type.
             ValueError: if a handle key in the path of the object that emits
                 bound_event contains ``/`` or ``[``.
         """
@@ -845,6 +845,17 @@ class Framework(Object):
                 f'{type(observer_obj).__name__}.{method_name} must be callable with '
                 "only 'self' and the 'event'"
             ) from e
+
+        # The observer is stored by name and looked up again when the event is
+        # emitted, so a name that doesn't find the method is never called.
+        if not hasattr(observer_obj, method_name):
+            logger.warning(
+                '%s has no attribute %r, so this observer will not be called. The usual '
+                "causes are a decorator that doesn't use functools.wraps, and a "
+                'name-mangled method (one whose name starts with two underscores).',
+                type(observer_obj).__name__,
+                method_name,
+            )
 
         # TODO Prevent the exact same parameters from being registered more than once.
 
@@ -1045,7 +1056,14 @@ class Framework(Object):
                     logger.debug('Emitting custom event %s.', event)
 
                 custom_handler = getattr(observer, method_name, None)
-                if custom_handler:
+                if custom_handler is None:
+                    logger.warning(
+                        'Observer %s has no method %r to handle the event %s.',
+                        observer_path,
+                        method_name,
+                        event,
+                    )
+                else:
                     event_is_from_juju = isinstance(event, charm.HookEvent)
                     event_is_action = isinstance(event, charm.ActionEvent)
                     if event_is_from_juju:
