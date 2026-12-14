@@ -877,8 +877,8 @@ log-targets:
             assert check.startup == pebble.CheckStartup.UNSET
 
     def test_nested_null_values(self):
-        # Pebble reads a null in a map of strings as an empty string, and a
-        # null in a check's http, tcp, or exec settings as leaving it out.
+        # Only top-level nulls are dropped. A null inside a value is kept as
+        # given, so that to_dict returns what the charm passed in.
         layer = pebble.Layer("""
 services:
   svc:
@@ -908,14 +908,28 @@ log-targets:
       k:
 """)
         svc = layer.services['svc']
-        assert svc.environment == {'FOO': ''}
-        assert svc.on_check_failure == {'chk': ''}
-        assert layer.checks['chk'].http == {'headers': {'X-Foo': ''}}
-        assert layer.checks['tcp'].tcp == {'port': 8080}
-        assert layer.checks['ex'].exec == {'command': 'echo hi', 'environment': {'FOO': ''}}
-        assert layer.log_targets['t'].labels == {'k': ''}
-        assert 'None' not in layer.to_yaml()
-        assert 'null' not in layer.to_yaml()
+        assert svc.environment == {'FOO': None}
+        assert svc.on_check_failure == {'chk': None}
+        assert layer.checks['chk'].http == {'url': None, 'headers': {'X-Foo': None}}
+        assert layer.checks['tcp'].tcp == {'port': 8080, 'host': None}
+        assert layer.checks['ex'].exec == {
+            'command': 'echo hi',
+            'environment': {'FOO': None},
+            'user-id': None,
+        }
+        assert layer.log_targets['t'].labels == {'k': None}
+
+    def test_nested_null_values_from_dict(self):
+        d: pebble.LayerDict = {
+            'services': {
+                'svc': {
+                    'override': 'replace',
+                    'command': 'echo hi',
+                    'environment': {'PASSWORD': None},  # type: ignore
+                },
+            },
+        }
+        assert pebble.Layer(d).to_dict() == d
 
     def test_yaml(self):
         s = pebble.Layer('')
