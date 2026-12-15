@@ -71,7 +71,8 @@ def run(
     try:
         state_out = ctx.run(event, state_in)
     except _runtime._CharmRaisedError as e:
-        assert e.__cause__ is not None  # ruff: ignore[pytest-assert-in-except]  # Always raised from the charm's error.
+        # This is always raised from the charm's error.
+        assert e.__cause__ is not None  # ruff: ignore[pytest-assert-in-except]
         return {'error': ''.join(traceback.format_exception(e.__cause__)), 'hook_failed': True}
     return {'state': _state_json.encode_state(state_out)}
 
