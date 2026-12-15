@@ -25,6 +25,8 @@ import stat
 from typing import TYPE_CHECKING, Callable
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
+
     from typing_extensions import ParamSpec, TypeVar
 
     P = ParamSpec('P')
@@ -172,7 +174,9 @@ class Buffer:
             )
 
     @contextlib.contextmanager
-    def tx(self, *, timeout: float = DB_TIMEOUT, readonly: bool = False):
+    def tx(
+        self, *, timeout: float = DB_TIMEOUT, readonly: bool = False
+    ) -> Generator[sqlite3.Connection]:
         """Thread-safe transaction context manager."""
         # sqlite3.Connection as a context manager only commits/rolls back —
         # it does not close. Use contextlib.closing so the connection is

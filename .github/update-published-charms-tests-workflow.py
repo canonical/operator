@@ -37,6 +37,7 @@ import pathlib
 import urllib.error
 import urllib.parse
 import urllib.request
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -101,7 +102,7 @@ CHARM_ROOTS = {
 }
 
 
-def get_packages_from_charmhub():
+def get_packages_from_charmhub() -> list[dict[str, Any]]:
     """Get the list of published charms from Charmhub."""
     logger.info('Fetching the list of published charms')
     url = 'https://charmhub.io/packages.json'
@@ -111,7 +112,7 @@ def get_packages_from_charmhub():
     return packages
 
 
-def get_source_url(charm: str):
+def get_source_url(charm: str) -> str | None:
     """Get the source URL for a charm."""
     logger.info("Looking for a 'source' URL for %s", charm)
     try:
@@ -135,7 +136,7 @@ def get_source_url(charm: str):
     return None
 
 
-def url_to_charm_name(url: str | None):
+def url_to_charm_name(url: str | None) -> str | None:
     """Get the charm name from a URL."""
     if not url:
         return None
@@ -155,7 +156,7 @@ def url_to_charm_name(url: str | None):
         return None
 
 
-def main():
+def main() -> None:
     """Update the workflow file."""
     logging.basicConfig(level=logging.INFO)
     parser = argparse.ArgumentParser()

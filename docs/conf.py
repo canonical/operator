@@ -432,6 +432,7 @@ nitpick_ignore = [
     ("py:obj", "ops.testing.CharmType"),
     ("py:obj", "scenario.state.CharmType"),
     ("py:class", "scenario.state.CharmType"),
+    ("py:class", "scenario.state._CharmSpec"),
     ("py:class", "scenario.state._EntityStatus"),
     ("py:class", "scenario.state._RelationType"),
 ]

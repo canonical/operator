@@ -34,8 +34,8 @@ import tempfile
 import typing
 import uuid
 import warnings
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager
 from io import BytesIO, IOBase, StringIO
 from textwrap import dedent
 from typing import (
@@ -46,6 +46,7 @@ from typing import (
     Final,
     Generic,
     Literal,
+    NoReturn,
     TextIO,
     TypedDict,
     TypeVar,
@@ -324,7 +325,7 @@ class Harness(Generic[CharmType]):
             stacklevel=2,
         )
 
-    def _event_context(self, event_name: str):
+    def _event_context(self, event_name: str) -> AbstractContextManager[None]:
         """Configures the Harness to behave as if an event hook were running.
 
         This means that the Harness will perform strict access control of relation data.
@@ -376,7 +377,7 @@ class Harness(Generic[CharmType]):
         """
         return self._framework._event_context(event_name)
 
-    def set_can_connect(self, container: str | model.Container, val: bool):
+    def set_can_connect(self, container: str | model.Container, val: bool) -> None:
         """Change the simulated connection status of a container's underlying Pebble client.
 
         After calling this, :meth:`ops.Container.can_connect` will return val.
@@ -645,7 +646,7 @@ class Harness(Generic[CharmType]):
 
         return CharmMeta(charm_metadata, action_metadata, config_metadata)
 
-    def _get_config(self, charm_config_yaml: YAMLStringOrFile | None):
+    def _get_config(self, charm_config_yaml: YAMLStringOrFile | None) -> _RawConfig:
         """If the user passed a config to Harness, use it.
 
         Otherwise try to load config from ``<charm_dir>/charmcraft.yaml`` first, then
@@ -768,7 +769,7 @@ class Harness(Generic[CharmType]):
         self._hooks_enabled = True
 
     @contextmanager
-    def hooks_disabled(self):
+    def hooks_disabled(self) -> Generator[None]:
         """A context manager to run code with hooks disabled.
 
         Example::
@@ -788,7 +789,7 @@ class Harness(Generic[CharmType]):
         else:
             yield None
 
-    def _next_relation_id(self):
+    def _next_relation_id(self) -> int:
         rel_id = self._relation_id_counter
         self._relation_id_counter += 1
         return rel_id
@@ -1182,7 +1183,7 @@ class Harness(Generic[CharmType]):
         if unit_cache is not None:
             unit_cache._invalidate()
 
-    def _emit_relation_departed(self, relation_id: int, unit_name: str):
+    def _emit_relation_departed(self, relation_id: int, unit_name: str) -> None:
         """Trigger relation-departed event for a given relation id and unit."""
         if self._charm is None or not self._hooks_enabled:
             return
@@ -1248,7 +1249,7 @@ class Harness(Generic[CharmType]):
             raise KeyError(f'no known pebble client for container "{container_name}"')
         return client.get_plan()
 
-    def container_pebble_ready(self, container_name: str):
+    def container_pebble_ready(self, container_name: str) -> None:
         """Fire the pebble_ready hook for the associated container.
 
         This will switch the given container's ``can_connect`` state to True
@@ -1428,7 +1429,7 @@ class Harness(Generic[CharmType]):
                 return
         self._emit_relation_changed(relation_id, app_or_unit)
 
-    def _emit_relation_changed(self, relation_id: int, app_or_unit: str):
+    def _emit_relation_changed(self, relation_id: int, app_or_unit: str) -> None:
         if self._charm is None or not self._hooks_enabled:
             return
         rel_name = self._backend._relation_names[relation_id]
@@ -1564,7 +1565,7 @@ class Harness(Generic[CharmType]):
         interface: str = 'eth0',
         ingress_addresses: Iterable[str] | None = None,
         egress_subnets: Iterable[str] | None = None,
-    ):
+    ) -> None:
         """Add simulated network data for the given relation endpoint (binding).
 
         Calling this multiple times with the same (binding, relation_id)
@@ -1737,7 +1738,7 @@ class Harness(Generic[CharmType]):
             raise RuntimeError(f'Secret {secret_id!r} not found')
         return secret
 
-    def set_secret_content(self, secret_id: str, content: dict[str, str]):
+    def set_secret_content(self, secret_id: str, content: dict[str, str]) -> None:
         """Update a secret's content, add a new revision, and fire *secret-changed*.
 
         Args:
@@ -1759,7 +1760,7 @@ class Harness(Generic[CharmType]):
         secret.revisions.append(new_revision)
         self.charm.on.secret_changed.emit(secret_id, secret.label)
 
-    def grant_secret(self, secret_id: str, observer: AppUnitOrName):
+    def grant_secret(self, secret_id: str, observer: AppUnitOrName) -> None:
         """Grant read access to this secret for the given observer application or unit.
 
         For user secrets, grant access to the application, simulating the
@@ -1793,7 +1794,7 @@ class Harness(Generic[CharmType]):
             secret.grants[relation_id] = set()
         secret.grants[relation_id].add(app_or_unit_name)
 
-    def revoke_secret(self, secret_id: str, observer: AppUnitOrName):
+    def revoke_secret(self, secret_id: str, observer: AppUnitOrName) -> None:
         """Revoke read access to this secret for the given observer application or unit.
 
         If the given application or unit does not have access to this secret,
@@ -1855,7 +1856,7 @@ class Harness(Generic[CharmType]):
         secret = self._ensure_secret(secret_id)
         return [r.revision for r in secret.revisions]
 
-    def trigger_secret_rotation(self, secret_id: str, *, label: str | None = None):
+    def trigger_secret_rotation(self, secret_id: str, *, label: str | None = None) -> None:
         """Trigger a secret-rotate event for the given secret.
 
         This event is fired by Juju when a secret's rotation time elapses,
@@ -1874,7 +1875,9 @@ class Harness(Generic[CharmType]):
             label = secret.label
         self.charm.on.secret_rotate.emit(secret_id, label)
 
-    def trigger_secret_removal(self, secret_id: str, revision: int, *, label: str | None = None):
+    def trigger_secret_removal(
+        self, secret_id: str, revision: int, *, label: str | None = None
+    ) -> None:
         """Trigger a secret-remove event for the given secret and revision.
 
         This event is fired by Juju for a specific revision when all the
@@ -1895,7 +1898,7 @@ class Harness(Generic[CharmType]):
 
     def trigger_secret_expiration(
         self, secret_id: str, revision: int, *, label: str | None = None
-    ):
+    ) -> None:
         """Trigger a secret-expired event for the given secret.
 
         This event is fired by Juju when a secret's expiration time elapses,
@@ -1993,7 +1996,7 @@ class Harness(Generic[CharmType]):
         *,
         handler: ExecHandler | None = None,
         result: int | str | bytes | ExecResult | None = None,
-    ):
+    ) -> None:
         r"""Register a handler to simulate the Pebble command execution.
 
         This allows a test harness to simulate the behavior of running commands in a container.
@@ -2146,7 +2149,7 @@ class Harness(Generic[CharmType]):
             )
         return action_under_test.output
 
-    def set_cloud_spec(self, spec: model.CloudSpec):
+    def set_cloud_spec(self, spec: model.CloudSpec) -> None:
         """Set cloud specification (metadata) including credentials.
 
         Call this method before the charm calls :meth:`ops.Model.get_cloud_spec`.
@@ -2197,7 +2200,7 @@ def _get_app_or_unit_name(app_or_unit: AppUnitOrName) -> str:
         raise TypeError(f'Expected Application | Unit | str, got {type(app_or_unit)}')
 
 
-def _record_calls(cls: Any):
+def _record_calls(cls: Any) -> Any:
     """Replace methods on cls with methods that record that they have been called.
 
     Iterate all attributes of cls, and for public methods, replace them with a wrapped method
@@ -2207,8 +2210,8 @@ def _record_calls(cls: Any):
         if meth_name.startswith('_'):
             continue
 
-        def decorator(orig_method: Any):
-            def wrapped(self: _TestingModelBackend, *args: Any, **kwargs: Any):
+        def decorator(orig_method: Any) -> Callable[..., Any]:
+            def wrapped(self: _TestingModelBackend, *args: Any, **kwargs: Any) -> Any:
                 full_args = (orig_method.__name__, *args)
                 if kwargs:
                     full_args = (*full_args, kwargs)
@@ -2235,7 +2238,7 @@ def _copy_docstrings(source_cls: type[object]) -> Callable[[_T], _T]:
     __doc__ for that method.
     """
 
-    def decorator(target_cls: Any):
+    def decorator(target_cls: Any) -> Any:
         for meth_name in target_cls.__dict__:
             if meth_name.startswith('_'):
                 continue
@@ -2280,7 +2283,7 @@ class _TestingConfig(dict[str, str | int | float | bool]):
         cfg: dict[str, _ConfigOption] = charm_config.get('options', {})
         return {key: value.get('default', None) for key, value in cfg.items()}
 
-    def _config_set(self, key: str, value: str | int | float | bool):
+    def _config_set(self, key: str, value: str | int | float | bool) -> None:
         # this is only called by the harness itself
         # we don't do real serialization/deserialization, but we do check that the value
         # has the expected type.
@@ -2413,14 +2416,14 @@ class _TestingModelBackend:
         """Returns whether the mock client is active and can support API calls with no errors."""
         return self._pebble_clients_can_connect[pebble_client]
 
-    def _set_can_connect(self, pebble_client: _TestingPebbleClient, val: bool):
+    def _set_can_connect(self, pebble_client: _TestingPebbleClient, val: bool) -> None:
         """Manually sets the can_connect state for the given mock client."""
         if pebble_client not in self._pebble_clients_can_connect:
             msg = 'cannot set can_connect for the client - are you running a "real" pebble test?'
             raise RuntimeError(msg)
         self._pebble_clients_can_connect[pebble_client] = val
 
-    def _cleanup(self):
+    def _cleanup(self) -> None:
         if self._resource_dir is not None:
             self._resource_dir.cleanup()
             self._resource_dir = None
@@ -2452,7 +2455,7 @@ class _TestingModelBackend:
         if actual is None or actual != relation_name:
             raise model.RelationNotFoundError()
 
-    def relation_list(self, relation_id: int, *, relation_name: str | None = None):
+    def relation_list(self, relation_id: int, *, relation_name: str | None = None) -> list[str]:
         self._check_relation_name(relation_id, relation_name)
         try:
             return self._relation_list_map[relation_id]
@@ -2477,7 +2480,7 @@ class _TestingModelBackend:
         is_app: bool,
         *,
         relation_name: str | None = None,
-    ):
+    ) -> dict[str, str]:
         self._check_relation_name(relation_id, relation_name)
         if is_app and '/' in member_name:
             member_name = member_name.split('/')[0]
@@ -2492,7 +2495,7 @@ class _TestingModelBackend:
         data: Mapping[str, str],
         *,
         relation_name: str | None = None,
-    ):
+    ) -> None:
         # this is where the 'real' backend would call relation-set.
         self._check_relation_name(relation_id, relation_name)
         raw_data = self._relation_data_raw[relation_id][entity.name]
@@ -2538,13 +2541,13 @@ class _TestingModelBackend:
     def config_get(self) -> _TestingConfig:
         return self._config
 
-    def is_leader(self):
+    def is_leader(self) -> bool:
         return self._is_leader
 
-    def application_version_set(self, version: str):
+    def application_version_set(self, version: str) -> None:
         self._workload_version = version
 
-    def resource_get(self, resource_name: str):
+    def resource_get(self, resource_name: str) -> pathlib.Path:
         if resource_name not in self._resources_map:
             raise model.ModelError(
                 'ERROR could not download resource: HTTP request failed: '
@@ -2562,16 +2565,16 @@ class _TestingModelBackend:
                 resource_file.write(contents)
         return resource_filename
 
-    def pod_spec_set(self, spec: model.K8sSpec, k8s_resources: Any):  # fixme: any
+    def pod_spec_set(self, spec: model.K8sSpec, k8s_resources: Any) -> None:  # fixme: any
         self._pod_spec = (spec, k8s_resources)
 
-    def status_get(self, *, is_app: bool = False):
+    def status_get(self, *, is_app: bool = False) -> _RawStatus:
         if is_app:
             return self._app_status
         else:
             return self._unit_status
 
-    def status_set(self, status: _StatusName, message: str = '', *, is_app: bool = False):
+    def status_set(self, status: _StatusName, message: str = '', *, is_app: bool = False) -> None:
         if status in [model.ErrorStatus.name, model.UnknownStatus.name]:
             raise model.ModelError(
                 f'ERROR invalid status "{status}", expected one of'
@@ -2582,7 +2585,7 @@ class _TestingModelBackend:
         else:
             self._unit_status = {'status': status, 'message': message}
 
-    def storage_list(self, name: str, include_detached: bool = False):
+    def storage_list(self, name: str, include_detached: bool = False) -> list[int]:
         """Returns a list of all attached storage mounts for the given storage name.
 
         Args:
@@ -2624,7 +2627,7 @@ class _TestingModelBackend:
             result.append(index)
         return result
 
-    def _storage_detach(self, storage_id: str):
+    def _storage_detach(self, storage_id: str) -> None:
         # NOTE: This is an extra function for _TestingModelBackend to simulate
         # detachment of a storage unit.  This is not present in ops.model._ModelBackend.
         name, index = storage_id.split('/', 1)
@@ -2640,7 +2643,7 @@ class _TestingModelBackend:
         if self._storage_is_attached(name, index):
             self._storage_attached[name].remove(index)
 
-    def _storage_attach(self, storage_id: str):
+    def _storage_attach(self, storage_id: str) -> bool:
         """Mark the named storage_id as attached.
 
         Returns:
@@ -2678,10 +2681,10 @@ class _TestingModelBackend:
             return True
         return False
 
-    def _storage_is_attached(self, storage_name: str, storage_index: int):
+    def _storage_is_attached(self, storage_name: str, storage_index: int) -> bool:
         return storage_index in self._storage_attached[storage_name]
 
-    def _storage_remove(self, storage_id: str):
+    def _storage_remove(self, storage_id: str) -> None:
         # NOTE: This is an extra function for _TestingModelBackend to simulate
         # full removal of a storage unit.  This is not present in
         # ops.model._ModelBackend.
@@ -2700,7 +2703,7 @@ class _TestingModelBackend:
         params.update(self._running_action.parameters)
         return params
 
-    def action_set(self, results: dict[str, Any]):
+    def action_set(self, results: dict[str, Any]) -> None:
         assert self._running_action is not None
         for key in ('stdout', 'stderr', 'stdout-encoding', 'stderr-encoding'):
             if key in results:
@@ -2714,11 +2717,11 @@ class _TestingModelBackend:
         model._format_action_result_dict(results)  # Validate, but ignore returned value.
         self._running_action.output.results.update(results)
 
-    def action_log(self, message: str):
+    def action_log(self, message: str) -> None:
         assert self._running_action is not None
         self._running_action.output.logs.append(message)
 
-    def action_fail(self, message: str = ''):
+    def action_fail(self, message: str = '') -> None:
         assert self._running_action is not None
         # If fail is called multiple times, Juju only retains the most recent failure message.
         self._running_action.failure_message = message
@@ -2738,14 +2741,14 @@ class _TestingModelBackend:
             return data
         raise RelationNotFoundError
 
-    def add_metrics(self, metrics, labels=None):  # type:ignore
+    def add_metrics(self, metrics, labels=None) -> None:  # type:ignore
         raise NotImplementedError
 
     @classmethod
     def log_split(cls, message, max_len=model.MAX_LOG_LINE_LEN):  # type:ignore
         raise NotImplementedError
 
-    def juju_log(self, level, msg):  # type:ignore
+    def juju_log(self, level, msg) -> None:  # type:ignore
         raise NotImplementedError
 
     def get_pebble(self, socket_path: str) -> _TestingPebbleClient:
@@ -2795,7 +2798,7 @@ class _TestingModelBackend:
             raise model.SecretNotFoundError(f'Secret {id!r} not found')
         return secret
 
-    def _ensure_secret_id_or_label(self, id: str | None, label: str | None):
+    def _ensure_secret_id_or_label(self, id: str | None, label: str | None) -> _Secret:
         secret = None
         if id is not None:
             secret = self._get_secret(id)
@@ -3042,12 +3045,12 @@ class _TestingModelBackend:
         else:
             self._secrets = [s for s in self._secrets if not self._secret_ids_are_equal(s.id, id)]
 
-    def open_port(self, protocol: str, port: int | None = None):
+    def open_port(self, protocol: str, port: int | None = None) -> None:
         self._check_protocol_and_port(protocol, port)
         protocol_lit = cast('Literal["tcp", "udp", "icmp"]', protocol)
         self._opened_ports.add(model.Port(protocol_lit, port))
 
-    def close_port(self, protocol: str, port: int | None = None):
+    def close_port(self, protocol: str, port: int | None = None) -> None:
         self._check_protocol_and_port(protocol, port)
         protocol_lit = cast('Literal["tcp", "udp", "icmp"]', protocol)
         self._opened_ports.discard(model.Port(protocol_lit, port))
@@ -3055,7 +3058,7 @@ class _TestingModelBackend:
     def opened_ports(self) -> set[model.Port]:
         return set(self._opened_ports)
 
-    def _check_protocol_and_port(self, protocol: str, port: int | None):
+    def _check_protocol_and_port(self, protocol: str, port: int | None) -> None:
         # Simulate the error messages we get from Juju (not that charm tests
         # should be testing details of error messages).
         if protocol == 'icmp':
@@ -3078,7 +3081,7 @@ class _TestingModelBackend:
                 f'ERROR invalid protocol "{protocol}", expected "tcp", "udp", or "icmp"\n'
             )
 
-    def reboot(self, now: bool = False):
+    def reboot(self, now: bool = False) -> None:
         self._reboot_count += 1
         if not now:
             return
@@ -3116,7 +3119,7 @@ class _TestingExecProcess:
         self.stdout = stdout
         self.stderr = stderr
 
-    def wait(self):
+    def wait(self) -> None:
         if self._is_timeout:
             raise pebble.TimeoutError(f'timed out waiting for change ({self._timeout} seconds)')
         if self._exit_code != 0:
@@ -3136,7 +3139,7 @@ class _TestingExecProcess:
             )
         return cast('AnyStr', out_value), cast('AnyStr | None', err_value)
 
-    def send_signal(self, sig: int | str):
+    def send_signal(self, sig: int | str) -> NoReturn:
         # the process is always terminated when ExecProcess is return in the simulation.
         raise BrokenPipeError('[Errno 32] Broken pipe')
 
@@ -3165,11 +3168,11 @@ class _TestingPebbleClient:
         self._changes: dict[str, pebble.Change] = {}
         self._check_infos: dict[str, pebble.CheckInfo] = {}
 
-    def _handle_exec(self, command_prefix: Sequence[str], handler: ExecHandler):
+    def _handle_exec(self, command_prefix: Sequence[str], handler: ExecHandler) -> None:
         prefix = tuple(command_prefix)
         self._exec_handlers[prefix] = handler
 
-    def _check_connection(self):
+    def _check_connection(self) -> None:
         if not self._backend._can_connect(self):
             msg = (
                 'Cannot connect to Pebble; did you forget to call '
@@ -3208,7 +3211,7 @@ class _TestingPebbleClient:
     def abort_change(self, change_id: pebble.ChangeID) -> pebble.Change:
         raise NotImplementedError
 
-    def autostart_services(self, timeout: float = 30.0, delay: float = 0.1):
+    def autostart_services(self, timeout: float = 30.0, delay: float = 0.1) -> None:
         self._check_connection()
         for name, service in self._render_services().items():
             # TODO: jam 2021-04-20 This feels awkward that Service.startup might be a string or
@@ -3240,7 +3243,7 @@ class _TestingPebbleClient:
         self._changes[change.id] = change
         return change
 
-    def replan_services(self, timeout: float = 30.0, delay: float = 0.1):
+    def replan_services(self, timeout: float = 30.0, delay: float = 0.1) -> None:
         for name, check in self._render_checks().items():
             if check.startup == pebble.CheckStartup.DISABLED:
                 continue
@@ -3366,7 +3369,7 @@ class _TestingPebbleClient:
     ) -> pebble.Change:
         raise NotImplementedError
 
-    def _update_check_infos_from_plan(self):
+    def _update_check_infos_from_plan(self) -> None:
         # In testing, the check info has the level, threshold, and startup
         # from the check baked in, so we need to update the info when the plan
         # changes.
@@ -3384,7 +3387,7 @@ class _TestingPebbleClient:
         layer: str | pebble.LayerDict | pebble.Layer,
         *,
         combine: bool = False,
-    ):
+    ) -> None:
         # I wish we could combine some of this helpful object corralling with the actual backend,
         # rather than having to re-implement it. Maybe we could subclass
         if not isinstance(label, str):
@@ -3643,7 +3646,7 @@ class _TestingPebbleClient:
             # Attempted to create a subdirectory of a file
             raise pebble.PathError('generic-file-error', f'not a directory: {e.args[0]}') from None
 
-    def remove_path(self, path: str | pathlib.PurePath, *, recursive: bool = False):
+    def remove_path(self, path: str | pathlib.PurePath, *, recursive: bool = False) -> None:
         path = str(path)
         self._check_connection()
         self._check_absolute_path(path)
@@ -3799,7 +3802,7 @@ class _TestingPebbleClient:
         )
         return cast('pebble.ExecProcess[Any]', exec_process)
 
-    def send_signal(self, sig: int | str, service_names: Iterable[str]):
+    def send_signal(self, sig: int | str, service_names: Iterable[str]) -> None:
         if not service_names:
             raise TypeError('send_signal expected at least 1 service name, got 0')
         self._check_connection()

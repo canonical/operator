@@ -635,7 +635,7 @@ def _discard_result(call: _PebbleCase) -> _PebbleCase:
 def _error_name(case: _PebbleCase, client: pebble.Client) -> str | None:
     try:
         case(client)
-    except Exception as error:
+    except Exception as error:  # ruff: ignore[blind-except]  # Compare whatever it raises.
         return type(error).__name__
     return None
 
@@ -958,7 +958,7 @@ def _pebble_outcome(case: _PebbleCase, client: pebble.Client) -> tuple[object, .
         result = case(client)
     except pebble.APIError as error:
         return ('APIError', error.code, error.message, _pebble_state(client))
-    except Exception as error:
+    except Exception as error:  # ruff: ignore[blind-except]  # Compare whatever it raises.
         # ops.testing raises its layer errors as RuntimeError('400 Bad Request:
         # ...') rather than APIError, and that's staying (see #2923), so compare
         # them as Pebble's 400.

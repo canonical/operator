@@ -21,7 +21,7 @@ github = Client(
 )
 
 
-def update_charm_pins(workflow):
+def update_charm_pins(workflow) -> None:
     """Update pinned versions of charms in the given GitHub Actions workflow."""
     with open(workflow) as file:
         doc = yaml.load(file)
