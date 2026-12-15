@@ -3236,8 +3236,11 @@ class _TestingPebbleClient:
         )
         info.change_id = change.id
         info.status = pebble.CheckStatus.UP
-        # Pebble starts both counts again when it starts a check.
-        info.successes = 0
+        # Pebble starts both counts again when it starts a check. A Scenario test
+        # can set successes to None to simulate a Pebble before 1.23, which
+        # doesn't have that count, so leave it as None.
+        if info.successes is not None:
+            info.successes = 0
         info.failures = 0
         self._changes[change.id] = change
         return change

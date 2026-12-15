@@ -826,6 +826,29 @@ def test_pebble_add_layer():
     assert chk1_info.successes == 0
 
 
+@pytest.mark.parametrize(('successes', 'expected'), [(5, 0), (None, None)])
+def test_pebble_start_check_resets_successes(successes: int | None, expected: int | None):
+    """Starting a check resets its successes, unless the test simulates a Pebble without them."""
+    layer = ops.pebble.Layer({
+        'checks': {'chk1': {'override': 'replace', 'exec': {'command': 'true'}}},
+    })
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': layer},
+        check_infos={
+            CheckInfo('chk1', status=ops.pebble.CheckStatus.INACTIVE, successes=successes)
+        },
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        mgr.charm.unit.get_container('foo').start_checks('chk1')
+        state_out = mgr.run()
+    chk1_info = state_out.get_container('foo').get_check_info('chk1')
+    assert chk1_info.status == ops.pebble.CheckStatus.UP
+    assert chk1_info.successes == expected
+
+
 class StartCharm(ops.CharmBase):
     def __init__(self, framework: ops.Framework):
         super().__init__(framework)
