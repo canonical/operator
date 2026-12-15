@@ -2279,7 +2279,7 @@ def _ordered_layer() -> ops.pebble.Layer:
 
 
 def test_service_start_order_follows_before_and_after():
-    """Start tasks follow before/after, with the alphabetical tie-break for the rest."""
+    """Start tasks follow before/after, and the rest are in alphabetical order."""
     container = Container(
         'foo',
         can_connect=True,
@@ -2339,8 +2339,8 @@ def test_service_stop_has_a_task_per_service_in_stop_order():
     """Stopping reverses each before/after edge; it isn't the start order reversed.
 
     The start order here is alpha, delta, bravo, charlie. Reversing that list
-    would give charlie, bravo, delta, alpha, but the alphabetical tie-break
-    still puts alpha first.
+    would give charlie, bravo, delta, alpha, but the services are still taken in
+    alphabetical order, which puts alpha first.
     """
     container = Container('foo', can_connect=True, layers={'base': _ordered_layer()})
     ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
@@ -2360,6 +2360,73 @@ def test_service_stop_has_a_task_per_service_in_stop_order():
         assert change.summary == 'Stop service "charlie" and 3 more'
         for name in ('alpha', 'bravo', 'charlie', 'delta'):
             assert workload.get_service(name).current == ops.pebble.ServiceStatus.INACTIVE
+
+
+def _late_dependency_layer() -> ops.pebble.Layer:
+    """A layer where an early name depends on a late one, for both starting and stopping.
+
+    Pebble takes the services in alphabetical order and puts each one's
+    dependencies just ahead of it, so delta starts before alpha, but both start
+    before bravo. The orders the tests expect are the ones that Pebble gives.
+    """
+    service: ops.pebble.ServiceDict = {
+        'override': 'replace',
+        'command': '/bin/sleep 1000',
+        'startup': 'enabled',
+    }
+    return ops.pebble.Layer({
+        'services': {
+            'alpha': {**service, 'after': ['delta']},
+            'bravo': {**service, 'before': ['echo']},
+            'charlie': service,
+            'delta': service,
+            'echo': service,
+        }
+    })
+
+
+_LATE_DEPENDENCY_START_ORDER = ['delta', 'alpha', 'bravo', 'charlie', 'echo']
+_LATE_DEPENDENCY_STOP_ORDER = ['alpha', 'echo', 'bravo', 'charlie', 'delta']
+
+
+@pytest.mark.parametrize(
+    ('method', 'leading'),
+    [('start', 'echo'), ('restart', 'echo'), ('autostart', 'delta'), ('replan', 'alpha')],
+)
+def test_service_dependencies_start_just_before_the_service(method: str, leading: str):
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'base': _late_dependency_layer()},
+        service_behaviours={ServiceBehaviour('charlie', start=ServiceStart.FAILS)},
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    # Autostart and replan take no names: they start every enabled service.
+    names = (
+        ['echo', 'delta', 'charlie', 'bravo', 'alpha'] if method in ('start', 'restart') else []
+    )
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        with pytest.raises(ops.pebble.ChangeError) as exc_info:
+            getattr(workload, method)(*names)
+        change = exc_info.value.change
+    assert change.summary == f'{method.capitalize()} service "{leading}" and 4 more'
+    expected = [f'Start service "{name}"' for name in _LATE_DEPENDENCY_START_ORDER]
+    if method == 'restart':
+        expected = [f'Stop service "{name}"' for name in _LATE_DEPENDENCY_STOP_ORDER] + expected
+    assert [t.summary for t in change.tasks] == expected
+
+
+def test_service_dependencies_stop_just_before_the_service():
+    container = Container('foo', can_connect=True, layers={'base': _late_dependency_layer()})
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), State(containers={container})) as mgr:
+        workload = mgr.charm.unit.get_container('foo')
+        change_id = workload.pebble.stop_services(['echo', 'delta', 'charlie', 'bravo', 'alpha'])
+        change = workload.pebble.get_change(change_id)
+    assert [t.summary for t in change.tasks] == [
+        f'Stop service "{name}"' for name in _LATE_DEPENDENCY_STOP_ORDER
+    ]
 
 
 def test_service_autostart_and_replan_summaries_lead_with_different_names():
