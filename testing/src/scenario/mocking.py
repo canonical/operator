@@ -1208,8 +1208,9 @@ class _MockPebbleClient(_TestingPebbleClient):
 
         There's no declared outcome for stopping a service, so this always
         succeeds for every service in the plan, as it does in Pebble. The
-        change has one ``stop`` task per service, in the reverse of the
-        ``before``/``after`` order.
+        change has one ``stop`` task per service, ordered as if every
+        ``before`` and ``after`` pointed the other way. That isn't always the
+        start order reversed.
         """
         if isinstance(services, str):
             raise TypeError(f'stop_services should take a list of names, not just "{services}"')
