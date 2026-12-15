@@ -841,15 +841,9 @@ _SERVICE_ERRORS = 'an unknown service name is not quoted in the error message'
 _REPLAN_RESULT = 'replan_services and autostart_services return None rather than a change ID'
 _NO_DEFAULT_SERVICES = "autostart_services with no enabled services returns None, not Pebble's 400"
 _SIGNAL_NO_SERVICES = "send_signal with no service names raises TypeError, not Pebble's 400"
-_CHECK_ORDER = 'checks are returned in layer or request order rather than by name'
 _CHECK_STARTUP = "a check's info has startup unset rather than enabled"
 _CHECK_SUCCESSES = "a check's info has successes None rather than 0"
 _CHECK_CHANGE_ID = "a check without a change has a change_id of ChangeID('') rather than None"
-_CHECK_NAME_ERRORS = "an unknown check name is a 404 with its own message, not Pebble's 400"
-_CHECK_NAMES_NOT_ATOMIC = (
-    'start_checks and stop_checks change the known checks before failing on an unknown one'
-)
-_EMPTY_CHECK_NAMES = 'start_checks and stop_checks accept an empty list of names'
 _NO_CONNECTION = 'does not check the connection'
 
 _PEBBLE_XFAILS = {
@@ -866,18 +860,9 @@ _PEBBLE_XFAILS = {
     'services-autostart-with-every-service-disabled': _NO_DEFAULT_SERVICES,
     'services-signal-no-services': _SIGNAL_NO_SERVICES,
     'services-autostart-result': _REPLAN_RESULT,
-    'checks-get-order': _CHECK_ORDER,
-    'checks-start-order': _CHECK_ORDER,
-    'checks-stop-order': _CHECK_ORDER,
     'checks-get-startup': _CHECK_STARTUP,
     'checks-get-successes': _CHECK_SUCCESSES,
     'checks-get-change-id': _CHECK_CHANGE_ID,
-    'checks-start-an-unknown-check': _CHECK_NAME_ERRORS,
-    'checks-start-a-known-and-an-unknown-check': _CHECK_NAMES_NOT_ATOMIC,
-    'checks-stop-an-unknown-check': _CHECK_NAME_ERRORS,
-    'checks-stop-a-known-and-an-unknown-check': _CHECK_NAMES_NOT_ATOMIC,
-    'checks-start-no-checks': _EMPTY_CHECK_NAMES,
-    'checks-stop-no-checks': _EMPTY_CHECK_NAMES,
 }
 
 

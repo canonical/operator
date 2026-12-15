@@ -7395,6 +7395,79 @@ class TestChecks:
             assert info.status == pebble.CheckStatus.UP
             assert info.change_id, 'Change ID should not be None or the empty string'
 
+    def test_checks_order(self, request: pytest.FixtureRequest, reset_security_logging: None):
+        harness = ops.testing.Harness(
+            ops.CharmBase,
+            meta='name: mycharm\ncontainers:\n  mycontainer:',
+        )
+        request.addfinalizer(harness.cleanup)
+        harness.set_can_connect('mycontainer', True)
+        harness.begin()
+        container = harness.charm.unit.get_container('mycontainer')
+        container.add_layer(
+            'mylayer',
+            pebble.Layer({
+                'checks': {
+                    'b': {'override': 'replace', 'exec': {'command': 'foo'}},
+                    'a': {'override': 'replace', 'exec': {'command': 'foo'}},
+                }
+            }),
+        )
+        assert [info.name for info in container.pebble.get_checks()] == ['a', 'b']
+        assert list(container.get_checks()) == ['a', 'b']
+        with pytest.warns(RuntimeWarning):
+            assert container.stop_checks('b', 'a') == ['a', 'b']
+        assert container.start_checks('b', 'a') == ['a', 'b']
+
+    @pytest.mark.parametrize(
+        'action,expected_message',
+        [
+            ('start', 'must specify checks for start action'),
+            ('stop', 'must specify checks for stop action'),
+        ],
+    )
+    def test_start_stop_checks_empty_names(
+        self,
+        request: pytest.FixtureRequest,
+        action: str,
+        expected_message: str,
+    ):
+        container = self._container_with_layer(request)
+        with pytest.raises(pebble.APIError) as exc_info:
+            if action == 'start':
+                container.pebble.start_checks([])
+            else:
+                container.pebble.stop_checks([])
+        assert exc_info.value.code == 400
+        assert exc_info.value.message == expected_message
+
+    def test_start_checks_unknown_atomic(self, request: pytest.FixtureRequest):
+        container = self._container_with_layer(request)
+        with pytest.raises(pebble.APIError) as exc_info:
+            container.start_checks('chk3', 'missing-b', 'missing-a')
+        assert exc_info.value.code == 400
+        assert (
+            exc_info.value.message
+            == 'cannot start checks: cannot find checks in plan: missing-a, missing-b'
+        )
+        chk3 = container.get_checks('chk3')['chk3']
+        assert chk3.status == pebble.CheckStatus.INACTIVE
+        assert chk3.change_id == pebble.ChangeID('')
+
+    def test_stop_checks_unknown_atomic(self, request: pytest.FixtureRequest):
+        container = self._container_with_layer(request)
+        before_change_id = container.get_checks('chk1')['chk1'].change_id
+        with pytest.raises(pebble.APIError) as exc_info:
+            container.stop_checks('chk1', 'missing-b', 'missing-a')
+        assert exc_info.value.code == 400
+        assert (
+            exc_info.value.message
+            == 'cannot stop checks: cannot find checks in plan: missing-a, missing-b'
+        )
+        chk1 = container.get_checks('chk1')['chk1']
+        assert chk1.status == pebble.CheckStatus.UP
+        assert chk1.change_id == before_change_id
+
     def test_check_threshold_of_zero_defaults_to_three(self, request: pytest.FixtureRequest):
         # Pebble treats a check threshold of 0 as unset, and reports the default of 3.
         harness = ops.testing.Harness(

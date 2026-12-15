@@ -3832,30 +3832,40 @@ class _TestingPebbleClient:
         if names is not None:
             names = frozenset(names)
         # Pebble treats an empty set of names the same as no names: return all checks.
-        return [
-            info
-            for info in self._check_infos.values()
-            if (level is None or level == info.level) and (not names or info.name in names)
-        ]
+        return sorted(
+            (
+                info
+                for info in self._check_infos.values()
+                if (level is None or level == info.level) and (not names or info.name in names)
+            ),
+            key=lambda info: info.name,
+        )
 
-    def start_checks(self, names: list[str]) -> list[str]:
+    def _validate_check_names(self, action: str, names: Iterable[str]) -> tuple[str, ...]:
         self._check_connection()
+        name_tuple = tuple(names)
+        if not name_tuple:
+            raise self._api_error(400, f'must specify checks for {action} action')
+        missing = [name for name in name_tuple if name not in self._check_infos]
+        if missing:
+            missing_names = ', '.join(sorted(missing))
+            raise self._api_error(
+                400, f'cannot {action} checks: cannot find checks in plan: {missing_names}'
+            )
+        return name_tuple
+
+    def start_checks(self, names: Iterable[str]) -> list[str]:
         started: list[str] = []
-        for name in names:
-            if name not in self._check_infos:
-                raise self._api_error(404, f'cannot find check with name "{name}"')
+        for name in self._validate_check_names('start', names):
             info = self._check_infos[name]
             if not info.change_id:
                 self._new_perform_check(info)
                 started.append(name)
-        return started
+        return sorted(started)
 
-    def stop_checks(self, names: list[str]) -> list[str]:
-        self._check_connection()
+    def stop_checks(self, names: Iterable[str]) -> list[str]:
         stopped: list[str] = []
-        for name in names:
-            if name not in self._check_infos:
-                raise self._api_error(404, f'cannot find check with name "{name}"')
+        for name in self._validate_check_names('stop', names):
             info = self._check_infos[name]
             if info.change_id:
                 change = self._changes[info.change_id]
@@ -3863,7 +3873,7 @@ class _TestingPebbleClient:
                 info.status = pebble.CheckStatus.INACTIVE
                 info.change_id = pebble.ChangeID('')
                 stopped.append(name)
-        return stopped
+        return sorted(stopped)
 
     def notify(
         self,
