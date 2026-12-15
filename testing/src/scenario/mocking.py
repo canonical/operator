@@ -1283,8 +1283,10 @@ class _MockPebbleClient(_TestingPebbleClient):
         """Return (reason, status, task.log) for a FAILS service."""
         if behaviour.failure_mode is ServiceFailureMode.EXEC_ERROR:
             # Pebble splits the command with shell rules, and Go only looks a
-            # name without a slash up on the PATH, with a different error.
-            command = shlex.split(service.command)[0]
+            # name without a slash up on the PATH, with a different error. Pebble
+            # rejects a plan with no command, but nothing here does, so use the
+            # service name when there isn't one.
+            command = (shlex.split(service.command) or [service.name])[0]
             if '/' in command:
                 reason = f'cannot start service: fork/exec {command}: no such file or directory'
             else:
