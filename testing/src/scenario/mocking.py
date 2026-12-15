@@ -1227,43 +1227,21 @@ class _MockPebbleClient(_TestingPebbleClient):
         start order reversed. This doesn't follow ``requires`` yet: Pebble also
         stops the services that require the ones named.
         """
-        if isinstance(services, str):
-            raise TypeError(f'stop_services should take a list of names, not just "{services}"')
-        if not services:
-            raise self._api_error(400, 'must specify services for stop action')
-        self._check_connection()
-
-        known_services = self._render_services()
-        for name in services:
-            if name not in known_services:
-                raise self._api_error(400, f'cannot stop services: service {name} does not exist')
-
-        ordered = self._service_dependency_order(services, known_services, reverse=True)
-
+        # Harness checks the arguments and the connection, and stops the services.
+        change = self._changes[super().stop_services(services, timeout=timeout, delay=delay)]
+        ordered = self._service_dependency_order(services, self._render_services(), reverse=True)
         spawn_time = datetime.datetime.now(tz=datetime.timezone.utc)
         ready_time = spawn_time + datetime.timedelta(milliseconds=10)
-        tasks: list[pebble.Task] = []
-        for name in ordered:
-            self._service_status[name] = pebble.ServiceStatus.INACTIVE
-            tasks.append(_pebble_task(name, 'stop', 'Done', spawn_time, ready_time))
-
+        change.tasks = [
+            _pebble_task(name, 'stop', 'Done', spawn_time, ready_time) for name in ordered
+        ]
+        change.spawn_time = spawn_time
+        change.ready_time = ready_time
         # As with start and restart, the summary leads with the first name the
         # caller asked for, not the first task.
-        summary = f'Stop service "{services[0]}"'
+        change.summary = f'Stop service "{services[0]}"'
         if len(ordered) > 1:
-            summary += f' and {len(ordered) - 1} more'
-        change = pebble.Change(
-            id=pebble.ChangeID(str(uuid.uuid4())),
-            kind='stop',
-            summary=summary,
-            status='Done',
-            tasks=tasks,
-            ready=True,
-            err=None,
-            spawn_time=spawn_time,
-            ready_time=ready_time,
-        )
-        self._changes[change.id] = change
+            change.summary += f' and {len(ordered) - 1} more'
         return change.id
 
     def restart_services(
