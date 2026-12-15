@@ -99,9 +99,10 @@ jobs:
       - name: Update the version files
         env:
           VERSION: ${{ steps.propose.outputs.version }}
+          DATE: ${{ steps.propose.outputs.date }}
         run: |
           set -euo pipefail
-          python3 release-tools/.github/release/update-release-versions.py --version "$VERSION"
+          python3 release-tools/.github/release/update-release-versions.py --version "$VERSION" --date "$DATE"
           uv lock
           git --no-pager diff --stat
 
@@ -182,6 +183,24 @@ jobs:
           # A second draft from the same prompt, for the reviewer to compare
           # the notes with, or nothing if there isn't one.
           second_draft = (temp / 'second-draft.md').read_text()
+          # The first draft as the model wrote it, collapsed and outside the
+          # markers. The notes above it are edited in place, so this is what
+          # a reviewer compares the edits with, and what the prompt is tuned
+          # from afterwards. Nothing when there was no draft, only the
+          # placeholder (its opening words are fixed by the notes tool).
+          if notes.startswith('_No release notes were drafted for '):
+              first_draft = ''
+          else:
+              first_title = (
+                  ''
+                  if title.startswith('_No title was drafted for ')
+                  else f'**Title:** {title.strip()}\n\n'
+              )
+              first_draft = (
+                  '<details><summary>The first draft, as the model wrote it, to compare'
+                  ' the edits with.</summary>\n\n'
+                  f'{first_title}{notes.strip()}\n\n</details>\n\n'
+              )
           changes_entry = (temp / 'changes-entry.md').read_text()
           # Who the release's closing line will thank: the people the entry
           # credits by handle, matched as `changelog release-body` matches
@@ -218,6 +237,7 @@ jobs:
               repo_url=repo_url,
               title=title,
               notes=notes,
+              first_draft=first_draft,
               second_draft=second_draft,
               latest_advice=latest_advice,
               thanks=thanks,
