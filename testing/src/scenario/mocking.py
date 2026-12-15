@@ -15,9 +15,10 @@ import errno
 import functools
 import inspect
 import io
+import shlex
 import shutil
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -63,6 +64,9 @@ from .state import (
     PeerRelation,
     Relation,
     RelationBase,
+    ServiceBehaviour,
+    ServiceFailureMode,
+    ServiceStart,
     Storage,
     SubordinateRelation,
     _EntityStatus,
@@ -76,6 +80,32 @@ if TYPE_CHECKING:  # pragma: no cover
     from .state import Event, Exec, Secret, State, _CharmSpec
 
 logger = scenario_logger.getChild('mocking')
+
+
+def _rfc3339_now() -> str:
+    """An RFC3339 timestamp for the current time, for synthesised Pebble task logs."""
+    return datetime.datetime.now(tz=datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def _pebble_task(
+    name: str,
+    kind: str,
+    status: str,
+    spawn_time: datetime.datetime,
+    ready_time: datetime.datetime,
+    log: list[str] | None = None,
+) -> pebble.Task:
+    """A single-service task for a synthesised start, stop or restart change."""
+    return pebble.Task(
+        id=pebble.TaskID(str(uuid.uuid4())),
+        kind=kind,
+        summary=f'{kind.capitalize()} service "{name}"',
+        status=status,
+        log=log or [],
+        progress=pebble.TaskProgress(label='', done=1, total=1),
+        spawn_time=spawn_time,
+        ready_time=ready_time,
+    )
 
 
 class _MockExecProcess:
@@ -153,6 +183,15 @@ def _copy_results(results: Mapping[str, Any]) -> dict[str, Any]:
         for key, value in results.items()
     }
 
+
+# The on-failure actions that make Pebble shut itself down rather than act on
+# the service. Which kind of shutdown each one is (success or failure) makes
+# no difference within a hook: either way the daemon goes away.
+_SHUTDOWN_ACTIONS = frozenset({'shutdown', 'success-shutdown'})
+
+# A running service's status. The state can have it as a string rather than a
+# ServiceStatus.
+_ACTIVE_STATUSES = (pebble.ServiceStatus.ACTIVE, pebble.ServiceStatus.ACTIVE.value)
 
 _F = TypeVar('_F', bound=Callable[..., Any])
 
@@ -1023,6 +1062,8 @@ class _MockPebbleClient(_TestingPebbleClient):
         self._root = container_root
 
         self._changes: dict[str, pebble.Change] = {}
+        # The service and on-failure action that shut Pebble down, if any.
+        self._shutdown_cause: tuple[str, str] | None = None
 
         # load any existing notices and check information from the state
         self._notices: dict[tuple[str, str], pebble.Notice] = {}
@@ -1070,6 +1111,7 @@ class _MockPebbleClient(_TestingPebbleClient):
                 self._changes[check.change_id] = change
 
     def get_plan(self) -> pebble.Plan:
+        self._check_connection()
         return self._container.plan
 
     def _notify(
@@ -1126,8 +1168,372 @@ class _MockPebbleClient(_TestingPebbleClient):
         object.__setattr__(self._container, 'check_infos', frozenset(infos))
 
     def replan_services(self, timeout: float = 30.0, delay: float = 0.1):
-        super().replan_services(timeout=timeout, delay=delay)
-        self._update_state_check_infos()
+        # Harness sets up the checks before it checks the connection, so check it
+        # first to leave the state alone when Pebble can't be reached.
+        self._check_connection()
+        enabled = self._enabled_service_names()
+        if not self._has_failing_behaviour(self._not_running(enabled)):
+            try:
+                super().replan_services(timeout=timeout, delay=delay)
+            finally:
+                self._update_state_check_infos()
+            return
+        # Pebble sets up the checks before it starts the services, and keeps
+        # them when a declared failure makes the replan fail.
+        try:
+            self._replan_checks()
+            self._start_with_behaviours(enabled, kind='replan', skip_running=True)
+        finally:
+            self._update_state_check_infos()
+
+    def start_services(
+        self,
+        services: list[str],
+        timeout: float = 30.0,
+        delay: float = 0.1,
+    ) -> pebble.ChangeID:
+        if isinstance(services, str):
+            raise TypeError(f'start_services should take a list of names, not just "{services}"')
+        if self._has_failing_behaviour(self._not_running(services)):
+            return self._start_with_behaviours(services, skip_running=True)
+        return super().start_services(services, timeout=timeout, delay=delay)
+
+    def stop_services(
+        self,
+        services: list[str],
+        timeout: float = 30.0,
+        delay: float = 0.1,
+    ) -> pebble.ChangeID:
+        """Stop the named services, in Pebble's stop order.
+
+        There's no declared outcome for stopping a service, so this always
+        succeeds for every service in the plan, as it does in Pebble. The
+        change has one ``stop`` task per service, ordered as if every
+        ``before`` and ``after`` pointed the other way. That isn't always the
+        start order reversed. This doesn't follow ``requires`` yet: Pebble also
+        stops the services that require the ones named.
+        """
+        # Harness checks the arguments and the connection, and stops the services.
+        change = self._changes[super().stop_services(services, timeout=timeout, delay=delay)]
+        ordered = self._service_dependency_order(services, self._render_services(), reverse=True)
+        spawn_time = datetime.datetime.now(tz=datetime.timezone.utc)
+        ready_time = spawn_time + datetime.timedelta(milliseconds=10)
+        change.tasks = [
+            _pebble_task(name, 'stop', 'Done', spawn_time, ready_time) for name in ordered
+        ]
+        change.spawn_time = spawn_time
+        change.ready_time = ready_time
+        # As with start and restart, the summary leads with the first name the
+        # caller asked for, not the first task.
+        change.summary = f'Stop service "{services[0]}"'
+        if len(ordered) > 1:
+            change.summary += f' and {len(ordered) - 1} more'
+        return change.id
+
+    def restart_services(
+        self,
+        services: list[str],
+        timeout: float = 30.0,
+        delay: float = 0.1,
+    ) -> pebble.ChangeID:
+        if isinstance(services, str):
+            raise TypeError(f'restart_services should take a list of names, not just "{services}"')
+        if self._has_failing_behaviour(services):
+            return self._start_with_behaviours(services, kind='restart')
+        return super().restart_services(services, timeout=timeout, delay=delay)
+
+    def autostart_services(self, timeout: float = 30.0, delay: float = 0.1):
+        self._check_connection()
+        enabled = self._enabled_service_names()
+        if self._has_failing_behaviour(self._not_running(enabled)):
+            return self._start_with_behaviours(enabled, kind='autostart', skip_running=True)
+        return super().autostart_services(timeout=timeout, delay=delay)
+
+    def _enabled_service_names(self) -> list[str]:
+        # The services that ``autostart``/``replan`` will try to start.
+        return [
+            name
+            for name, service in self._render_services().items()
+            if service.startup == pebble.ServiceStartup.ENABLED.value
+        ]
+
+    def _find_service_behaviour(self, service_name: str) -> ServiceBehaviour | None:
+        for behaviour in self._container.service_behaviours:
+            if behaviour.service_name == service_name:
+                return behaviour
+        return None
+
+    def _not_running(self, services: list[str]) -> list[str]:
+        # Pebble does nothing when asked to start a service that's already
+        # running, so a declared failure only applies to the others.
+        return [
+            name for name in services if self._service_status.get(name) not in _ACTIVE_STATUSES
+        ]
+
+    def _has_failing_behaviour(self, services: list[str]) -> bool:
+        for name in services:
+            behaviour = self._find_service_behaviour(name)
+            if behaviour is not None and behaviour.start is ServiceStart.FAILS:
+                return True
+        return False
+
+    def _service_dependency_order(
+        self,
+        names: Iterable[str],
+        known_services: Mapping[str, pebble.Service],
+        *,
+        reverse: bool = False,
+    ) -> list[str]:
+        """Order ``names`` the way Pebble orders the tasks in a start or stop change.
+
+        Pebble goes through the services in alphabetical order, and puts the
+        ones that a service has to come after just ahead of it. That isn't the
+        same as putting every service that's free to go in alphabetical order:
+        if ``a`` comes after ``c``, and ``b`` has no dependencies, the order is
+        ``c``, ``a``, ``b``.
+
+        With ``reverse=True``, this gives the stop order: every ``before`` and
+        ``after`` edge points the other way, so a service that starts after
+        another stops before it. That isn't the same as reversing the start
+        order, because the services are still taken in alphabetical order.
+
+        A ``before`` or ``after`` that names a service outside ``names`` is
+        ignored: this only orders the services it's given.
+        """
+        names = sorted(set(names))
+        # Pebble builds these lists while looping over a Go map, so when several
+        # services name the same one in `before`, its order varies between runs.
+        # Looping in name order gives one of those orders every time.
+        predecessors: dict[str, list[str]] = {name: [] for name in names}
+        for name in names:
+            service = known_services[name]
+            after, before = service.after, service.before
+            if reverse:
+                after, before = before, after
+            predecessors[name].extend(other for other in after if other in predecessors)
+            for other in before:
+                if other in predecessors:
+                    predecessors[other].append(name)
+
+        ordered: list[str] = []
+        seen: set[str] = set()
+
+        def visit(name: str) -> None:
+            # Pebble rejects a plan with a before/after loop. This doesn't, but
+            # visiting each service once means that a loop still ends.
+            if name in seen:
+                return
+            seen.add(name)
+            for other in predecessors[name]:
+                visit(other)
+            ordered.append(name)
+
+        for name in names:
+            visit(name)
+        return ordered
+
+    def _start_with_behaviours(
+        self,
+        services: list[str],
+        kind: Literal['start', 'restart', 'autostart', 'replan'] = 'start',
+        *,
+        skip_running: bool = False,
+    ) -> NoReturn:
+        """Apply declared ``ServiceBehaviour``s to a request that starts services.
+
+        Only called when at least one requested service is declared
+        ``ServiceStart.FAILS``, so this always raises ``pebble.ChangeError``,
+        matching what real Pebble raises. Services with no declared FAILS
+        behaviour reach ACTIVE before the error is raised. This doesn't follow
+        ``requires`` yet: Pebble holds a service that requires a failing one,
+        but here it reaches ACTIVE too, and a required service's ``on-failure``
+        shutdown doesn't happen. The tasks follow ``after`` and ``before``,
+        but not the lanes that ``requires`` groups services into.
+
+        ``kind`` is the change kind Pebble uses for whichever entry point got
+        us here (``start``/``restart``/``autostart``/``replan``), and the
+        change summary's verb follows it.
+
+        With ``skip_running``, services that are already running are left
+        alone, as Pebble does for a start, autostart or replan.
+
+        If a failing service's ``on-failure`` action is a shutdown, Pebble
+        shuts itself down after the change: the charm still gets the
+        ``ChangeError``, and then the container is unreachable.
+        """
+        self._check_connection()
+        if not services:
+            raise self._api_error(400, 'must specify services for start action')
+        known_services = self._render_services()
+        for name in services:
+            if name not in known_services:
+                raise self._api_error(400, f'cannot start services: service {name} does not exist')
+        # Pebble starts a service once, however many times it's named.
+        services = list(dict.fromkeys(services))
+
+        # A running service still gets a start task and counts in the summary,
+        # but Pebble leaves it running rather than failing it.
+        running: set[str] = set()
+        if skip_running:
+            running = set(services) - set(self._not_running(services))
+        # Pebble orders by after/before, taking the services in name order, and
+        # groups them by requires. The grouping isn't modelled here.
+        ordered = self._service_dependency_order(services, known_services)
+
+        failing: list[tuple[str, ServiceBehaviour]] = []
+        for name in ordered:
+            if name in running:
+                continue
+            behaviour = self._find_service_behaviour(name)
+            if behaviour is not None and behaviour.start is ServiceStart.FAILS:
+                failing.append((name, behaviour))
+            else:
+                self._service_status[name] = pebble.ServiceStatus.ACTIVE
+
+        tasks: list[pebble.Task] = []
+        bullets: list[str] = []
+        shutdown_cause: tuple[str, str] | None = None
+        spawn_time = datetime.datetime.now(tz=datetime.timezone.utc)
+        ready_time = spawn_time + datetime.timedelta(milliseconds=10)
+
+        failing_by_name = dict(failing)
+
+        # A restart change carries every "stop" task before any "start" task
+        # -- real Pebble builds the two task sets independently (a StopOrder
+        # pass, then a StartOrder pass) and concatenates them, rather than
+        # interleaving stop/start per service. The stop pass uses the stop
+        # order, which isn't the start order reversed.
+        if kind == 'restart':
+            stop_ordered = self._service_dependency_order(services, known_services, reverse=True)
+            for name in stop_ordered:
+                tasks.append(_pebble_task(name, 'stop', 'Done', spawn_time, ready_time))
+
+        for name in ordered:
+            behaviour = failing_by_name.get(name)
+            if behaviour is None:
+                # Pebble emits a Done task for services that did start, not
+                # only for the failures. For one that was already running, it
+                # also logs that on the task.
+                log = None
+                if name in running:
+                    log = [f'{_rfc3339_now()} INFO Service "{name}" already started.']
+                tasks.append(_pebble_task(name, 'start', 'Done', spawn_time, ready_time, log))
+                continue
+            reason, status, log = self._service_failure_detail(known_services[name], behaviour)
+            self._service_status[name] = status
+            if shutdown_cause is None and self._triggers_shutdown(known_services[name], behaviour):
+                shutdown_cause = (name, known_services[name].on_failure)
+            bullets.append(f'- Start service "{name}" ({reason})')
+            tasks.append(_pebble_task(name, 'start', 'Error', spawn_time, ready_time, log))
+
+        err = 'cannot perform the following tasks:\n' + '\n'.join(bullets)
+        # The summary counts every *requested* service, not only the failing
+        # ones, and quotes the name. Its leading name depends on the entry
+        # point. Pebble's start and restart use the caller's first-requested
+        # name. Autostart uses the first service in start order, which is the
+        # first task. Replan sorts the names alphabetically before building
+        # the summary, so it leads with the alphabetically first name, even
+        # when before/after puts another service's task first.
+        if kind in ('start', 'restart'):
+            leading = services[0]
+        elif kind == 'autostart':
+            leading = ordered[0]
+        else:
+            leading = min(ordered)
+        summary = f'{kind.capitalize()} service "{leading}"'
+        if len(ordered) > 1:
+            summary += f' and {len(ordered) - 1} more'
+        change = pebble.Change(
+            id=pebble.ChangeID(str(uuid.uuid4())),
+            kind=kind,
+            summary=summary,
+            status='Error',
+            tasks=tasks,
+            ready=True,
+            err=err,
+            spawn_time=spawn_time,
+            ready_time=ready_time,
+        )
+        self._changes[change.id] = change
+        if shutdown_cause is not None:
+            # The charm still gets the error for the start, and then finds
+            # Pebble gone on its next call.
+            self._shut_down(*shutdown_cause)
+        raise pebble.ChangeError(err, change)
+
+    def _service_failure_detail(
+        self,
+        service: pebble.Service,
+        behaviour: ServiceBehaviour,
+    ) -> tuple[str, pebble.ServiceStatus | str, list[str]]:
+        """Return (reason, status, task.log) for a FAILS service."""
+        if behaviour.failure_mode is ServiceFailureMode.EXEC_ERROR:
+            # Pebble splits the command with shell rules, and Go only looks a
+            # name without a slash up on the PATH, with a different error.
+            command = shlex.split(service.command)[0] if service.command else service.name
+            if '/' in command:
+                reason = f'cannot start service: fork/exec {command}: no such file or directory'
+            else:
+                reason = (
+                    f'cannot start service: exec: "{command}": executable file not found in $PATH'
+                )
+            log = [f'{_rfc3339_now()} ERROR {reason}']
+            return reason, pebble.ServiceStatus.INACTIVE, log
+
+        verb = self._on_failure_verb(service.on_failure)
+        reason = f'service start attempt: exited quickly with code 1, will {verb}'
+        # Pebble leaves the service exited (ERROR) for ignore and for the
+        # shutdown actions, and in backoff for restart.
+        status: pebble.ServiceStatus | str = (
+            'backoff' if verb == 'restart' else pebble.ServiceStatus.ERROR
+        )
+        # Pebble only adds the service's recent output when there is some, and
+        # a declared failure has none.
+        log = [f'{_rfc3339_now()} ERROR {reason}']
+        return reason, status, log
+
+    @staticmethod
+    def _on_failure_verb(on_failure: str) -> str:
+        if on_failure in ('', 'restart'):
+            return 'restart'
+        if on_failure == 'ignore' or on_failure in _SHUTDOWN_ACTIONS:
+            return on_failure
+        # Pebble rejects any other on-failure action when it loads the layer.
+        raise NotImplementedError(
+            f'on-failure: {on_failure!r} is not a valid Pebble on-failure action; '
+            "Pebble accepts '' (its default, equivalent to 'restart'), 'restart', "
+            "'ignore', 'shutdown' and 'success-shutdown'."
+        )
+
+    @staticmethod
+    def _triggers_shutdown(service: pebble.Service, behaviour: ServiceBehaviour) -> bool:
+        """Whether a ``FAILS`` service's exit makes Pebble shut itself down.
+
+        Pebble applies the ``on-failure`` action to a service that exits while
+        it is starting. A command that can't be exec'd at all never exits, so
+        its policy never applies.
+        """
+        if behaviour.failure_mode is ServiceFailureMode.EXEC_ERROR:
+            return False
+        return service.on_failure in _SHUTDOWN_ACTIONS
+
+    def _shut_down(self, service_name: str, action: str) -> None:
+        """Make the container unreachable for the rest of the run.
+
+        When a service's ``on-failure`` action is a shutdown, Pebble shuts
+        itself down. The charm may get one more call in before the daemon is
+        gone; this models the usual outcome, where it doesn't: the container
+        gets ``can_connect=False``, so later Pebble calls behave as they do
+        for any container that can't connect. Pebble stops the running
+        services, and any in backoff, on its way down, so they end up
+        inactive. Restarting the container happens between hooks, so it isn't
+        modelled.
+        """
+        for name, status in list(self._service_status.items()):
+            if status in _ACTIVE_STATUSES or status == 'backoff':
+                self._service_status[name] = pebble.ServiceStatus.INACTIVE
+        object.__setattr__(self._container, 'can_connect', False)
+        self._shutdown_cause = (service_name, action)
 
     def add_layer(
         self,
@@ -1179,7 +1585,7 @@ class _MockPebbleClient(_TestingPebbleClient):
         return self._container.layers  # pyright: ignore[reportReturnType]
 
     @property
-    def _service_status(self) -> dict[str, pebble.ServiceStatus]:  # pyright: ignore[reportIncompatibleVariableOverride]
+    def _service_status(self) -> dict[str, pebble.ServiceStatus | str]:  # pyright: ignore[reportIncompatibleVariableOverride]
         # See _layers.
         return self._container.service_statuses  # pyright: ignore[reportReturnType]
 
@@ -1216,6 +1622,7 @@ class _MockPebbleClient(_TestingPebbleClient):
         combine_stderr: bool = False,
         **kwargs: Any,
     ):
+        self._check_connection()
         handler = self._find_exec_handler(command)
         if not handler:
             raise ExecError(
@@ -1289,8 +1696,15 @@ class _MockPebbleClient(_TestingPebbleClient):
 
     def _check_connection(self):
         if not self._container.can_connect:
-            msg = (
-                f'Cannot connect to Pebble; did you forget to set '
-                f'can_connect=True for container {self._container.name}?'
-            )
+            if self._shutdown_cause is not None:
+                name, action = self._shutdown_cause
+                msg = (
+                    f'Cannot connect to Pebble: it shut down after service "{name}" '
+                    f'failed to start (on-failure: {action})'
+                )
+            else:
+                msg = (
+                    f'Cannot connect to Pebble; did you forget to set '
+                    f'can_connect=True for container {self._container.name}?'
+                )
             raise pebble.ConnectionError(msg)
