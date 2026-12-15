@@ -13,7 +13,6 @@ import copy
 import datetime
 import errno
 import functools
-import heapq
 import inspect
 import io
 import shlex
@@ -1307,60 +1306,50 @@ class _MockPebbleClient(_TestingPebbleClient):
     ) -> list[str]:
         """Order ``names`` the way Pebble orders the tasks in a start or stop change.
 
-        This is a topological sort over the ``before`` and ``after``
-        dependencies among ``names``. Whenever more than one service is free
-        to go next, the alphabetically first one goes, which is the tie-break
-        Pebble uses.
+        Pebble goes through the services in alphabetical order, and puts the
+        ones that a service has to come after just ahead of it. That isn't the
+        same as putting every service that's free to go in alphabetical order:
+        if ``a`` comes after ``c``, and ``b`` has no dependencies, the order is
+        ``c``, ``a``, ``b``.
 
         With ``reverse=True``, this gives the stop order: every ``before`` and
         ``after`` edge points the other way, so a service that starts after
         another stops before it. That isn't the same as reversing the start
-        order, because the alphabetical tie-break still applies.
+        order, because the services are still taken in alphabetical order.
 
         A ``before`` or ``after`` that names a service outside ``names`` is
         ignored: this only orders the services it's given.
         """
-        pending = set(names)
-        successors: dict[str, set[str]] = {name: set() for name in pending}
-        in_degree: dict[str, int] = dict.fromkeys(pending, 0)
-
-        def add_edge(first: str, second: str) -> None:
-            # The first service goes ahead of the second.
-            if second not in successors[first]:
-                successors[first].add(second)
-                in_degree[second] += 1
-
-        for name in pending:
+        names = sorted(set(names))
+        # Pebble builds these lists while looping over a Go map, so when several
+        # services name the same one in `before`, its order varies between runs.
+        # Looping in name order gives one of those orders every time.
+        predecessors: dict[str, list[str]] = {name: [] for name in names}
+        for name in names:
             service = known_services[name]
-            for other in service.before:
-                if other in pending:
-                    if reverse:
-                        add_edge(other, name)
-                    else:
-                        add_edge(name, other)
-            for other in service.after:
-                if other in pending:
-                    if reverse:
-                        add_edge(name, other)
-                    else:
-                        add_edge(other, name)
+            after, before = service.after, service.before
+            if reverse:
+                after, before = before, after
+            predecessors[name].extend(other for other in after if other in predecessors)
+            for other in before:
+                if other in predecessors:
+                    predecessors[other].append(name)
 
-        ready = [name for name, degree in in_degree.items() if degree == 0]
-        heapq.heapify(ready)
         ordered: list[str] = []
-        while ready:
-            name = heapq.heappop(ready)
-            ordered.append(name)
-            for successor in sorted(successors[name]):
-                in_degree[successor] -= 1
-                if in_degree[successor] == 0:
-                    heapq.heappush(ready, successor)
+        seen: set[str] = set()
 
-        if len(ordered) < len(pending):
-            # The services form a before/after loop. Pebble rejects a plan
-            # like that, so fall back to alphabetical order for whatever is
-            # left rather than lose those services.
-            ordered.extend(sorted(pending.difference(ordered)))
+        def visit(name: str) -> None:
+            # Pebble rejects a plan with a before/after loop. This doesn't, but
+            # visiting each service once means that a loop still ends.
+            if name in seen:
+                return
+            seen.add(name)
+            for other in predecessors[name]:
+                visit(other)
+            ordered.append(name)
+
+        for name in names:
+            visit(name)
         return ordered
 
     def _start_with_behaviours(
@@ -1407,9 +1396,8 @@ class _MockPebbleClient(_TestingPebbleClient):
         running: set[str] = set()
         if skip_running:
             running = set(services) - set(self._not_running(services))
-        # Pebble orders by after/before, uses name order to break ties, and
-        # groups services by requires. Only after/before and name order are
-        # modelled here.
+        # Pebble orders by after/before, taking the services in name order, and
+        # groups them by requires. The grouping isn't modelled here.
         ordered = self._service_dependency_order(services, known_services)
 
         failing: list[tuple[str, ServiceBehaviour]] = []

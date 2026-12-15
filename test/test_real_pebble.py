@@ -561,6 +561,22 @@ def _add_services(client: pebble.Client, startup: str = 'disabled') -> None:
     )
 
 
+def _add_ordered_services(client: pebble.Client) -> None:
+    """Add services a to e, where a starts after d, and b before e."""
+    client.add_layer(
+        'base',
+        {
+            'services': {
+                'a': {'override': 'replace', 'command': _SLEEP, 'after': ['d']},
+                'b': {'override': 'replace', 'command': _SLEEP, 'before': ['e']},
+                'c': {'override': 'replace', 'command': _SLEEP},
+                'd': {'override': 'replace', 'command': _SLEEP},
+                'e': {'override': 'replace', 'command': _SLEEP},
+            }
+        },
+    )
+
+
 # A disabled check, a running one, and one with a threshold of 0. This is YAML
 # rather than a dict, because the client drops a threshold of 0 from a dict
 # layer, so the 0 would never reach Pebble ('off' is quoted because PyYAML
@@ -727,6 +743,12 @@ _PEBBLE_CASES: dict[str, _PebbleCase] = {
         _add_services, lambda c: c.start_services(['c']), lambda c: c.stop_services(['c'])
     ),
     'services-stop-an-inactive-service': _steps(_add_services, lambda c: c.stop_services(['c'])),
+    'services-stop-in-dependency-order': _steps(
+        _add_ordered_services,
+        lambda c: [
+            task.summary for task in c.get_change(c.stop_services(['e', 'd', 'c', 'b', 'a'])).tasks
+        ],
+    ),
     'services-restart-a-running-service': _steps(
         _add_services, lambda c: c.start_services(['c']), lambda c: c.restart_services(['c'])
     ),
