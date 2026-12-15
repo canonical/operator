@@ -167,10 +167,10 @@ For a hands-on introduction to charm development with Ops, try our tutorials:
 
 This documentation uses the [Diátaxis documentation structure](https://diataxis.fr/).
 
-- [Tutorials](tutorial/index)
-- [How-to guides](howto/index)
-- [Reference](reference/index), including [ops](reference/ops), [ops.testing](reference/ops-testing), and [ops.tracing](reference/ops-tracing)
-- [Explanation](explanation/index)
+- {doc}`Tutorials <tutorial/index>`
+- {doc}`How-to guides <howto/index>`
+- {doc}`Reference <reference/index>`, including {doc}`ops <reference/ops>`, {doc}`ops.testing <reference/ops-testing>`, and {doc}`ops.tracing <reference/ops-tracing>`
+- {doc}`Explanation <explanation/index>`
 
 ## Related documentation
 
