@@ -7404,22 +7404,6 @@ class TestChecks:
             assert info.status == pebble.CheckStatus.UP
             assert info.change_id, 'Change ID should not be None or the empty string'
 
-    def test_start_resets_the_counts(
-        self, request: pytest.FixtureRequest, reset_security_logging: None
-    ):
-        # Pebble starts a check's successes and failures again from 0 when it
-        # starts the check.
-        container = self._container_with_layer(request)
-        with pytest.warns(RuntimeWarning):
-            container.stop_checks('chk1')
-        info = container.pebble._check_infos['chk1']  # type: ignore
-        info.successes = 4
-        info.failures = 2
-        container.start_checks('chk1')
-        info = container.get_checks('chk1')['chk1']
-        assert info.successes == 0
-        assert info.failures == 0
-
     def test_check_threshold_of_zero_defaults_to_three(self, request: pytest.FixtureRequest):
         # Pebble treats a check threshold of 0 as unset, and reports the default of 3.
         harness = ops.testing.Harness(
