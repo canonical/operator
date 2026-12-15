@@ -801,9 +801,6 @@ _PEBBLE_CASES: dict[str, _PebbleCase] = {
     'checks-get-startup': _steps(
         _add_checks, lambda c: {info.name: info.startup for info in c.get_checks()}
     ),
-    'checks-get-successes': _steps(
-        _add_checks, lambda c: {info.name: info.successes for info in c.get_checks()}
-    ),
     'checks-get-change-id': _steps(
         _add_checks, lambda c: {info.name: info.change_id is None for info in c.get_checks()}
     ),
@@ -930,13 +927,14 @@ def _comparable(value: object) -> object:
     if isinstance(value, pebble.ServiceInfo):
         return ('service', value.name, _enum_value(value.startup), _enum_value(value.current))
     if isinstance(value, pebble.CheckInfo):
-        # The startup and successes fields are compared by their own cases, and
-        # so is whether change_id is None or ChangeID('').
+        # The startup field is compared by its own case, and so is whether
+        # change_id is None or ChangeID('').
         return (
             'check',
             value.name,
             _enum_value(value.level),
             _enum_value(value.status),
+            value.successes,
             value.failures,
             value.threshold,
             bool(value.change_id),
@@ -958,15 +956,15 @@ def _pebble_state(client: pebble.Client) -> tuple[object, ...]:
         (info.name, _enum_value(info.startup), _enum_value(info.current))
         for info in client.get_services()
     ]
-    # The startup and successes fields, and whether change_id is None or
-    # ChangeID(''), are compared by the checks-get-startup, checks-get-successes
-    # and checks-get-change-id cases only, so that their differences don't hide
-    # the others.
+    # The startup field, and whether change_id is None or ChangeID(''), are
+    # compared by the checks-get-startup and checks-get-change-id cases only, so
+    # that their differences don't hide the others.
     checks = [
         (
             info.name,
             _enum_value(info.level),
             _enum_value(info.status),
+            info.successes,
             info.failures,
             info.threshold,
             bool(info.change_id),
