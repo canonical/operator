@@ -318,6 +318,6 @@ jobs:
           # was counted from, and comments on the pull request when it's done.
           if ! gh workflow run hyrum.yaml --repo "$GITHUB_REPOSITORY" \
               --ref "$GITHUB_REF_NAME" \
-              -f ref="$head_branch" -f baseline="$PREVIOUS" -f pr="$NUMBER"; then
+              -f candidate="$head_branch" -f baseline="$PREVIOUS" -f pr="$NUMBER"; then
             echo "::warning::Couldn't start the Hyrum release check; start it by hand."
           fi

@@ -28,7 +28,7 @@ name: Hyrum
 on:
   workflow_dispatch:
     inputs:
-      ref:
+      candidate:
         description: >-
           The ops to check: a branch, tag or commit of canonical/operator, such
           as release-prep-3.11.0.
@@ -103,7 +103,7 @@ jobs:
       - name: Run the unit tests
         env:
           SIDE: ${{ matrix.side }}
-          REF: ${{ matrix.side == 'baseline' && inputs.baseline || inputs.ref }}
+          REF: ${{ matrix.side == 'baseline' && inputs.baseline || inputs.candidate }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/logs"
@@ -150,7 +150,7 @@ jobs:
 
       - name: Compare the two runs
         env:
-          REF: ${{ inputs.ref }}
+          CANDIDATE: ${{ inputs.candidate }}
           BASELINE: ${{ inputs.baseline }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -158,7 +158,7 @@ jobs:
           baseline=hyrum/hyrum-baseline/results/baseline.json
           candidate=hyrum/hyrum-candidate/results/candidate.json
           {
-            echo "## Hyrum: charm unit tests with ops \`$REF\` compared with \`$BASELINE\`"
+            echo "## Hyrum: charm unit tests with ops \`$CANDIDATE\` compared with \`$BASELINE\`"
             echo
             if [[ -f "$baseline" && -f "$candidate" ]] \
                 && uvx --from "$HYRUM" hyrum compare "$baseline" "$candidate" --format markdown > raw.md; then
