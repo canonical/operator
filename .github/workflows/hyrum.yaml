@@ -192,7 +192,7 @@ jobs:
           # The failure summaries come from the charms' own test output. Break
           # anything that looks like a mention, so that a comment here can't
           # notify someone.
-          sed -i -E 's/(^|[^[:alnum:]_.`/-])@([[:alnum:]])/\1@\xE2\x80\x8B\2/g' comparison.md
+          sed -i -E 's/(^|[^[:alnum:]_])@([[:alnum:]])/\1@\xE2\x80\x8B\2/g' comparison.md
           cat comparison.md >> "$GITHUB_STEP_SUMMARY"
           # A comment can be at most 65,536 characters. A release that breaks
           # most charms gives a table longer than that, so then the comment
