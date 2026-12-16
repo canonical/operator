@@ -99,7 +99,9 @@ This API for testing was previously called 'Scenario'.
 .. autoclass:: ops.testing.Container
 .. autoclass:: ops.testing.Context
    :special-members: __call__
-.. autoclass:: ops.testing.DeferredEvent
+.. The empty parentheses hide the constructor, which isn't public.
+   Charm tests should get DeferredEvents from Event.deferred().
+.. autoclass:: ops.testing.DeferredEvent()
 .. autoclass:: ops.testing.ErrorStatus
 .. The empty parentheses give Event an empty signature, so that the docs don't
    advertise its constructor, which isn't public.
@@ -109,7 +111,9 @@ This API for testing was previously called 'Scenario'.
 .. autoclass:: ops.testing.ICMPPort
 .. autoclass:: ops.testing.JujuLogLine
 .. autoclass:: ops.testing.MaintenanceStatus
-.. autoclass:: ops.testing.Manager
+.. The empty parentheses hide the constructor, which isn't public.
+   Charm tests should get a Manager by calling a Context in a with statement.
+.. autoclass:: ops.testing.Manager()
 .. autoclass:: ops.testing.Model
 .. autoclass:: ops.testing.Mount
 .. autoclass:: ops.testing.Network

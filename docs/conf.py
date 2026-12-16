@@ -534,7 +534,40 @@ class JujuRemoved(JujuVersion):
     text = "Scheduled for removal"
 
 
+# Classes whose constructors aren't public: charms get instances from ops
+# instead. ops.rst and pebble.rst use automodule, so the empty signature form
+# (``.. autoclass:: X()``) used in ops-testing.rst doesn't work there. This
+# list gets the same empty signature from an autodoc-process-signature handler.
+_private_constructors = {
+    "ops.Application",
+    "ops.BindingMapping",
+    "ops.ConfigData",
+    "ops.Container",
+    "ops.Model",
+    "ops.MultiPushPullError",
+    "ops.Network",
+    "ops.NetworkInterface",
+    "ops.Relation",
+    "ops.RelationData",
+    "ops.RelationMeta",
+    "ops.Secret",
+    "ops.Unit",
+    "ops.pebble.ChangeError",
+    "ops.pebble.ExecProcess",
+    "ops.pebble.PathError",
+}
+
+
+def hide_private_constructor(
+    app, what, name, obj, options, signature, return_annotation
+):
+    if what in ("class", "exception") and name in _private_constructors:
+        return "", return_annotation
+    return None
+
+
 def setup(app):
+    app.connect("autodoc-process-signature", hide_private_constructor)
     app.add_directive("jujuadded", JujuAdded)
     app.add_directive("jujuchanged", JujuChanged)
     app.add_directive("jujuremoved", JujuRemoved)
