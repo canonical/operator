@@ -88,7 +88,7 @@ class _MockExecProcess:
         stdin: TextIO | io.BytesIO | None,
         stdout: TextIO | io.BytesIO | None,
         stderr: TextIO | io.BytesIO | None,
-        writer_error: Exception | None,
+        io_error: Exception | None,
     ):
         self._change_id = change_id
         self._args = args
@@ -97,7 +97,7 @@ class _MockExecProcess:
         self.stdin = stdin
         self.stdout = stdout
         self.stderr = stderr
-        self._writer_error = writer_error
+        self._io_error = io_error
 
     def __del__(self):
         if not self._waited:
@@ -112,8 +112,8 @@ class _MockExecProcess:
         """Wait for the (mock) process to finish."""
         self._close_stdin()
         self._waited = True
-        if self._writer_error is not None:
-            raise self._writer_error
+        if self._io_error is not None:
+            raise self._io_error
         if self._return_code != 0:
             raise ExecError(list(self._args.command), self._return_code, None, None)
 
@@ -121,8 +121,8 @@ class _MockExecProcess:
         """Wait for the (mock) process to finish and return tuple of (stdout, stderr)."""
         self._close_stdin()
         self._waited = True
-        if self._writer_error is not None:
-            raise self._writer_error
+        if self._io_error is not None:
+            raise self._io_error
         stdout = self.stdout.read() if self.stdout is not None else None
         stderr = self.stderr.read() if self.stderr is not None else None
         if self._return_code != 0:
@@ -1236,6 +1236,10 @@ class _MockPebbleClient(_TestingPebbleClient):
                 f"'Container(..., execs={{scenario.Exec({list(command)}, ...)}})'",
             )
 
+        # Pebble raises an exception from reading stdin or from a writer once the
+        # process has finished, not from exec(), so keep the first one and raise
+        # it from wait().
+        io_error: Exception | None = None
         # With encoding=None, Pebble sends bytes, so encode the mocked output.
         handler_stdout = handler.stdout if encoding is not None else handler.stdout.encode()
         handler_stderr = handler.stderr if encoding is not None else handler.stderr.encode()
@@ -1243,10 +1247,20 @@ class _MockPebbleClient(_TestingPebbleClient):
             proc_stdin = self._transform_exec_handler_output(b'', encoding)
         else:
             proc_stdin = None
-            stdin = stdin.read() if hasattr(stdin, 'read') else stdin  # type: ignore
-        # Pebble raises a writer's exception once the process has finished, not
-        # from exec(), so keep the first one and raise it from wait().
-        writer_error: Exception | None = None
+            if isinstance(stdin, str) and encoding is not None:
+                # Like the real client, encode str input in exec().
+                stdin.encode(encoding)
+            elif hasattr(stdin, 'read'):
+                try:
+                    stdin = stdin.read()  # type: ignore
+                except Exception as exc:
+                    io_error = exc
+                    stdin = None
+                if isinstance(stdin, str) and encoding is not None:
+                    try:
+                        stdin.encode(encoding)
+                    except UnicodeEncodeError as exc:
+                        io_error = exc
         if stdout is None:
             proc_stdout = self._transform_exec_handler_output(handler_stdout, encoding)
         else:
@@ -1254,7 +1268,8 @@ class _MockPebbleClient(_TestingPebbleClient):
             try:
                 stdout.write(handler_stdout)  # type: ignore
             except Exception as exc:
-                writer_error = exc
+                if io_error is None:
+                    io_error = exc
         if stderr is None:
             proc_stderr = self._transform_exec_handler_output(handler_stderr, encoding)
         else:
@@ -1262,8 +1277,8 @@ class _MockPebbleClient(_TestingPebbleClient):
             try:
                 stderr.write(handler_stderr)  # type: ignore
             except Exception as exc:
-                if writer_error is None:
-                    writer_error = exc
+                if io_error is None:
+                    io_error = exc
 
         args = ExecArgs(
             command=command,
@@ -1293,7 +1308,7 @@ class _MockPebbleClient(_TestingPebbleClient):
                 stdin=proc_stdin,
                 stdout=proc_stdout,
                 stderr=proc_stderr,
-                writer_error=writer_error,
+                io_error=io_error,
             ),
         )
 
