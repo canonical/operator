@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import (
     TYPE_CHECKING,
     Any,
+    BinaryIO,
     Literal,
     NoReturn,
     TextIO,
@@ -1209,13 +1210,19 @@ class _MockPebbleClient(_TestingPebbleClient):
         user: str | None = None,
         group_id: int | None = None,
         group: str | None = None,
-        stdin: str | bytes | TextIO | None = None,
-        stdout: TextIO | None = None,
-        stderr: TextIO | None = None,
+        stdin: str | bytes | TextIO | BinaryIO | None = None,
+        stdout: TextIO | BinaryIO | None = None,
+        stderr: TextIO | BinaryIO | None = None,
         encoding: str | None = 'utf-8',
         combine_stderr: bool = False,
         **kwargs: Any,
     ):
+        # Real Pebble checks these before it sends anything.
+        if isinstance(stdin, str) and encoding is None:
+            raise ValueError('encoding must be set if stdin is str')
+        if isinstance(stdin, bytes) and encoding is not None:
+            raise ValueError('encoding must be None if stdin is bytes')
+
         handler = self._find_exec_handler(command)
         if not handler:
             raise ExecError(
@@ -1233,8 +1240,11 @@ class _MockPebbleClient(_TestingPebbleClient):
         # process has finished, not from exec(), so keep the first one and raise
         # it from wait().
         io_error: Exception | None = None
+        # With encoding=None, Pebble sends bytes, so encode the mocked output.
+        handler_stdout = handler.stdout if encoding is not None else handler.stdout.encode()
+        handler_stderr = handler.stderr if encoding is not None else handler.stderr.encode()
         if stdin is None:
-            proc_stdin = self._transform_exec_handler_output('', encoding)
+            proc_stdin = self._transform_exec_handler_output(b'', encoding)
         else:
             proc_stdin = None
             if isinstance(stdin, str) and encoding is not None:
@@ -1252,20 +1262,20 @@ class _MockPebbleClient(_TestingPebbleClient):
                     except UnicodeEncodeError as exc:
                         io_error = exc
         if stdout is None:
-            proc_stdout = self._transform_exec_handler_output(handler.stdout, encoding)
+            proc_stdout = self._transform_exec_handler_output(handler_stdout, encoding)
         else:
             proc_stdout = None
             try:
-                stdout.write(handler.stdout)
+                stdout.write(handler_stdout)  # type: ignore
             except Exception as exc:
                 if io_error is None:
                     io_error = exc
         if stderr is None:
-            proc_stderr = self._transform_exec_handler_output(handler.stderr, encoding)
+            proc_stderr = self._transform_exec_handler_output(handler_stderr, encoding)
         else:
             proc_stderr = None
             try:
-                stderr.write(handler.stderr)
+                stderr.write(handler_stderr)  # type: ignore
             except Exception as exc:
                 if io_error is None:
                     io_error = exc

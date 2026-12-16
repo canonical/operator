@@ -948,6 +948,17 @@ class Change:
         )
 
 
+def _without_nulls(raw: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Return a copy of raw without its null values.
+
+    A key with nothing after it in YAML, such as a bare ``services:`` header,
+    is null once loaded. Pebble treats that the same as leaving the key out.
+    Only the top level is changed: nulls inside a value, such as in a
+    service's ``environment``, are kept as given.
+    """
+    return {k: v for k, v in (raw or {}).items() if v is not None}
+
+
 def _get_unknown_fields(dct: Mapping[str, Any], known: Collection[str]) -> dict[str, Any]:
     """Return a copy of the keys of a layer dict that aren't modelled.
 
@@ -975,11 +986,11 @@ class Plan:
     _unknown_fields: dict[str, Any]
 
     def __init__(self, raw: str | PlanDict | None = None):
-        if isinstance(raw, str):  # ruff: ignore[if-else-block-instead-of-if-exp]
-            d = yaml.safe_load(raw) or {}  # type: ignore
+        if isinstance(raw, str):
+            loaded: Mapping[str, Any] | None = yaml.safe_load(raw)
         else:
-            d = raw or {}
-        d = typing.cast('PlanDict', d)
+            loaded = raw
+        d = typing.cast('PlanDict', _without_nulls(loaded))
 
         self._raw = raw
         self._services = {
@@ -1076,11 +1087,11 @@ class Layer:
     _unknown_fields: dict[str, Any]
 
     def __init__(self, raw: str | LayerDict | None = None):
-        if isinstance(raw, str):  # ruff: ignore[if-else-block-instead-of-if-exp]
-            d = yaml.safe_load(raw) or {}  # type: ignore
+        if isinstance(raw, str):
+            loaded: Mapping[str, Any] | None = yaml.safe_load(raw)
         else:
-            d = raw or {}
-        d = typing.cast('LayerDict', d)
+            loaded = raw
+        d = typing.cast('LayerDict', _without_nulls(loaded))
 
         self.summary = d.get('summary', '')
         self.description = d.get('description', '')
@@ -1232,7 +1243,7 @@ class Service:
 
     def __init__(self, name: str, raw: ServiceDict | None = None):
         self.name = name
-        dct: ServiceDict = raw or {}
+        dct = typing.cast('ServiceDict', _without_nulls(raw))
         self.summary = dct.get('summary', '')
         self.description = dct.get('description', '')
         self.startup = dct.get('startup', '')
@@ -1417,7 +1428,7 @@ class Check:
 
     def __init__(self, name: str, raw: CheckDict | None = None):
         self.name = name
-        dct: CheckDict = raw or {}
+        dct = typing.cast('CheckDict', _without_nulls(raw))
         self.override = dct.get('override', '')
         try:
             level: CheckLevel | str = CheckLevel(dct.get('level', ''))
@@ -1541,7 +1552,7 @@ class LogTarget:
 
     def __init__(self, name: str, raw: LogTargetDict | None = None):
         self.name = name
-        dct: LogTargetDict = raw or {}
+        dct = typing.cast('LogTargetDict', _without_nulls(raw))
         self.override = dct.get('override', '')
         self.type = dct.get('type', '')
         self.location = dct.get('location', '')
