@@ -51,7 +51,6 @@ jobs:
           ops_scenario_wheel="$(ls operator-wheels/ops_scenario-*.whl)"
           if [ -e "requirements.txt" ]; then
             sed -i -e "/^ops[ ><=]/d" -e "/canonical\/operator/d" -e "/#egg=ops/d" requirements.txt
-            sed -i -e "/^ops-scenario[ ><=]/d" -e "/^ops\[testing\][ ><=]/d" requirements.txt
             echo -e "\n${ops_wheel}" >> requirements.txt
             echo -e "\n${ops_scenario_wheel}" >> requirements.txt
           elif [ -e "pyproject.toml" ]; then
