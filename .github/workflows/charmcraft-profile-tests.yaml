@@ -46,7 +46,7 @@ jobs:
       - name: Update 'ops' and 'ops-scenario' dependencies in test charm to latest
         run: |
           set -xueo pipefail
-          # Get the absolute paths to the wheels
+          # Relative paths work because the charm is in the workspace root too.
           ops_wheel="$(ls operator-wheels/ops-[0-9]*.whl)"
           ops_scenario_wheel="$(ls operator-wheels/ops_scenario-*.whl)"
           if [ -e "requirements.txt" ]; then
