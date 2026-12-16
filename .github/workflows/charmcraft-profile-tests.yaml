@@ -54,7 +54,7 @@ jobs:
             echo -e "\n${ops_wheel}" >> requirements.txt
             echo -e "\n${ops_scenario_wheel}" >> requirements.txt
           elif [ -e "pyproject.toml" ]; then
-            uv remove ops[testing] --group unit --frozen
+            uv remove 'ops[testing]' --group unit --frozen
             uv remove ops --frozen
             uv add "${ops_wheel}" --raw-sources --prerelease=if-necessary-or-explicit
             uv add "${ops_scenario_wheel}" --group unit --raw-sources --prerelease=if-necessary-or-explicit
