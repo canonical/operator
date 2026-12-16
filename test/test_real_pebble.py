@@ -363,6 +363,33 @@ class TestRealPebble:
         assert 'timed out' in excinfo.value.err
         assert isinstance(excinfo.value.__cause__, OSError)
 
+    def test_exec_stdin_encode_error(self, client: pebble.Client):
+        # Regression test for canonical/operator#3062.
+        process = client.exec(['cat'], stdin=io.StringIO('héllo'), encoding='ascii')
+        with pytest.raises(UnicodeEncodeError):
+            process.wait_output()
+
+    def test_exec_stdin_read_raises(self, client: pebble.Client):
+        class Closed(io.BytesIO):
+            def read(self, size: int | None = -1) -> bytes:
+                raise ValueError('I/O operation on closed file.')
+
+        process = client.exec(['cat'], stdin=Closed(), encoding=None)
+        with pytest.raises(ValueError, match='closed file'):
+            process.wait_output()
+
+    def test_exec_stdin_error_kills_process(self, client: pebble.Client, tmp_path: pathlib.Path):
+        # The error is in the second chunk, so the command already has the first.
+        ran = tmp_path / 'ran'
+        process = client.exec(
+            ['sh', '-c', f'cat > {tmp_path / "out"}; touch {ran}'],
+            stdin=io.StringIO('x' * 20000 + 'é'),
+            encoding='ascii',
+        )
+        with pytest.raises(UnicodeEncodeError):
+            process.wait()
+        assert not ran.exists()
+
     def test_exec_working_dir(self, client: pebble.Client):
         with tempfile.TemporaryDirectory() as temp_dir:
             process = client.exec(['pwd'], working_dir=temp_dir)

@@ -1619,6 +1619,11 @@ class Secret:
             relation: The relation used to scope the life of this secret.
             unit: If specified, grant access to only this unit, rather than
                 all units in the application.
+
+        Raises:
+            RelationNotFoundError: if the relation no longer exists.
+            SecretNotFoundError: if the secret no longer exists, or if the charm
+                does not have permission to manage the secret.
         """
         self._backend.secret_grant(
             self._ensure_id(), relation.id, unit=unit.name if unit is not None else None
@@ -1634,6 +1639,11 @@ class Secret:
             relation: The relation used to scope the life of this secret.
             unit: If specified, revoke access to only this unit, rather than
                 all units in the application.
+
+        Raises:
+            RelationNotFoundError: if the relation no longer exists.
+            SecretNotFoundError: if the secret was fetched by label only, and it no
+                longer exists or the charm does not have permission to manage it.
         """
         self._backend.secret_revoke(
             self._ensure_id(), relation.id, unit=unit.name if unit is not None else None
@@ -1908,6 +1918,11 @@ class Relation:
                 # data.destination will be stored under the Juju relation key 'to'
                 relation.save(data, self.unit)
 
+        A Pydantic field that has a ``serialization_alias`` is saved with that
+        alias as the key. :meth:`load` looks for the field's ``alias``, or its
+        name if it has none, so if the data needs to be loaded back, use
+        ``alias`` rather than ``serialization_alias``.
+
         If a Pydantic model's ``model_dump`` method omits any field (e.g. if its
         value is Pydantic's ``MISSING`` sentinel) the field will be erased from
         the relation data.
@@ -1942,8 +1957,9 @@ class Relation:
         elif hasattr(obj.__class__, 'model_fields'):
             # Pydantic models:
             for name, field in obj.__class__.model_fields.items():  # type: ignore
-                # Pydantic takes care of the alias.
-                fields[field.alias or name] = field.alias or name  # type: ignore
+                # Pydantic takes care of aliasing. Use the key that model_dump(by_alias=True) uses.
+                key = field.serialization_alias or field.alias or name  # type: ignore
+                fields[key] = key
             values = obj.model_dump(mode='json', by_alias=True, exclude_defaults=False)  # type: ignore
         else:
             # If we could not otherwise determine the fields for the class,
@@ -2637,6 +2653,11 @@ class MultiPushPullError(Exception):
         return f'MultiPushPullError({self.message!r}, {len(self.errors)} errors)'
 
 
+# The error that Pebble without the "restart" action rejects it with. The
+# response carries no error kind, so the message is the only way to recognise it.
+_RESTART_UNSUPPORTED_MESSAGE = 'action "restart" is unsupported'
+
+
 class Container:
     """Represents a named container in a unit.
 
@@ -2743,6 +2764,9 @@ class Container:
         services will be started. The services start with their current
         definition in the plan and read their files again, so use this after
         pushing a configuration file that a running service reads.
+
+        Raises:
+            pebble.APIError: If any of the services are not in the plan.
         """
         if not service_names:
             raise TypeError('restart expected at least 1 argument, got 0')
@@ -2750,9 +2774,12 @@ class Container:
         try:
             self._pebble.restart_services(service_names)
         except pebble.APIError as e:
-            if e.code != 400:
+            # Pebble also returns 400 when a service name isn't in the plan, and it
+            # rejects the whole request without stopping or starting any service, so
+            # anything other than an unsupported "restart" action has to propagate.
+            if e.code != 400 or e.message != _RESTART_UNSUPPORTED_MESSAGE:
                 raise e
-            # support old Pebble instances that don't support the "restart" action
+            # Juju 2.9.15 and earlier ship a Pebble without the "restart" action.
             stop: tuple[str, ...] = tuple(
                 s.name for s in self.get_services(*service_names).values() if s.is_running()
             )
@@ -3892,6 +3919,11 @@ class _ModelBackend:
                 This relies on ``relation-get`` passing ``app``, ``unit`` and
                 ``endpoint``, and ``relation-set`` passing ``app``.
         """
+        # `secret-grant` and `secret-revoke` check their `--relation` before the
+        # secret. Only that check's "relation not found" counts for them, so a
+        # real authorisation failure from them is never taken for a gone relation.
+        if cmd in ('secret-grant', 'secret-revoke'):
+            return re.search(r'relation (\d+ )?not found', stderr) is not None
         if cmd not in (
             'relation-ids',
             'relation-list',
@@ -3945,12 +3977,17 @@ class _ModelBackend:
             f'Hook command {base_cmd!r}{leadership} failed with code {returncode}: '
             f'{stderr.strip()!r}. '
         )
-        _log_security_event(
-            _SecurityEventLevel.CRITICAL,
-            _SecurityEvent.AUTHZ_FAIL,
-            base_cmd,
-            description=description,
-        )
+        try:
+            _log_security_event(
+                _SecurityEventLevel.CRITICAL,
+                _SecurityEvent.AUTHZ_FAIL,
+                base_cmd,
+                description=description,
+            )
+        except ModelError:
+            # If the event can't be sent, there's nowhere left to report that. The caller
+            # raises the original error, which this mustn't replace.
+            pass
 
     def relation_ids(self, relation_name: str) -> list[int]:
         with self._wrap_hookcmd('relation-ids', relation_name=relation_name):
@@ -4217,7 +4254,9 @@ class _ModelBackend:
                 )
             except hookcmds.Error as e:  # ruff: ignore[try-except-in-loop]
                 _raise_if_command_missing(e)
-                self._check_for_security_event('juju-log', e.returncode, e.stderr)
+                # A juju-log failure isn't reported as a security event: the
+                # report is sent with juju-log, so it would fail the same way,
+                # and reporting that failure would recurse.
                 error = ModelError(e.stderr)
                 # Leave the message out of the note for the same reasons it
                 # isn't traced: it's arbitrary charm content that may be long
