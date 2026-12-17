@@ -2,8 +2,8 @@
 
 ## Breaking Changes
 
-* Feat: Overlay the Juju-managed keys when the charm reads a unit databag ([#2637](https://github.com/canonical/operator/pull/2637))
-* Fix: Leave departed units out of `relation.units` in `ops.testing` by @rahulsjha ([#2961](https://github.com/canonical/operator/pull/2961))
+* Overlay the Juju-managed keys when the charm reads a unit databag ([#2637](https://github.com/canonical/operator/pull/2637))
+* Leave departed units out of `relation.units` in `ops.testing` by @rahulsjha ([#2961](https://github.com/canonical/operator/pull/2961))
 
 ## Fixes
 
