@@ -360,6 +360,26 @@ def test_pebble_plan(
     assert container.services['barserv'].startup == ops.pebble.ServiceStartup.DISABLED
 
 
+def test_restart_unknown_service():
+    # Pebble rejects the whole request when one of the names isn't in the plan, so a
+    # running service is left running.
+    layer = ops.pebble.Layer({'services': {'foo': {'override': 'replace', 'command': 'sleep'}}})
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'layer1': layer},
+        service_statuses={'foo': ops.pebble.ServiceStatus.ACTIVE},
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.config_changed(), State(containers={container})) as mgr:
+        with pytest.raises(ops.pebble.APIError) as excinfo:
+            mgr.charm.unit.get_container('foo').restart('foo', 'typo')
+        assert excinfo.value.code == 400
+        state_out = mgr.run()
+    services = state_out.get_container('foo').services
+    assert services['foo'].current == ops.pebble.ServiceStatus.ACTIVE
+
+
 class AddLayerWithoutOverrideCharm(ops.CharmBase):
     def __init__(self, framework: ops.Framework):
         super().__init__(framework)
@@ -491,6 +511,80 @@ def test_exec_writer_error(stream: str, method: str, return_code: int):
         assert healthy.getvalue() == expected_healthy
 
 
+def _bytes_exec_state(return_code: int = 0) -> State:
+    return State(
+        containers={
+            Container(
+                name='foo',
+                can_connect=True,
+                execs={Exec(['foo'], stdout='café', stderr='err', return_code=return_code)},
+            )
+        }
+    )
+
+
+def test_exec_bytes_writers():
+    # With encoding=None, Pebble writes bytes to the stdout and stderr writers.
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), _bytes_exec_state()) as mgr:
+        container = mgr.charm.unit.get_container('foo')
+        stdout = io.BytesIO()
+        stderr = io.BytesIO()
+        proc = container.exec(['foo'], stdout=stdout, stderr=stderr, encoding=None)
+        proc.wait()
+        assert stdout.getvalue() == 'café'.encode()
+        assert stderr.getvalue() == b'err'
+
+
+def test_exec_bytes_wait_output():
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), _bytes_exec_state()) as mgr:
+        container = mgr.charm.unit.get_container('foo')
+        proc = container.exec(['foo'], encoding=None)
+        assert proc.stdin is not None
+        proc.stdin.write(b'input')
+        assert proc.wait_output() == ('café'.encode(), b'err')
+        assert ctx.exec_history['foo'][0].stdin == b'input'
+
+
+def test_exec_bytes_wait_output_error():
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), _bytes_exec_state(return_code=1)) as mgr:
+        container = mgr.charm.unit.get_container('foo')
+        proc = container.exec(['foo'], encoding=None)
+        with pytest.raises(ops.pebble.ExecError) as exc_info:  # type: ignore
+            proc.wait_output()
+        assert exc_info.value.stdout == 'café'.encode()  # type: ignore
+        assert exc_info.value.stderr == b'err'  # type: ignore
+
+
+def test_exec_text_writer_without_encoding():
+    # With encoding=None, Pebble writes bytes, so a text writer fails, and the
+    # error is raised from wait().
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), _bytes_exec_state()) as mgr:
+        container = mgr.charm.unit.get_container('foo')
+        proc = container.exec(['foo'], stdout=io.StringIO(), encoding=None)  # type: ignore
+        with pytest.raises(TypeError):
+            proc.wait()  # type: ignore
+
+
+@pytest.mark.parametrize(
+    ('stdin', 'encoding', 'message'),
+    [
+        ('input', None, 'encoding must be set if stdin is str'),
+        (b'input', 'utf-8', 'encoding must be None if stdin is bytes'),
+    ],
+)
+def test_exec_stdin_encoding_mismatch(stdin: str | bytes, encoding: str | None, message: str):
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), _bytes_exec_state()) as mgr:
+        container = mgr.charm.unit.get_container('foo')
+        with pytest.raises(ValueError, match=message):
+            container.exec(['foo'], stdin=stdin, encoding=encoding)  # type: ignore
+        assert ctx.exec_history.get('foo', []) == []
+
+
 def test_exec_writer_errors_preserve_first():
     # Real Pebble writes each stream in its own thread, so which error it raises when
     # both writers fail depends on timing. Failing stdout first is only what the mock does.
@@ -528,6 +622,39 @@ def test_exec_writer_errors_preserve_first():
             proc.wait()
         assert exc_info.value is first
         assert calls == ['stdout', 'stderr']
+
+
+@pytest.mark.parametrize('stdin_kind', ['encode', 'read'])
+@pytest.mark.parametrize('method', ['wait', 'wait_output'])
+def test_exec_stdin_error(stdin_kind: str, method: str):
+    class ReadRaises(io.StringIO):
+        def read(self, size: int | None = -1) -> str:
+            raise ValueError('I/O operation on closed file.')
+
+    stdin, expected, recorded = {
+        'encode': (io.StringIO('héllo'), UnicodeEncodeError, 'héllo'),
+        'read': (ReadRaises(), ValueError, None),
+    }[stdin_kind]
+    state = State(
+        containers=[Container(name='foo', can_connect=True, execs={Exec(['foo'], stdout='out')})]
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), state) as mgr:
+        container = mgr.charm.unit.get_container('foo')
+        proc = container.exec(['foo'], stdin=stdin, encoding='ascii')
+        assert ctx.exec_history['foo'][0].stdin == recorded
+        with pytest.raises(expected):
+            getattr(proc, method)()
+
+
+def test_exec_stdin_str_encode_error():
+    state = State(containers=[Container(name='foo', can_connect=True, execs={Exec(['foo'])})])
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), state) as mgr:
+        container = mgr.charm.unit.get_container('foo')
+        # The real client encodes str input in exec(), not in a thread.
+        with pytest.raises(UnicodeEncodeError):
+            container.exec(['foo'], stdin='héllo', encoding='ascii')
 
 
 def test_pebble_custom_notice():
