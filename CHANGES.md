@@ -5,16 +5,12 @@
 * Feat: Overlay the Juju-managed keys when the charm reads a unit databag ([#2637](https://github.com/canonical/operator/pull/2637))
 * Fix: Leave departed units out of `relation.units` in `ops.testing` by @rahulsjha ([#2961](https://github.com/canonical/operator/pull/2961))
 
-## Features
-
-* Run a charm's events in a persistent worker process for `ops.testing` ([#2902](https://github.com/canonical/operator/pull/2902))
-
 ## Fixes
 
 * Treat empty Pebble filters as no filter in `ops.testing` ([#2930](https://github.com/canonical/operator/pull/2930))
-* Compare the whole JujuVersion in feature gates and equality ([#2989](https://github.com/canonical/operator/pull/2989))
-* Reject invalid input between groups and huge values in parse_duration ([#2990](https://github.com/canonical/operator/pull/2990))
-* Don't create a file named :memory: for SQLiteStorage(`Path(':memory:')`) ([#2992](https://github.com/canonical/operator/pull/2992))
+* Compare the whole `JujuVersion` in feature gates and equality ([#2989](https://github.com/canonical/operator/pull/2989))
+* Reject invalid input between groups and huge values in `parse_duration` ([#2990](https://github.com/canonical/operator/pull/2990))
+* Don't create a file named `:memory:` for `SQLiteStorage(Path(':memory:'))` ([#2992](https://github.com/canonical/operator/pull/2992))
 * Validate action result keys a part at a time, and reject reserved parts in `ops.testing` ([#2939](https://github.com/canonical/operator/pull/2939))
 * Treat an empty secret config value as unset in load_config ([#2933](https://github.com/canonical/operator/pull/2933))
 * `ops.testing` notice IDs, secret revisions, relative mounts, departing unit 0, and custom event lookup ([#2856](https://github.com/canonical/operator/pull/2856))
@@ -25,10 +21,10 @@
 * Don't hang in `ExecProcess.wait()` when a writer raises or stdin isn't read by @cristiangirlea ([#3053](https://github.com/canonical/operator/pull/3053))
 * Raise `ops.testing` `exec()` writer errors from `wait()` by @Mohith1612 ([#3071](https://github.com/canonical/operator/pull/3071))
 * Log a deferred event that is dropped because its type is unknown ([#2983](https://github.com/canonical/operator/pull/2983))
-* Compare a Handle with other types without raising ([#2982](https://github.com/canonical/operator/pull/2982))
+* Compare a `Handle` with other types without raising ([#2982](https://github.com/canonical/operator/pull/2982))
 * Clean up unreferenced events whose kind contains digits ([#2984](https://github.com/canonical/operator/pull/2984))
-* Unwrap stored values added to a StoredList ([#2979](https://github.com/canonical/operator/pull/2979))
-* Skip symlinks to directories in pull_path by @abedalawieh ([#3056](https://github.com/canonical/operator/pull/3056))
+* Unwrap stored values added to a `StoredList` ([#2979](https://github.com/canonical/operator/pull/2979))
+* Skip symlinks to directories in `pull_path` by @abedalawieh ([#3056](https://github.com/canonical/operator/pull/3056))
 * A collection of ops-tracing buffering and encoding fixes ([#2848](https://github.com/canonical/operator/pull/2848))
 * Save serialization-alias fields and skip init=False fields when loading ([#2935](https://github.com/canonical/operator/pull/2935))
 * Don't recurse in PrefixedEvents and BoundStoredState `__getattr__` ([#2985](https://github.com/canonical/operator/pull/2985))
@@ -61,7 +57,7 @@
 
 ## CI
 
-* Say to approve the release PR's workflows, and who will be thanked ([#3040](https://github.com/canonical/operator/pull/3040))
+* Say how to approve the release PR's workflows, and who will be thanked ([#3040](https://github.com/canonical/operator/pull/3040))
 * Run selected example charm integration tests on PRs ([#2655](https://github.com/canonical/operator/pull/2655))
 * Use jubilant-prewire when running Kubernetes example charm integration tests ([#3079](https://github.com/canonical/operator/pull/3079))
 * Date release entries in New Zealand, and keep the first draft ([#3066](https://github.com/canonical/operator/pull/3066))
