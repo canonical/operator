@@ -1335,10 +1335,7 @@ class ServiceFailureMode(Enum):
 class ServiceBehaviour:
     """How a Pebble service behaves when the charm starts it.
 
-    Mirrors :class:`Exec`: the test declares the outcome, and Scenario does
-    not derive it from the plan. A service with no declared
-    ``ServiceBehaviour`` comes up when started, as it did before, so existing
-    tests are unaffected.
+    A service with no declared ``ServiceBehaviour`` comes up when started.
 
     For example, to simulate a service that fails to start::
 
