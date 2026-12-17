@@ -1333,7 +1333,7 @@ class ServiceFailureMode(Enum):
 
 @dataclasses.dataclass(frozen=True)
 class ServiceBehaviour:
-    """Mock data for how a Pebble service behaves when the charm starts it.
+    """How a Pebble service behaves when the charm starts it.
 
     Mirrors :class:`Exec`: the test declares the outcome, and Scenario does
     not derive it from the plan. A service with no declared
