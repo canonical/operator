@@ -552,9 +552,7 @@ _private_constructors = {
     "ops.RelationMeta",
     "ops.Secret",
     "ops.Unit",
-    "ops.pebble.ChangeError",
     "ops.pebble.ExecProcess",
-    "ops.pebble.PathError",
 }
 
 

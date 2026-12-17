@@ -99,9 +99,7 @@ This API for testing was previously called 'Scenario'.
 .. autoclass:: ops.testing.Container
 .. autoclass:: ops.testing.Context
    :special-members: __call__
-.. The empty parentheses hide the constructor, which isn't public.
-   Charm tests should get DeferredEvents from Event.deferred().
-.. autoclass:: ops.testing.DeferredEvent()
+.. autoclass:: ops.testing.DeferredEvent
 .. autoclass:: ops.testing.ErrorStatus
 .. The empty parentheses give Event an empty signature, so that the docs don't
    advertise its constructor, which isn't public.
