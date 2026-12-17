@@ -1,3 +1,73 @@
+# 3.11.0 - 18 December 2026
+
+## Breaking Changes
+
+* Feat: Overlay the Juju-managed keys when the charm reads a unit databag ([#2637](https://github.com/canonical/operator/pull/2637))
+* Fix: Leave departed units out of `relation.units` in `ops.testing` by @rahulsjha ([#2961](https://github.com/canonical/operator/pull/2961))
+
+## Features
+
+* Run a charm's events in a persistent worker process for `ops.testing` ([#2902](https://github.com/canonical/operator/pull/2902))
+
+## Fixes
+
+* Treat empty Pebble filters as no filter in `ops.testing` ([#2930](https://github.com/canonical/operator/pull/2930))
+* Compare the whole JujuVersion in feature gates and equality ([#2989](https://github.com/canonical/operator/pull/2989))
+* Reject invalid input between groups and huge values in parse_duration ([#2990](https://github.com/canonical/operator/pull/2990))
+* Don't create a file named :memory: for SQLiteStorage(`Path(':memory:')`) ([#2992](https://github.com/canonical/operator/pull/2992))
+* Validate action result keys a part at a time, and reject reserved parts in `ops.testing` ([#2939](https://github.com/canonical/operator/pull/2939))
+* Treat an empty secret config value as unset in load_config ([#2933](https://github.com/canonical/operator/pull/2933))
+* `ops.testing` notice IDs, secret revisions, relative mounts, departing unit 0, and custom event lookup ([#2856](https://github.com/canonical/operator/pull/2856))
+* Copy action results in `ops.testing` by @Mohith1612 ([#2921](https://github.com/canonical/operator/pull/2921))
+* Keep the Pebble layer fields that ops doesn't model by @rahulsjha ([#2960](https://github.com/canonical/operator/pull/2960))
+* Make the consistency checker's type rules match Juju by @rahulsjha ([#2962](https://github.com/canonical/operator/pull/2962))
+* Keep `pull()` memory use flat and its time linear by @abedalawieh ([#3055](https://github.com/canonical/operator/pull/3055))
+* Don't hang in `ExecProcess.wait()` when a writer raises or stdin isn't read by @cristiangirlea ([#3053](https://github.com/canonical/operator/pull/3053))
+* Raise `ops.testing` `exec()` writer errors from `wait()` by @Mohith1612 ([#3071](https://github.com/canonical/operator/pull/3071))
+* Log a deferred event that is dropped because its type is unknown ([#2983](https://github.com/canonical/operator/pull/2983))
+* Compare a Handle with other types without raising ([#2982](https://github.com/canonical/operator/pull/2982))
+* Clean up unreferenced events whose kind contains digits ([#2984](https://github.com/canonical/operator/pull/2984))
+* Unwrap stored values added to a StoredList ([#2979](https://github.com/canonical/operator/pull/2979))
+* Skip symlinks to directories in pull_path by @abedalawieh ([#3056](https://github.com/canonical/operator/pull/3056))
+* A collection of ops-tracing buffering and encoding fixes ([#2848](https://github.com/canonical/operator/pull/2848))
+* Save serialization-alias fields and skip init=False fields when loading ([#2935](https://github.com/canonical/operator/pull/2935))
+* Don't recurse in PrefixedEvents and BoundStoredState `__getattr__` ([#2985](https://github.com/canonical/operator/pull/2985))
+* Handle a tracing provider without otlp_http on non-leader units by @Indian-boult ([#2918](https://github.com/canonical/operator/pull/2918))
+* Don't recurse when reporting a juju-log failure as a security event ([#2988](https://github.com/canonical/operator/pull/2988))
+* Raise in `observe()` when the emitter's path can't be read back ([#2981](https://github.com/canonical/operator/pull/2981))
+* Warn when an observer's name doesn't find its method ([#2980](https://github.com/canonical/operator/pull/2980))
+* Remove the controller storage auto-detection ([#2987](https://github.com/canonical/operator/pull/2987))
+* Raise `RelationNotFoundError` from `Secret.grant()` and `revoke()` when the relation is gone by @aabolfadl ([#3045](https://github.com/canonical/operator/pull/3045))
+* Don't stop services when a `Container.restart` name isn't in the plan by @shAsh-cy ([#3023](https://github.com/canonical/operator/pull/3023))
+* Treat null values in a Pebble layer as unset ([#2874](https://github.com/canonical/operator/pull/2874))
+* Send bytes from `ops.testing` `exec()` when encoding is None by @abedalawieh ([#3080](https://github.com/canonical/operator/pull/3080))
+* Raise stdin read errors from `exec()` `wait()` instead of hanging by @cristiangirlea ([#3078](https://github.com/canonical/operator/pull/3078))
+* Make `ops.testing`'s `Secret.grant()` and `revoke()` fail the way Juju does by @aabolfadl ([#3077](https://github.com/canonical/operator/pull/3077))
+
+## Documentation
+
+* Say what replan treats as a change, and what start does to a running service by @sabira-khan ([#3013](https://github.com/canonical/operator/pull/3013))
+* Say which units can read and change an owned secret by @abedalawieh ([#3049](https://github.com/canonical/operator/pull/3049))
+* Explain when a deferred handler runs again by @abedalawieh ([#3048](https://github.com/canonical/operator/pull/3048))
+* Say which units an action runs on and when to check leadership by @abedalawieh ([#3050](https://github.com/canonical/operator/pull/3050))
+* Expand topic index on homepage ([#3090](https://github.com/canonical/operator/pull/3090))
+* Change charmcraft link in "How to manage storage" ([#3093](https://github.com/canonical/operator/pull/3093))
+
+## Tests
+
+* Check that a non-leader unit sends trace data ([#2922](https://github.com/canonical/operator/pull/2922))
+* Give test_get_services_empty_names's layer an override ([#3041](https://github.com/canonical/operator/pull/3041))
+* Compare `ops.testing`'s Pebble with real Pebble, call by call by @aabolfadl ([#3046](https://github.com/canonical/operator/pull/3046))
+
+## CI
+
+* Say to approve the release PR's workflows, and who will be thanked ([#3040](https://github.com/canonical/operator/pull/3040))
+* Run selected example charm integration tests on PRs ([#2655](https://github.com/canonical/operator/pull/2655))
+* Use jubilant-prewire when running Kubernetes example charm integration tests ([#3079](https://github.com/canonical/operator/pull/3079))
+* Date release entries in New Zealand, and keep the first draft ([#3066](https://github.com/canonical/operator/pull/3066))
+* Start Hyrum, the integration tests and the charmcraft profile tests from propose-release ([#3051](https://github.com/canonical/operator/pull/3051))
+* Install tox-uv for the Hyrum check, so that uv charms run ([#3096](https://github.com/canonical/operator/pull/3096))
+
 # 3.10.1 - 04 December 2026
 
 ## Fixes
