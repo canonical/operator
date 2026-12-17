@@ -1300,7 +1300,9 @@ class ServiceStart(Enum):
     :meth:`ops.Container.autostart` all raise :class:`ops.pebble.ChangeError`
     when asked to start this service, matching what real Pebble raises. As in
     Pebble, ``start``, ``replan`` and ``autostart`` leave a service that's
-    already running alone, so only ``restart`` fails it then."""
+    already running alone, so only ``restart`` fails it then. Scenario doesn't
+    follow ``requires`` yet: a service that requires a failing one still
+    comes up, although real Pebble would hold it."""
 
 
 class ServiceFailureMode(Enum):
@@ -1343,7 +1345,6 @@ class ServiceBehaviour:
         Container(
             'workload',
             can_connect=True,
-            layers={'base': layer},
             service_behaviours={
                 ServiceBehaviour('myapp', start=ServiceStart.FAILS),
             },

@@ -1955,9 +1955,10 @@ def test_service_fails_exec_error_names_the_command(command: str, reason: str):
         {'override': 'replace'},
         {'override': 'replace', 'command': ''},
         {'override': 'replace', 'command': ' '},
+        {'override': 'replace', 'command': '"unterminated'},
     ],
 )
-def test_service_fails_exec_error_without_a_command_names_the_service(
+def test_service_fails_exec_error_without_a_usable_command_names_the_service(
     service: ops.pebble.ServiceDict,
 ):
     layer = ops.pebble.Layer({'services': {'svc': service}})
