@@ -12,7 +12,7 @@ See first: {ref}`charm-maturity`, {ref}`publish-your-charm`
 Once your charm is ready for wide production use, your next goal should be to get it publicly listed on [Charmhub](https://charmhub.io), so that it is visible in searches. This requires a lightweight review.
 
 ```{note}
-Charmhub only shows a charm in searches if the charm has a `stable` release in its default track (for example, `latest/stable`). This is how the store works, and is separate from the listing review.
+Charmhub only shows a charm in searches if the charm has a `stable` release in its default track (for example, `latest/stable`).
 ```
 
 A listing review is **not** code review. The reviewer may be looking at some of the charm code, and may have comments on it, but the listing review is not a review of the architecture or design of the charm, and is not a line-by-line review of the charm code. Do architecture, design, and code review earlier in the charm development process.
