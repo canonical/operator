@@ -1421,8 +1421,9 @@ class ServiceBehaviour:
     :meth:`ops.Container.restart` makes a running service emit again.
 
     Only the type, key and data are taken from each declared notice. The ID,
-    timestamps and occurrence count are assigned as Pebble assigns them, so
-    starting the service twice gives one notice with two occurrences.
+    timestamps and occurrence count are assigned as Pebble assigns them.
+    Restarting the service, or starting it again after it stops, gives one
+    notice with two occurrences.
 
     For example::
 

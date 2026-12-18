@@ -3018,7 +3018,7 @@ def test_service_notice_carries_its_type_and_data():
 
 
 def test_service_notice_repeats_rather_than_duplicating():
-    """Starting a service twice gives one notice with two occurrences, as Pebble does."""
+    """Restarting a service gives one notice with two occurrences, as Pebble does."""
     # A restart, because starting a service that's already running does nothing.
     ctx, state = _notice_state(
         behaviours={ServiceBehaviour('myapp', emits=[Notice('example.com/started')])},
