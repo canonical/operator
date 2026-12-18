@@ -85,6 +85,6 @@ If there are items in the checklist that are not yet ticked, address those throu
 
 ## 4. Go live
 
-Once all items in the checklist are ticked, the review is complete, and the store team will be automatically notified that the charm should be listed publicly. This typically happens within a day or two.
+Once all items in the checklist are ticked, the review is complete, and the store team will be notified that the charm should be listed publicly. This typically happens within a day or two.
 
 As a final check, make sure the charm has a `stable` release in its default track, otherwise it won't appear in Charmhub searches.
