@@ -81,4 +81,10 @@ You should see that some of the items in the checklist are already ticked - thes
 
 Over the next few days, the reviewer will check the remaining items, and post the results as a new comment on the issue. GitHub subscribed you to the issue when you created it, so you'll receive notifications when there is new activity.
 
-If there are items in the checklist that are not yet ticked, address those through conversations with the reviewer in issue comments, and by making adjustments to the charm metadata and code. Once there are no items left to resolve, the review is complete, and the store team will be automatically notified that the charm should be listed publicly. This typically happens within a day or two.
+If there are items in the checklist that are not yet ticked, address those through conversations with the reviewer in issue comments, and by making adjustments to the charm metadata and code.
+
+## 4. Go live
+
+Once all items in the checklist are ticked, the review is complete, and the store team will be automatically notified that the charm should be listed publicly. This typically happens within a day or two.
+
+As a final check, make sure the charm has a `stable` release in its default track, otherwise it won't appear in Charmhub searches.
