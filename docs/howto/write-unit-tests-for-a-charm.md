@@ -256,10 +256,10 @@ If you created your charm with `charmcraft init`, your `tox.ini` file already ha
 tox -e unit
 ```
 
-Otherwise, run pytest with `src` on the import path:
+Otherwise, run pytest with `src` and `lib` on the import path:
 
 ```text
-PYTHONPATH=src pytest tests/unit
+PYTHONPATH=src:lib pytest tests/unit
 ```
 
 ## Examples
