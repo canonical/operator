@@ -2988,6 +2988,18 @@ def test_service_already_running_emits_only_when_restarted(
     )
 
 
+@pytest.mark.parametrize('entry_point', ['start', 'restart'])
+def test_service_named_twice_emits_once(entry_point: str):
+    """Pebble starts a service once, however many times the request names it."""
+    ctx, state = _notice_state(
+        behaviours={ServiceBehaviour('myapp', emits=[Notice('example.com/started')])},
+        entry_point=entry_point,
+        services=('myapp', 'myapp'),
+    )
+    state_out = ctx.run(ctx.on.config_changed(), state=state)
+    assert [notice.occurrences for notice in state_out.get_container('foo').notices] == [1]
+
+
 def test_service_notice_carries_its_type_and_data():
     ctx, state = _notice_state(
         behaviours={

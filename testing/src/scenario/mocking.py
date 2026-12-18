@@ -1163,7 +1163,8 @@ class _MockPebbleClient(_TestingPebbleClient):
     def _emit_service_notices(self, services: Iterable[str]) -> None:
         """Record the notices declared for each service that just started."""
         emitted = False
-        for name in services:
+        # Pebble starts a service once, however many times it's named.
+        for name in dict.fromkeys(services):
             behaviour = self._find_service_behaviour(name)
             if behaviour is None or behaviour.start is ServiceStart.FAILS:
                 # A service that never started can't have notified anything.
