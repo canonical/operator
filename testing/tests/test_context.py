@@ -377,6 +377,123 @@ def test_init_with_full_charmcraft_yaml_as_meta():
     ctx.run(ctx.on.update_status(), State())
 
 
+def test_init_with_charmcraft_yaml_extensions_as_meta():
+    charmcraft_yaml = {'name': 'flask', 'extensions': ['flask-framework']}
+    spec = Context(MyCharm, charmcraft_yaml)._charm_spec
+    # Expanded the same way as when the file is loaded from the charm root.
+    assert 'extensions' not in spec.meta
+    assert 'flask-app' in spec.meta['containers']
+    assert spec.config is not None and 'webserver-threads' in spec.config['options']
+    assert spec.actions is not None and 'rotate-secret-key' in spec.actions
+
+
+def test_init_with_charmcraft_yaml_extensions_and_local_config():
+    config = {'options': {'match': {'type': 'string', 'default': 'darcy'}}}
+    charmcraft_yaml = {'name': 'flask', 'extensions': ['flask-framework'], 'config': config}
+    spec = Context(MyCharm, charmcraft_yaml)._charm_spec
+    assert spec.config is not None
+    assert 'match' in spec.config['options']
+    assert 'webserver-threads' in spec.config['options']
+
+
+def test_init_with_charmcraft_yaml_extensions_and_explicit_config():
+    charmcraft_yaml = {'name': 'flask', 'extensions': ['flask-framework']}
+    config = {'options': {'match': {'type': 'string', 'default': 'darcy'}}}
+    with pytest.raises(ValueError, match="'flask-framework' extension provides config"):
+        Context(MyCharm, charmcraft_yaml, config=config)
+
+
+def test_init_with_charmcraft_yaml_extensions_and_explicit_actions():
+    charmcraft_yaml = {'name': 'flask', 'extensions': ['flask-framework']}
+    actions = {'do-bar': {'description': 'Do `bar`, whatever that is.'}}
+    with pytest.raises(ValueError, match="'flask-framework' extension provides actions"):
+        Context(MyCharm, charmcraft_yaml, actions=actions)
+
+
+@pytest.mark.parametrize(
+    'field,value',
+    [
+        ('assumes', ['k8s-api']),
+        ('containers', {'flask-app': {'resource': 'flask-app-image'}}),
+        ('peers', {'secret-storage': {'interface': 'secret-storage'}}),
+        (
+            'resources',
+            {'flask-app-image': {'type': 'oci-image', 'description': 'flask application image.'}},
+        ),
+    ],
+)
+def test_init_with_charmcraft_yaml_extensions_and_identical_protected_field(
+    field: str, value: Any
+):
+    # charmcraft accepts these when they're the same as the extension's.
+    charmcraft_yaml = {'name': 'flask', 'extensions': ['flask-framework'], field: value}
+    spec = Context(MyCharm, charmcraft_yaml)._charm_spec
+    assert spec.meta[field] == value
+
+
+@pytest.mark.parametrize(
+    'field,value',
+    [
+        ('assumes', ['k8s-api', 'juju >= 3.4']),
+        (
+            'containers',
+            {
+                'flask-app': {'resource': 'flask-app-image'},
+                'other': {'resource': 'other-image'},
+            },
+        ),
+        ('containers', {'other': {'resource': 'other-image'}}),
+    ],
+)
+def test_init_with_charmcraft_yaml_extensions_and_different_protected_field(
+    field: str, value: Any
+):
+    # charmcraft rejects any other value, even one that adds to the extension's.
+    charmcraft_yaml = {'name': 'flask', 'extensions': ['flask-framework'], field: value}
+    with pytest.raises(ValueError, match=rf"'{field}' in charmcraft\.yaml conflicts"):
+        Context(MyCharm, charmcraft_yaml)
+
+
+def test_init_with_charmcraft_yaml_extensions_as_a_string():
+    charmcraft_yaml = {'name': 'flask', 'extensions': 'flask-framework'}
+    with pytest.raises(ValueError, match='list of extension names, not a string'):
+        Context(MyCharm, charmcraft_yaml)
+
+
+@pytest.mark.parametrize(
+    'empty', [{'config': None}, {'actions': None}, {'config': {'options': None}}]
+)
+def test_init_with_charmcraft_yaml_extensions_and_empty_section(empty: dict[str, Any]):
+    charmcraft_yaml = {'name': 'flask', 'extensions': ['flask-framework'], **empty}
+    spec = Context(MyCharm, charmcraft_yaml)._charm_spec
+    assert spec.config is not None and 'webserver-threads' in spec.config['options']
+    assert spec.actions is not None and 'rotate-secret-key' in spec.actions
+
+
+# Giving a section both in meta and separately is reported as that, rather
+# than as a conflict with the extension.
+def test_init_with_charmcraft_yaml_extensions_and_config_in_both_places():
+    charmcraft_yaml = {'name': 'flask', 'extensions': ['flask-framework'], 'config': CONFIG}
+    with pytest.raises(ValueError, match='Cannot specify config in both'):
+        Context(MyCharm, charmcraft_yaml, config=CONFIG)
+
+
+def test_init_with_charmcraft_yaml_extensions_and_actions_in_both_places():
+    charmcraft_yaml = {'name': 'flask', 'extensions': ['flask-framework'], 'actions': ACTIONS}
+    with pytest.raises(ValueError, match='Cannot specify actions in both'):
+        Context(MyCharm, charmcraft_yaml, actions=ACTIONS)
+
+
+def test_init_with_unknown_extension_and_explicit_config():
+    charmcraft_yaml = {'name': 'foo', 'extensions': ['not-an-extension']}
+    config = {'options': {'match': {'type': 'string', 'default': 'darcy'}}}
+    with pytest.warns(UserWarning, match='Unknown charmcraft extension') as record:
+        spec = Context(MyCharm, charmcraft_yaml, config=config)._charm_spec
+    assert spec.config == config
+    # The warning points at the code that created the Context.
+    assert record[0].filename == __file__
+
+
 def test_init_with_full_charmcraft_yaml_as_meta_and_explicit_config():
     charmcraft_yaml = {'name': 'elizabeth', 'config': CONFIG, 'actions': ACTIONS}
     config = {'options': {'match': {'type': 'string', 'default': 'darcy'}}}
