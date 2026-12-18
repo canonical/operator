@@ -1,0 +1,148 @@
+# Copyright 2026 Canonical Ltd.
+# See LICENSE file for licensing details.
+
+"""Tests for release-check-results.py, which reports on the release checks.
+
+See test_update_release_versions.py for how the tests in this directory are run.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import pathlib
+import subprocess
+import types
+from typing import Any
+
+import pytest
+
+
+def load(name: str) -> types.ModuleType:
+    """Import one of this directory's scripts by file name."""
+    path = pathlib.Path(__file__).parent / f'{name}.py'
+    spec = importlib.util.spec_from_file_location(name.replace('-', '_'), path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+results = load('release-check-results')
+
+INTEGRATION, EXAMPLES, PROFILES = results.WORKFLOWS
+
+
+class Clock:
+    """A clock that only moves when something sleeps."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        """The time, in seconds."""
+        return self.now
+
+    def sleep(self, seconds: float):
+        """Move the clock on."""
+        self.now += seconds
+
+
+def run(status: str = 'completed', conclusion: str = 'success') -> dict[str, Any]:
+    """A run, as `gh run list` describes it."""
+    return {'databaseId': 1, 'status': status, 'conclusion': conclusion, 'url': 'https://run'}
+
+
+def wait(find: Any, timeout: float = 10_000) -> tuple[dict[str, Any], float]:
+    """Wait for the runs, and return them with how long that took."""
+    clock = Clock()
+    return results.wait_for_runs(find, timeout, clock=clock, sleep=clock.sleep), clock.now
+
+
+def test_finished_runs_are_not_waited_for():
+    """Runs that are done are returned straight away."""
+    runs, waited = wait(lambda _: run())
+    assert runs == dict.fromkeys(results.WORKFLOWS, run())
+    assert waited == 0
+
+
+def test_waits_for_a_run_to_finish():
+    """A run is looked up again until it has finished."""
+    looks = iter([run('queued', ''), run('in_progress', ''), run(conclusion='failure')])
+    runs, waited = wait(lambda workflow: next(looks) if workflow == INTEGRATION else run())
+    assert runs[INTEGRATION] == run(conclusion='failure')
+    assert waited == 2 * results.INTERVAL
+
+
+def test_a_missing_run_is_only_waited_for_briefly():
+    """A workflow that the branch doesn't have doesn't hold up the report."""
+    runs, waited = wait(lambda workflow: None if workflow == EXAMPLES else run())
+    assert runs[EXAMPLES] is None
+    assert waited == results.GRACE
+
+
+def test_gives_up_on_a_run_that_does_not_finish():
+    """At the timeout, an unfinished run is returned as it is."""
+    runs, waited = wait(lambda _: run('in_progress', ''), timeout=600)
+    assert runs[INTEGRATION]['status'] == 'in_progress'
+    assert waited == 600
+
+
+def test_a_failed_lookup_is_tried_again():
+    """An error from GitHub doesn't end the wait."""
+    outcomes = iter([subprocess.CalledProcessError(1, 'gh'), run()])
+
+    def find(workflow: str):
+        outcome = next(outcomes) if workflow == INTEGRATION else run()
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    runs, _ = wait(find)
+    assert runs[INTEGRATION] == run()
+
+
+def test_report():
+    """Failed jobs are grouped by step, and compared with main."""
+    comment = results.report(
+        'release-prep-3.11.0',
+        {INTEGRATION: run(conclusion='failure'), EXAMPLES: run(), PROFILES: None},
+        {
+            INTEGRATION: {
+                'b (4.1/edge)': 'Prepare',
+                'a (4.0/stable)': 'Test',
+                'a (4.1/edge)': 'Prepare',
+            }
+        },
+        {INTEGRATION: ('https://main', ['a (4.0/stable)'])},
+    )
+    assert (
+        comment
+        == """\
+**Integration and profile tests on `release-prep-3.11.0`**
+
+* [Integration tests](https://run): 3 jobs failed.
+* [Example charm integration tests](https://run): passed.
+* Charmcraft profile tests: no run on this branch.
+
+Integration tests:
+
+* Failed at `Prepare`:
+  * `a (4.1/edge)`
+  * `b (4.1/edge)`
+* Failed at `Test`:
+  * `a (4.0/stable)` (also failed in [the last scheduled run on main](https://main))
+"""
+    )
+
+
+@pytest.mark.parametrize(
+    ('outcome', 'text'),
+    [
+        (run('in_progress', ''), 'still running when this was written.'),
+        (run(conclusion='cancelled'), 'finished as `cancelled`, with no failed job to point at.'),
+    ],
+)
+def test_report_without_failed_jobs(outcome: dict[str, Any], text: str):
+    """A run can be unsuccessful without a job that failed."""
+    comment = results.report('branch', {INTEGRATION: outcome}, {INTEGRATION: {}}, {})
+    assert f'* [Integration tests](https://run): {text}\n' in comment
