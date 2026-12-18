@@ -1466,7 +1466,7 @@ class _MockPebbleClient(_TestingPebbleClient):
         if on_failure in ('ignore', 'shutdown', 'success-shutdown'):
             return on_failure
         # Pebble rejects any other on-failure action when it loads the layer.
-        raise NotImplementedError(
+        raise ValueError(
             f'on-failure: {on_failure!r} is not a valid Pebble on-failure action; '
             "Pebble accepts '' (its default, equivalent to 'restart'), 'restart', "
             "'ignore', 'shutdown' and 'success-shutdown'."
@@ -1515,7 +1515,7 @@ class _MockPebbleClient(_TestingPebbleClient):
         if on_success in ('ignore', 'shutdown', 'failure-shutdown'):
             return on_success
         # Pebble rejects any other on-success action when it loads the layer.
-        raise NotImplementedError(
+        raise ValueError(
             f'on-success: {on_success!r} is not a valid Pebble on-success action; '
             "Pebble accepts '' (its default, equivalent to 'restart'), 'restart', "
             "'ignore', 'shutdown' and 'failure-shutdown'."

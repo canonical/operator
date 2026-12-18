@@ -1736,7 +1736,7 @@ def test_service_fails_unsupported_on_failure_policy_raises():
     ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
     with ctx(ctx.on.start(), State(containers={container})) as mgr:
         workload = mgr.charm.unit.get_container('foo')
-        with pytest.raises(NotImplementedError, match='not a valid Pebble on-failure action'):
+        with pytest.raises(ValueError, match='not a valid Pebble on-failure action'):
             workload.start('svc')
 
 
@@ -2633,7 +2633,7 @@ def test_service_exits_all_entry_points_succeed(op: str):
 
 
 def test_service_exits_unsupported_on_success_policy_raises():
-    """An on-success value Pebble doesn't accept raises NotImplementedError, like FAILS."""
+    """An on-success value Pebble doesn't accept raises ValueError, like FAILS."""
     # Pebble doesn't accept success-shutdown for on-success.
     layer = _exit_layer(on_success='success-shutdown')
     container = Container(
@@ -2645,7 +2645,7 @@ def test_service_exits_unsupported_on_success_policy_raises():
     ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
     with ctx(ctx.on.start(), State(containers={container})) as mgr:
         workload = mgr.charm.unit.get_container('foo')
-        with pytest.raises(NotImplementedError, match='not a valid Pebble on-success action'):
+        with pytest.raises(ValueError, match='not a valid Pebble on-success action'):
             workload.start('svc')
 
 
