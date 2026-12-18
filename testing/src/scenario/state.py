@@ -1298,9 +1298,12 @@ class ServiceStart(Enum):
     """The service never comes up. :meth:`ops.Container.start`,
     :meth:`ops.Container.restart`, :meth:`ops.Container.replan`, and
     :meth:`ops.Container.autostart` all raise :class:`ops.pebble.ChangeError`
-    when asked to start this service, matching what real Pebble raises. As in
-    Pebble, ``start``, ``replan`` and ``autostart`` leave a service that's
-    already running alone, so only ``restart`` fails it then."""
+    when asked to start this service, matching what real Pebble raises.
+
+    ``start``, ``replan`` and ``autostart`` leave a service that's already
+    running alone, so only ``restart`` fails it then. In Pebble, a replan also
+    restarts a running service whose configuration has changed. That isn't
+    modelled, so use ``restart`` to test it."""
 
     EXITS = 'exits'
     """The service comes up, and exits some time later.
@@ -1311,9 +1314,12 @@ class ServiceStart(Enum):
     call returns, so the charm's next Pebble call in the same hook already
     sees it in the service's status, which depends on
     :attr:`ServiceBehaviour.exit_code` and the service's ``on-success`` or
-    ``on-failure`` policy. As in Pebble, ``start``, ``replan`` and
-    ``autostart`` leave a service that's already running alone, so only
-    ``restart`` makes it exit again then.
+    ``on-failure`` policy.
+
+    ``start``, ``replan`` and ``autostart`` leave a service that's already
+    running alone, so only ``restart`` makes it exit again then. In Pebble, a
+    replan also restarts a running service whose configuration has changed.
+    That isn't modelled, so use ``restart`` to test it.
 
     If that policy is a shutdown (``shutdown``, ``success-shutdown`` or
     ``failure-shutdown``), the status is
