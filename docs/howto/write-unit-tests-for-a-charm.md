@@ -5,31 +5,35 @@ See also: [](#testing)
 
 ## Set up your environment
 
-First of all, install the Ops testing framework. To do this in a virtual environment while we're developing, use `pip` or a different package manager. For example:
+First of all, install the Ops testing framework and pytest. To do this in a virtual environment while we're developing, use `pip` or a different package manager. For example:
 
 ```
-pip install ops[testing]
+pip install 'ops[testing]' pytest
 ```
 
 Or using `pyproject.toml`:
 
 ```toml
 [dependency-groups]
-test = [
+unit = [
   "ops[testing]",
+  "pytest",
 ]
 ```
 
 ## Create the charm and test files
 
-So that we have a charm to test, declare a placeholder charm type in `charm.py`:
+So that we have a charm to test, declare a placeholder charm type in `src/charm.py`:
 
 ```python
+import ops
+
+
 class MyCharm(ops.CharmBase):
     pass
 ```
 
-Then open a new `test_foo.py` file for the test code and import the [`ops.testing`](ops_testing) framework:
+Then open a new `tests/unit/test_foo.py` file for the test code and import the [`ops.testing`](ops_testing) framework:
 
 ```python
 import ops
@@ -46,7 +50,7 @@ This follows the typical test structure:
 - Act by calling `Context.run`
 - Assert expected outputs or function calls.
 
-For example, suppose that `MyCharm` uses `Container.Push` to write a YAML config file on the pebble-ready event:
+For example, suppose that `MyCharm` uses [`Container.push`](ops.Container.push) to write a YAML config file on the pebble-ready event:
 
 ```python
 def _on_pebble_ready(self, event: ops.PebbleReadyEvent):
@@ -68,7 +72,7 @@ def test_pebble_ready_writes_config_file():
     """Test that on pebble-ready, a config file is written."""
     # Arrange: setting up the inputs
     ctx = testing.Context(MyCharm)
-    container = testing.Container(name='some-container', can_connect=True)
+    container = testing.Container(name='workload', can_connect=True)
     state_in = testing.State(
         containers=[container],
         leader=True,
@@ -78,7 +82,7 @@ def test_pebble_ready_writes_config_file():
     state_out = ctx.run(ctx.on.pebble_ready(container=container), state_in)
 
     # Assert:
-    container_fs = state_out.get_container('some-container').get_filesystem(ctx)
+    container_fs = state_out.get_container('workload').get_filesystem(ctx)
     cfg_file = container_fs / 'etc' / 'config.yaml'
     config = yaml.safe_load(cfg_file.read_text())
     assert config['message'] == 'Hello, world!'
@@ -95,7 +99,10 @@ See more: [`State`](ops.testing.State), [`Context`](ops.testing.Context)
 To start with a `State` that has components based on the charm's metadata, use the `State.from_context` method. For example, with this `charmcraft.yaml` file:
 
 ```yaml
+type: charm
 name: my-charm
+summary: A charm to test.
+description: A charm to test.
 containers:
   workload:
     resource: workload-image
@@ -104,17 +111,17 @@ peers:
     interface: gossip
 ```
 
-Using `State.from_context` will automatically add in a `testing.Container` and `testing.PeerRelation`. For example:
+Using `State.from_context` will automatically add in a `testing.Container`, and a `testing.PeerRelation` unless you pass one. For example:
 
 ```python
 def test_peer_changed():
     ctx = testing.Context(MyCharm)
+    peer = testing.PeerRelation('group-chat', peers_data={1: {}})
     # We can pass in all of the arguments for `State()` as well.
-    state_in = testing.State.from_context(ctx, leader=True)
-    rel_in = state_in.get_relations('group-chat')[0]
-    state_out = ctx.run(ctx.on.relation_changed(rel), state_in)
-    rel_out = state_out.get_relation(rel.in)
-    assert rel_out.peers_data...
+    state_in = testing.State.from_context(ctx, leader=True, relations={peer})
+    state_out = ctx.run(ctx.on.relation_changed(peer, remote_unit=1), state_in)
+    rel_out = state_out.get_relation(peer.id)
+    # Check what the charm wrote, for example in rel_out.local_app_data.
 ```
 
 See more: [](ops.testing.State.from_context)
@@ -243,10 +250,16 @@ filterwarnings = [
 
 ## Run your tests
 
-Run all your tests with:
+If you created your charm with `charmcraft init`, your `tox.ini` file already has a `unit` environment. Run all your unit tests with:
 
 ```text
 tox -e unit
+```
+
+Otherwise, run pytest with `src` and `lib` on the import path:
+
+```text
+PYTHONPATH=src:lib pytest tests/unit
 ```
 
 ## Examples
