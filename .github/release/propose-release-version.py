@@ -186,6 +186,10 @@ def main() -> None:
         '--github-logins',
         '--date',
         today.isoformat(),
+        # What ops exports, from an earlier step, so that the names in it get
+        # backticks. The file is empty if that step failed.
+        '--public-api',
+        str(runner_temp / 'public-api.txt'),
         *extra,
         input=log,
     )
