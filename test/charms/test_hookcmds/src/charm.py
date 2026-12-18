@@ -23,14 +23,18 @@ hookcmds wrapper functions.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import pathlib
 import time
 import warnings
+from collections.abc import Callable
 from typing import Any
 
 import ops
 import ops.hookcmds as hookcmds
+
+logger = logging.getLogger(__name__)
 
 _REBOOT_MARKER = (
     pathlib.Path(os.environ.get('JUJU_CHARM_DIR', '.')) / '.test-hookcmds.reboot-triggered'
@@ -38,8 +42,11 @@ _REBOOT_MARKER = (
 
 
 class TestHookcmdsCharm(ops.CharmBase):
+    _stored = ops.StoredState()
+
     def __init__(self, framework: ops.Framework):
         super().__init__(framework)
+        self._stored.set_default(relation_hooks='[]')
         framework.observe(self.on.start, self._on_start)
         framework.observe(self.on['get-status'].action, self._on_get_status)
         framework.observe(self.on['set-and-check-status'].action, self._on_set_and_check_status)
@@ -74,6 +81,12 @@ class TestHookcmdsCharm(ops.CharmBase):
             self.on['test-ports-endpoint-scoped'].action,
             self._on_test_ports_endpoint_scoped,
         )
+        for endpoint in ('peer', 'anycharm'):
+            framework.observe(self.on[endpoint].relation_departed, self._on_relation_gone)
+            framework.observe(self.on[endpoint].relation_broken, self._on_relation_gone)
+        framework.observe(self.on['get-relation-hooks'].action, self._on_get_relation_hooks)
+        framework.observe(self.on['add-app-secrets'].action, self._on_add_app_secrets)
+        framework.observe(self.on['set-reserved-results'].action, self._on_set_reserved_results)
 
     # Lifecycle
 
@@ -504,6 +517,63 @@ class TestHookcmdsCharm(ops.CharmBase):
             'endpoint-matches': str(endpoint_matches).lower(),
             'closed-after': str(not still_open).lower(),
         })
+
+    # Behaviour that is also checked against ops.testing. These handlers use the
+    # Ops API rather than hookcmds directly, so that they also run under
+    # ops.testing, which stands in for the hook commands below that API.
+
+    def _on_relation_gone(self, event: ops.RelationDepartedEvent | ops.RelationBrokenEvent):
+        """Record which units the relation lists while a unit or the relation goes away."""
+        departed = isinstance(event, ops.RelationDepartedEvent)
+        record: dict[str, Any] = {
+            'hook': f'{event.relation.name}-relation-{"departed" if departed else "broken"}',
+            'units': sorted(unit.name for unit in event.relation.units),
+        }
+        if departed and event.departing_unit is not None:
+            record['departing-unit'] = event.departing_unit.name
+        hooks = json.loads(self._stored.relation_hooks)
+        self._stored.relation_hooks = json.dumps([*hooks, record])
+
+    def _on_get_relation_hooks(self, event: ops.ActionEvent):
+        """Return what the relation-departed and relation-broken hooks have recorded."""
+        event.set_results({'hooks': self._stored.relation_hooks})
+
+    def _on_add_app_secrets(self, event: ops.ActionEvent):
+        """Add two application secrets with the same label, and report how each attempt went."""
+        results: dict[str, str] = {}
+        secrets: list[ops.Secret] = []
+        for attempt in ('first', 'same-label'):
+            outcome = _attempt(self.app.add_secret, {'attempt': attempt}, label='hookcmds-label')
+            if isinstance(outcome, ops.Secret):
+                secrets.append(outcome)
+                results[attempt] = 'added'
+            else:
+                results[attempt] = type(outcome).__name__
+        for secret in secrets:
+            _attempt(secret.remove_all_revisions)
+        event.set_results(results)
+
+    def _on_set_reserved_results(self, event: ops.ActionEvent):
+        """Set results under the keys that Juju reserves, and report how each attempt went."""
+        results: dict[str, str] = {}
+        for key in ('stdout', 'stdout-encoding', 'stderr', 'stderr-encoding'):
+            attempts = {
+                f'set-{key}': {key: 'value'},
+                f'set-nested-{key}': {'nested': {key: 'value'}},
+            }
+            for name, attempt in attempts.items():
+                outcome = _attempt(event.set_results, attempt)
+                results[name] = 'set' if outcome is None else type(outcome).__name__
+        event.set_results(results)
+
+
+def _attempt(call: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    """Make a call that Juju may refuse, and return its result, or the error if it was refused."""
+    try:
+        return call(*args, **kwargs)
+    except ops.ModelError as e:
+        logger.info('Refused: %s', e)
+        return e
 
 
 if __name__ == '__main__':
