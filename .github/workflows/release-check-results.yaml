@@ -1,0 +1,62 @@
+---
+name: Release check results
+
+# Waits for the integration tests and charmcraft profile tests that
+# propose-release starts on the release branch, and comments on the release pull
+# request with which jobs failed. propose-release starts this too. Run it by hand
+# after re-running failed jobs, to get a new comment with the new results.
+#
+# Hyrum isn't included: it comments on the pull request itself.
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: The release branch, such as release-prep-3.11.0.
+        required: true
+        type: string
+      pr:
+        description: >-
+          The pull request to comment on. Leave it empty for the run summary
+          only.
+        required: false
+        type: string
+
+permissions: {}
+
+jobs:
+  report:
+    name: Wait for the checks and report
+    runs-on: ubuntu-latest
+    # The script gives up waiting after five hours and reports what it has.
+    timeout-minutes: 330
+    permissions:
+      contents: read
+      actions: read  # To read the runs and their jobs.
+      pull-requests: write  # To comment on the release pull request.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          sparse-checkout: /.github/release/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Wait for the runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ inputs.branch }}
+        run: |
+          set -euo pipefail
+          # A run isn't listed straight after it's started. Without this, a
+          # release that's proposed again could pick up the last attempt's runs.
+          sleep 30
+          python3 .github/release/release-check-results.py --repo "$GITHUB_REPOSITORY" \
+            --branch "$BRANCH" --output "$RUNNER_TEMP/comment.md"
+          cat "$RUNNER_TEMP/comment.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Comment on the pull request
+        if: ${{ inputs.pr != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+        run: gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/comment.md"
