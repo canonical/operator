@@ -774,6 +774,16 @@ checks:
         # Reordered sections.
         assert plan4 == plan7
 
+    def test_null_sections(self):
+        plan = pebble.Plan("""
+services:
+checks:
+log-targets:
+""")
+        assert plan.services == {}
+        assert plan.checks == {}
+        assert plan.log_targets == {}
+
 
 class TestLayer:
     def _assert_empty(self, layer: pebble.Layer):
@@ -834,6 +844,92 @@ class TestLayer:
         assert s.log_targets['baz'].labels == {'key': 'value $VAR'}
 
         assert s.to_dict() == d
+
+    def test_null_sections(self):
+        s = pebble.Layer("""
+summary:
+description:
+services:
+checks:
+log-targets:
+""")
+        self._assert_empty(s)
+
+    @pytest.mark.parametrize(
+        'yaml',
+        [
+            pytest.param('services:\n  svc:\n', id='service'),
+            pytest.param('services:\n  svc:\n    environment:\n', id='service-environment'),
+            pytest.param('services:\n  svc:\n    after:\n', id='service-after'),
+            pytest.param('services:\n  svc:\n    on-check-failure:\n', id='service-on-check'),
+            pytest.param('checks:\n  chk:\n    startup:\n', id='check-startup'),
+            pytest.param('checks:\n  chk:\n    level:\n', id='check-level'),
+            pytest.param('log-targets:\n  t:\n    services:\n', id='log-target-services'),
+        ],
+    )
+    def test_null_fields(self, yaml: str):
+        layer = pebble.Layer(yaml)
+        for section in (layer.services, layer.checks, layer.log_targets):
+            for item in section.values():
+                assert item.to_dict() == {}
+        for check in layer.checks.values():
+            assert check.level == pebble.CheckLevel.UNSET
+            assert check.startup == pebble.CheckStartup.UNSET
+
+    def test_nested_null_values(self):
+        # Only top-level nulls are dropped. A null inside a value is kept as
+        # given, so that to_dict returns what the charm passed in.
+        layer = pebble.Layer("""
+services:
+  svc:
+    environment:
+      FOO:
+    on-check-failure:
+      chk:
+checks:
+  chk:
+    http:
+      url:
+      headers:
+        X-Foo:
+  tcp:
+    tcp:
+      port: 8080
+      host:
+  ex:
+    exec:
+      command: echo hi
+      environment:
+        FOO:
+      user-id:
+log-targets:
+  t:
+    labels:
+      k:
+""")
+        svc = layer.services['svc']
+        assert svc.environment == {'FOO': None}
+        assert svc.on_check_failure == {'chk': None}
+        assert layer.checks['chk'].http == {'url': None, 'headers': {'X-Foo': None}}
+        assert layer.checks['tcp'].tcp == {'port': 8080, 'host': None}
+        assert layer.checks['ex'].exec == {
+            'command': 'echo hi',
+            'environment': {'FOO': None},
+            'user-id': None,
+        }
+        assert layer.log_targets['t'].labels == {'k': None}
+
+    def test_nested_null_values_from_dict(self):
+        d: pebble.LayerDict = {
+            'services': {
+                'svc': {
+                    'override': 'replace',
+                    'command': 'echo hi',
+                    'environment': {'PASSWORD': None},  # type: ignore
+                },
+            },
+        }
+        assert pebble.Layer(d).to_dict() == d
 
     def test_yaml(self):
         s = pebble.Layer('')
@@ -4966,6 +5062,126 @@ class TestExec:
         threading.Thread.join(thread, timeout=5)
         assert not thread.is_alive()
 
+    @pytest.mark.parametrize('stdin_kind', ['encode', 'encode_file', 'read', 'read_os', 'select'])
+    @pytest.mark.parametrize('method', ['wait', 'wait_output'])
+    def test_wait_stdin_raises(
+        self,
+        client: MockClient,
+        monkeypatch: pytest.MonkeyPatch,
+        stdin_kind: str,
+        method: str,
+    ):
+        """An error from reading stdin is raised by wait(), and the input is still ended.
+
+        Without the end of the input, a command that reads all of it never
+        finishes (canonical/operator#3062).
+        """
+        thread_errors: list[threading.ExceptHookArgs] = []
+        monkeypatch.setattr(threading, 'excepthook', thread_errors.append)
+        # The exit code of a process killed with SIGKILL.
+        stdio, stderr, control = self.add_responses(client, '123', 137)
+        stdio.receives.append('{"command":"end"}')
+        stderr.receives.append('{"command":"end"}')
+
+        class ReadRaises(io.BytesIO):
+            def __init__(self, error: Exception):
+                super().__init__()
+                self.error = error
+
+            def read(self, size: int | None = -1) -> bytes:
+                raise self.error
+
+        class ClosedAfterExec(io.BytesIO):
+            # The file has a descriptor when exec() checks for one, and is
+            # closed by the time the stdin thread selects on it.
+            def __init__(self, fd: int):
+                super().__init__()
+                self.fds = [fd]
+
+            def fileno(self) -> int:
+                if self.fds:
+                    return self.fds.pop()
+                raise ValueError('I/O operation on closed file.')
+
+        with tempfile.TemporaryFile('w+', encoding='utf-8') as f:
+            f.write('héllo')
+            f.seek(0)
+            stdin, encoding, expected = {
+                'encode': (io.StringIO('héllo'), 'ascii', UnicodeEncodeError),
+                'encode_file': (f, 'ascii', UnicodeEncodeError),
+                'read': (ReadRaises(ValueError('closed file')), None, ValueError),
+                'read_os': (ReadRaises(OSError(5, 'Input/output error')), None, OSError),
+                'select': (ClosedAfterExec(f.fileno()), None, ValueError),
+            }[stdin_kind]
+            process = client.exec(
+                ['cat'], stdin=typing.cast('typing.Any', stdin), encoding=encoding
+            )
+            with pytest.raises(expected):
+                getattr(process, method)()
+
+        assert control.sends == [('TXT', '{"command": "signal", "signal": {"name": "SIGKILL"}}')]
+        assert stdio.sends[-1] == ('TXT', '{"command":"end"}')
+        assert thread_errors == []
+
+    def test_wait_stdin_error_after_exit(
+        self, client: MockClient, monkeypatch: pytest.MonkeyPatch
+    ):
+        """An error from input that a process which finished by itself never read isn't raised."""
+        thread_errors: list[threading.ExceptHookArgs] = []
+        monkeypatch.setattr(threading, 'excepthook', thread_errors.append)
+        # The process exits normally, so the kill sent after the error came too late.
+        stdio, stderr, control = self.add_responses(client, '123', 0)
+        stdio.receives.append('{"command":"end"}')
+        stderr.receives.append('{"command":"end"}')
+
+        process = client.exec(['head', '-c', '10'], stdin=io.StringIO('é'), encoding='ascii')
+        process.wait()
+
+        assert control.sends == [('TXT', '{"command": "signal", "signal": {"name": "SIGKILL"}}')]
+        assert stdio.sends[-1] == ('TXT', '{"command":"end"}')
+        assert thread_errors == []
+
+    def test_wait_stdin_error_change_err(self, client: MockClient):
+        self.add_responses(client, '123', -1, change_err='timed out')
+
+        process = client.exec(['cat'], stdin=io.StringIO('é'), encoding='ascii')
+        with pytest.raises(pebble.ChangeError) as excinfo:
+            process.wait()
+        assert isinstance(excinfo.value.__cause__, UnicodeEncodeError)
+
+    def test_wait_stdin_error_ends_input_after_finish(
+        self, client: MockClient, monkeypatch: pytest.MonkeyPatch
+    ):
+        """After a stdin error, the input is only ended once the killed process has finished."""
+        stdio, _, control = self.add_responses(client, '123', 137)
+        events: list[str] = []
+        killed = threading.Event()
+
+        def kill(msg: str):
+            events.append('kill')
+            killed.set()
+
+        def end(msg: str):
+            events.append('end')
+
+        wait_change = client.wait_change
+
+        def record_wait_change(*args: typing.Any, **kwargs: typing.Any) -> pebble.Change:
+            change = wait_change(*args, **kwargs)
+            events.append('finished')
+            return change
+
+        monkeypatch.setattr(pebble, '_END_AFTER_KILL_TIMEOUT', 30)
+        monkeypatch.setattr(control, 'send', kill)
+        monkeypatch.setattr(stdio, 'send', end)
+        monkeypatch.setattr(client, 'wait_change', record_wait_change)
+
+        process = client.exec(['cat'], stdin=io.StringIO('é'), encoding='ascii')
+        assert killed.wait(5)
+        with pytest.raises(UnicodeEncodeError):
+            process.wait()
+        assert events == ['kill', 'finished', 'end']
+
     @pytest.mark.parametrize('stdin_kind', ['bytes', 'file'])
     @pytest.mark.parametrize('method', ['wait', 'wait_output'])
     def test_wait_stdin_not_read(
@@ -5106,6 +5322,16 @@ class TestExec:
             typing.cast('pebble._WebSocket', ws),
             'utf-8',
         )  # Must return cleanly rather than raise.
+
+    def test_reader_to_websocket_raises_without_errors_list(self):
+        ws = MockWebsocket()
+        reader = io.StringIO('héllo')
+        with pytest.raises(UnicodeEncodeError):
+            pebble._reader_to_websocket(
+                typing.cast('pebble._WebsocketReader', reader),
+                typing.cast('pebble._WebSocket', ws),
+                'ascii',
+            )
 
 
 class TestIdentity:
