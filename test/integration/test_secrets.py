@@ -180,6 +180,24 @@ def test_set_secret(
         assert secret.rotation == rotation_values[counts['rotate']]
 
 
+@pytest.mark.parametrize('read', ['peek', 'refresh'])
+@pytest.mark.parametrize('fail', [False, True])
+def test_relabel_then_read(
+    juju: jubilant.Juju, fresh_secret: str, leader: str, read: str, fail: bool
+):
+    params = {'secretlabel': 'thelabel', 'newlabel': 'newlabel', 'read': read, 'fail': fail}
+    if fail:
+        with pytest.raises(jubilant.TaskError) as exc_info:
+            juju.run(leader, 'relabel-and-read', params=params)
+        assert 'failing the hook after the relabel' in exc_info.value.task.stderr
+    else:
+        juju.run(leader, 'relabel-and-read', params=params)
+
+    secret = juju.show_secret(fresh_secret)
+    # The new label is committed with the rest of the hook, or not at all.
+    assert secret.label == ('thelabel' if fail else 'newlabel')
+
+
 @pytest.fixture
 def cleanup(juju: jubilant.Juju, leader: str) -> None:
     """Remove all secrets from the test app."""
