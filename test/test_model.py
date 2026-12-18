@@ -5073,6 +5073,27 @@ class TestSecretClass:
             ['secret-get', '--format=json', secret_uri, '--refresh'],
         ]
 
+    def test_set_info_label_twice_not_sent_on_later_reads(
+        self, model: ops.Model, fake_script: FakeScript
+    ):
+        fake_script.write('secret-set', """exit 0""")
+        fake_script.write('secret-get', """echo '{"foo": "bar"}'""")
+
+        secret = self.make_secret(model, id='x', label='old-label')
+        secret.set_info(label='label-1')
+        secret.set_info(label='label-2')
+        assert secret.label == 'label-2'
+        secret.peek_content()
+        secret.get_content(refresh=True)
+
+        secret_uri = f'secret://{model._backend.model_uuid}/x'
+        assert fake_script.calls(clear=True) == [
+            ['secret-set', '--label', 'label-1', secret_uri],
+            ['secret-set', '--label', 'label-2', secret_uri],
+            ['secret-get', '--format=json', secret_uri, '--peek'],
+            ['secret-get', '--format=json', secret_uri, '--refresh'],
+        ]
+
     def test_set_info_label_not_sent_on_later_reads_pre36(
         self, model_pre36: ops.Model, fake_script: FakeScript
     ):

@@ -467,12 +467,14 @@ def test_update_metadata():
 
 
 @pytest.mark.parametrize('read', ('peek', 'refresh'))
-def test_set_info_label_kept_after_read_in_same_hook(read: str):
+@pytest.mark.parametrize('labels', (('new-label',), ('label-1', 'new-label')))
+def test_set_info_label_kept_after_read_in_same_hook(read: str, labels: tuple[str, ...]):
     secret = Secret({'a': 'b'}, owner='unit', label='old-label')
     ctx = Context(Charm, meta={'name': 'local'})
     with ctx(ctx.on.update_status(), State(secrets={secret})) as mgr:
         secret_obj = mgr.charm.model.get_secret(id=secret.id, label='old-label')
-        secret_obj.set_info(label='new-label')
+        for label in labels:
+            secret_obj.set_info(label=label)
         if read == 'peek':
             secret_obj.peek_content()
         else:
