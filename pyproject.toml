@@ -43,6 +43,7 @@ lint = [
     "ops[testing,tracing]",
     "pyright~=1.1",
     "typing_extensions~=4.2",
+    {include-group = "pyrefly"},
 ]
 # The mypy, pyrefly, and ty groups are used to type check example charms in CI.
 mypy = [
