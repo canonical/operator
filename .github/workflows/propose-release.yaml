@@ -82,6 +82,21 @@ jobs:
         with:
           enable-cache: false
 
+      # What ops, ops.pebble, ops.testing and ops.hookcmds export at this
+      # release. The changelog puts these names in backticks, and the model that
+      # drafts the notes treats them as fact: a commit message often names
+      # a class by the module it was written in rather than where a charm
+      # imports it from. Like the notes, this never blocks the release: if it
+      # fails, the file is empty and the model goes without.
+      - name: List the public API
+        run: |
+          set -uo pipefail
+          if ! uv run --frozen --no-dev --extra testing \
+            python release-tools/.github/release/public-api.py > "$RUNNER_TEMP/public-api.txt"; then
+            echo "::warning::Couldn't list the public API, so the changelog and the notes are written without it."
+            : > "$RUNNER_TEMP/public-api.txt"
+          fi
+
       - name: Work out the version and write the changelog entry
         id: propose
         env:
@@ -106,20 +121,6 @@ jobs:
           python3 release-tools/.github/release/update-release-versions.py --version "$VERSION" --date "$DATE"
           uv lock
           git --no-pager diff --stat
-
-      # What ops, ops.pebble, ops.testing and ops.hookcmds export at this
-      # release, which the model treats as fact: a commit message often names
-      # a class by the module it was written in rather than where a charm
-      # imports it from. Like the notes, this never blocks the release: if it
-      # fails, the file is empty and the model goes without.
-      - name: List the public API
-        run: |
-          set -uo pipefail
-          if ! uv run --frozen --no-dev --extra testing \
-            python release-tools/.github/release/public-api.py > "$RUNNER_TEMP/public-api.txt"; then
-            echo "::warning::Couldn't list the public API, so the notes are drafted without it."
-            : > "$RUNNER_TEMP/public-api.txt"
-          fi
 
       # The exemplars in .github/release/release-note-exemplars.md are chosen
       # for how they read rather than for being the most recent: 2.23.4 for a
