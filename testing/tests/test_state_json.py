@@ -88,6 +88,19 @@ NON_TRIVIAL = testing.State(
                 )
             },
             execs={testing.Exec(['ls', '-l'], return_code=1, stdout='out', stderr='err')},
+            service_behaviours={
+                testing.ServiceBehaviour(
+                    'web',
+                    start=testing.ServiceStart.FAILS,
+                    failure_mode=testing.ServiceFailureMode.EXEC_ERROR,
+                ),
+                testing.ServiceBehaviour(
+                    'worker',
+                    start=testing.ServiceStart.EXITS,
+                    exit_code=0,
+                    emits=[testing.Notice('example.com/started', last_data={'version': '2'})],
+                ),
+            },
         )
     },
     secrets={
