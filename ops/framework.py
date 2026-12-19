@@ -1278,7 +1278,7 @@ class BoundStoredState:
         not checked. Other values are checked in the same way as when the
         stored state is saved, so a value must contain only simple types, such
         as None, numbers, strings, bytes, and lists, tuples, sets and dicts of
-        these. Unlike attribute assignment, this accepts tuples and frozensets.
+        these. Unlike attribute assignment, this accepts tuples.
 
         Raises:
             AttributeError: if a key that is not already set is ``on``, which is
