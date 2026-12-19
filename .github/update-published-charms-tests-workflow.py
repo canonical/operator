@@ -45,14 +45,13 @@ URL_BASE = 'https://api.charmhub.io/v2/charms/info'
 WORKFLOW = pathlib.Path(__file__).parent / 'workflows' / 'published-charms-tests.yaml'
 
 SKIP = {
-    # Handled by db-charm-tests.yaml
+    # Handled by charm-tests.yaml, or by hyrum.yaml's larger list.
     'postgresql-operator',
     'postgresql-k8s-operator',
     'mysql-operators',
-    # Handled by hello-charm-tests.yaml
     'hello-kubecon',  # Not in the canonical org anyway (jnsgruk).
     'hello-juju-charm',  # Not in the canonical org anyway (juju).
-    # Handled by observability-charms-tests.yaml
+    # Handled by charm-tests.yaml, or by hyrum.yaml's larger list.
     'alertmanager-k8s-operator',
     'prometheus-k8s-operator',
     'grafana-k8s-operator',

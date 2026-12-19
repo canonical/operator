@@ -20,11 +20,7 @@ jobs:
 
       - uses: $/.github/actions/update-charm-pins
         with:
-          # Whitespace (null) separated string, as workflow inputs are always plain values
-          workflows: |-
-            .github/workflows/db-charm-tests.yaml
-            .github/workflows/hello-charm-tests.yaml
-            .github/workflows/observability-charm-tests.yaml
+          charm-list: .github/hyrum/charms.csv
           gh-pat: ${{ secrets.UPDATE_CHARM_PINS_ACCESS_TOKEN }}
 
       - run: |

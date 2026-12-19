@@ -1,0 +1,7 @@
+Team,Repository,Branch (if not the default),Commit,Committed,Charms,Targets
+Observability,https://github.com/canonical/grafana-k8s-operator,,d3f77116834054b72df7f7f03bf21c602be69f9c,2026-12-16T11:56:18Z,.,unit static
+BootStack,https://github.com/canonical/hardware-observer-operator,,ebe49cab59a1b1fed7835840c55a4232b32b4e6f,2026-09-16T01:38:40Z,.,unit
+Identity,https://github.com/canonical/kratos-operator,,44e67d207dafc0717317e47a5c0a498a915bf98d,2026-12-18T03:11:00Z,.,unit
+Data,https://github.com/canonical/postgresql-operators,,473f9f2e6b1dcfd19c345d374836433865e5ca73,2026-12-18T08:23:13Z,kubernetes machines common,unit
+IS,https://github.com/canonical/synapse-operator,,de2238834e99d22c9a219f54633f7183aef35ec7,2026-12-18T23:33:22Z,.,unit
+Data,https://github.com/canonical/valkey-operator,,074e64bedd7ed7de76b3ceb3ac000965b25761d8,2026-12-08T07:48:41Z,.,unit static

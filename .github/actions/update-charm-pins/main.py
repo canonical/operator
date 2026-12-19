@@ -2,15 +2,14 @@
 
 """Updates pinned versions of charms in tests."""
 
+import csv
 import logging
 import os
 import sys
 
 from httpx import Client
-from ruamel.yaml import YAML
 
-yaml = YAML(typ='rt')
-yaml.indent(mapping=2, sequence=4, offset=2)
+logger = logging.getLogger(__name__)
 
 github = Client(
     base_url='https://api.github.com/repos',
@@ -21,37 +20,30 @@ github = Client(
 )
 
 
-def update_charm_pins(workflow):
-    """Update pinned versions of charms in the given GitHub Actions workflow."""
-    with open(workflow) as file:
-        doc = yaml.load(file)
+def update_charm_pins(charm_list):
+    """Pin each charm in the CSV to the latest commit of its branch."""
+    with open(charm_list, newline='') as file:
+        reader = csv.DictReader(file)
+        columns = reader.fieldnames
+        rows = list(reader)
 
-    # Find the job parameterised with charm repos (skips helper jobs like build-wheels).
-    job_name = next(
-        name
-        for name, job in doc['jobs'].items()
-        if 'charm-repo' in (job.get('strategy', {}).get('matrix', {}).get('include', [{}])[0])
-    )
+    for row in rows:
+        charm_repo = '/'.join(row['Repository'].rstrip('/').split('/')[-2:])
+        # Without a branch, this is the repository's default branch.
+        branch = row['Branch (if not the default)']
+        params = {'per_page': 1} | ({'sha': branch} if branch else {})
+        response = github.get(f'{charm_repo}/commits', params=params, follow_redirects=True)
+        commit = response.raise_for_status().json()[0]
+        logger.info('%s: %s -> %s', charm_repo, row['Commit'], commit['sha'])
+        row['Commit'] = commit['sha']
+        row['Committed'] = commit['commit']['committer']['date']
 
-    for idx, item in enumerate(doc['jobs'][job_name]['strategy']['matrix']['include']):
-        charm_repo = item['charm-repo']
-        commit = github.get(f'{charm_repo}/commits').raise_for_status().json()[0]
-        data = github.get(f'{charm_repo}/tags').raise_for_status().json()
-        comment = ' '.join(
-            [tag['name'] for tag in data if tag['commit']['sha'] == commit['sha']]
-            + [commit['commit']['committer']['date']]
-        )
-
-        # A YAML node, as opposed to a plain value, can be updated in place to tweak comments
-        node = doc.mlget(['jobs', job_name, 'strategy', 'matrix', 'include', idx], list_ok=True)
-        node['commit'] = commit['sha']
-        node.yaml_add_eol_comment(comment, key='commit')
-
-    with open(workflow, 'w') as file:
-        yaml.dump(doc, file)
+    with open(charm_list, 'w', newline='') as file:
+        writer = csv.DictWriter(file, fieldnames=columns, lineterminator='\n')
+        writer.writeheader()
+        writer.writerows(rows)
 
 
 if __name__ == '__main__':
     logging.basicConfig(level='INFO')
-    for workflow in ' '.join(sys.argv[1:]).split():
-        update_charm_pins(workflow)
+    update_charm_pins(sys.argv[1])

@@ -213,6 +213,10 @@ ignore = [
 exclude = ["tracing/ops_tracing/vendor/*"]
 
 [tool.ruff.lint.per-file-ignores]
+".github/hyrum/test_*.py" = [
+    # All documentation linting.
+    "D",
+]
 "test/*" = [
     # All documentation linting.
     "D",
@@ -283,7 +287,7 @@ builtins-ignorelist = ["id", "min", "map", "range", "type", "TimeoutError", "Con
 # Whole trees rather than a list of directories, so that a new package or test
 # charm is checked from the day it's added. What isn't checked yet is listed
 # explicitly below instead.
-include = [".github/release", "ops", "test", "testing"]
+include = [".github/hyrum", ".github/release", "ops", "test", "testing"]
 exclude = [
     "tracing/*",
     # Legacy, and not yet clean.
