@@ -1409,7 +1409,7 @@ def _check_storable(key: str, value: Any) -> None:
         marshal.dumps(value)
     except ValueError as e:
         raise AttributeError(
-            f'attribute {key!r} cannot be stored, it must contain only simple types: {value!r}'
+            f'attribute {key!r} cannot be stored, it must contain only simple types'
         ) from e
 
 
