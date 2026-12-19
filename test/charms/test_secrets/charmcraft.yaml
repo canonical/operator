@@ -34,3 +34,17 @@ actions:
             flow:
                 type: string
                 description: data or metadata fields to set, in order
+    relabel-and-read:
+        params:
+            secretlabel:
+                type: string
+                description: label of the secret to relabel
+            newlabel:
+                type: string
+                description: the new label
+            read:
+                type: string
+                description: how to read the secret after the relabel, peek or refresh
+            fail:
+                type: boolean
+                description: raise after the read, so the hook fails

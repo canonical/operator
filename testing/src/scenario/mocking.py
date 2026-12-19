@@ -1093,6 +1093,7 @@ class _MockPebbleClient(_TestingPebbleClient):
                 self._changes[check.change_id] = change
 
     def get_plan(self) -> pebble.Plan:
+        self._check_connection()
         return self._container.plan
 
     def _notify(
@@ -1481,6 +1482,7 @@ class _MockPebbleClient(_TestingPebbleClient):
         if isinstance(stdin, bytes) and encoding is not None:
             raise ValueError('encoding must be None if stdin is bytes')
 
+        self._check_connection()
         handler = self._find_exec_handler(command)
         if not handler:
             raise ExecError(

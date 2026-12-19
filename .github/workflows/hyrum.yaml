@@ -91,7 +91,10 @@ jobs:
       - name: Install hyrum, tox and poetry
         run: |
           uv tool install "$HYRUM"
-          uv tool install tox
+          # Many charms set a tox-uv runner in tox.ini without listing tox-uv
+          # in `requires`. Without the plugin, tox exits as if the environment
+          # didn't exist, and hyrum reports the charm as having no unit tests.
+          uv tool install tox --with tox-uv
           uv tool install poetry
 
       - name: Clone the charms
