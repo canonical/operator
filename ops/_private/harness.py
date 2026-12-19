@@ -3846,7 +3846,8 @@ class _TestingPebbleClient:
         name_tuple = tuple(names)
         if not name_tuple:
             raise self._api_error(400, f'must specify checks for {action} action')
-        missing = [name for name in name_tuple if name not in self._check_infos]
+        plan_checks = self.get_plan().checks
+        missing = [name for name in name_tuple if name not in plan_checks]
         if missing:
             missing_names = ', '.join(sorted(missing))
             raise self._api_error(
@@ -3857,8 +3858,9 @@ class _TestingPebbleClient:
     def start_checks(self, names: Iterable[str]) -> list[str]:
         started: list[str] = []
         for name in self._validate_check_names('start', names):
-            info = self._check_infos[name]
-            if not info.change_id:
+            info = self._check_infos.get(name)
+            # Like Pebble, skip a check that's in the plan but has no check info yet.
+            if info is not None and not info.change_id:
                 self._new_perform_check(info)
                 started.append(name)
         return sorted(started)
@@ -3866,8 +3868,9 @@ class _TestingPebbleClient:
     def stop_checks(self, names: Iterable[str]) -> list[str]:
         stopped: list[str] = []
         for name in self._validate_check_names('stop', names):
-            info = self._check_infos[name]
-            if info.change_id:
+            info = self._check_infos.get(name)
+            # Like Pebble, skip a check that's in the plan but has no check info yet.
+            if info is not None and info.change_id:
                 change = self._changes[info.change_id]
                 change.status = pebble.ChangeStatus.ABORT.value
                 info.status = pebble.CheckStatus.INACTIVE

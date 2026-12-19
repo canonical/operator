@@ -1001,6 +1001,41 @@ def test_pebble_check_validation_and_ordering():
         assert pebble_client.stop_checks(['z-up', 'a-off']) == ['a-off', 'z-up']
 
 
+@pytest.mark.parametrize('action', ['start', 'stop'])
+def test_pebble_check_in_plan_without_check_info(action: str):
+    layer = ops.pebble.Layer({
+        'checks': {
+            'known': {'override': 'replace', 'startup': 'enabled', 'threshold': 3},
+            'no-info': {'override': 'replace', 'startup': 'enabled', 'threshold': 3},
+        }
+    })
+    known = CheckInfo(
+        'known',
+        status=(
+            ops.pebble.CheckStatus.INACTIVE if action == 'start' else ops.pebble.CheckStatus.UP
+        ),
+        startup=ops.pebble.CheckStartup.ENABLED,
+        threshold=3,
+    )
+    ctx = Context(ops.CharmBase, meta={'name': 'foo', 'containers': {'foo': {}}})
+    container = Container('foo', can_connect=True, check_infos={known}, layers={'layer': layer})
+    with ctx(ctx.on.start(), state=State(containers={container})) as mgr:
+        mgr.run()
+        pebble_client = mgr.charm.unit.get_container('foo').pebble
+        change_checks = getattr(pebble_client, f'{action}_checks')
+        # Only the check that isn't in the plan is reported, and nothing is changed.
+        with pytest.raises(ops.pebble.APIError) as exc_info:
+            change_checks(['known', 'no-info', 'unknown'])
+        assert exc_info.value.code == 400
+        assert (
+            exc_info.value.message
+            == f'cannot {action} checks: cannot find checks in plan: unknown'
+        )
+        # A check in the plan without a check info is skipped.
+        assert change_checks(['no-info']) == []
+        assert change_checks(['no-info', 'known']) == ['known']
+
+
 class ReplanCharm(ops.CharmBase):
     def __init__(self, framework: ops.Framework):
         super().__init__(framework)
