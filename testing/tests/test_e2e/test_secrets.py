@@ -466,6 +466,44 @@ def test_update_metadata():
     assert secret_out.expire == exp
 
 
+@pytest.mark.parametrize('read', ('peek', 'refresh'))
+def test_set_info_label_kept_after_read_in_same_hook(read: str):
+    secret = Secret({'a': 'b'}, owner='unit', label='old-label')
+    ctx = Context(Charm, meta={'name': 'local'})
+    with ctx(ctx.on.update_status(), State(secrets={secret})) as mgr:
+        secret_obj = mgr.charm.model.get_secret(id=secret.id, label='old-label')
+        secret_obj.set_info(label='new-label')
+        if read == 'peek':
+            secret_obj.peek_content()
+        else:
+            secret_obj.get_content(refresh=True)
+        output = mgr.run()
+
+    assert output.get_secret(id=secret.id).label == 'new-label'
+
+
+@pytest.mark.parametrize('read', ('peek', 'refresh'))
+def test_event_secret_set_info_label_kept_after_read(read: str):
+    class SecretCharm(ops.CharmBase):
+        def __init__(self, framework: ops.Framework):
+            super().__init__(framework)
+            framework.observe(self.on.secret_rotate, self._on_secret_rotate)
+
+        def _on_secret_rotate(self, event: ops.SecretRotateEvent):
+            event.secret.set_info(label='new-label')
+            assert event.secret.label == 'new-label'
+            if read == 'peek':
+                event.secret.peek_content()
+            else:
+                event.secret.get_content(refresh=True)
+
+    secret = Secret({'a': 'b'}, owner='app', label='old-label')
+    ctx = Context(SecretCharm, meta={'name': 'local'})
+    output = ctx.run(ctx.on.secret_rotate(secret), State(leader=True, secrets={secret}))
+
+    assert output.get_secret(id=secret.id).label == 'new-label'
+
+
 @pytest.mark.parametrize('leader', (True, False))
 def test_grant_after_add(leader: bool):
     class GrantingCharm(ops.CharmBase):
@@ -696,6 +734,84 @@ def test_revoke_without_grant():
         mgr.charm.model.get_secret(label='mylabel').revoke(relation=foo)
         output = mgr.run()
     assert output.get_secret(label='mylabel').remote_grants == {}
+
+
+@pytest.mark.parametrize('method', ['grant', 'revoke'])
+@pytest.mark.parametrize(
+    'leader,owner,unit,removed',
+    [
+        (True, 'app', None, False),
+        (True, 'app', 'remote/0', False),
+        (False, 'app', None, False),
+        (False, None, None, False),
+        (True, 'app', None, True),
+    ],
+)
+def test_grant_revoke_gone_relation(
+    method: str,
+    leader: bool,
+    owner: Literal['app'] | None,
+    unit: str | None,
+    removed: bool,
+):
+    # Juju checks the relation before it looks at the secret, so a relation
+    # that's gone is the error, whatever the secret and the unit.
+    ctx = Context(Charm, meta={'name': 'local', 'provides': {'foo': {'interface': 'bar'}}})
+    secret = Secret({'a': 'b'}, owner=owner)
+    with ctx(ctx.on.update_status(), State(leader=leader, secrets={secret})) as mgr:
+        secret_obj = mgr.charm.model.get_secret(id=secret.id)
+        if removed:
+            secret_obj.remove_all_revisions()
+        relation = mgr.charm.model.get_relation('foo', 7)
+        assert relation is not None
+        unit_obj = mgr.charm.model.get_unit(unit) if unit else None
+        with pytest.raises(ops.RelationNotFoundError):
+            getattr(secret_obj, method)(relation, unit=unit_obj)
+        mgr.run()
+
+
+@pytest.mark.parametrize(
+    'method,error',
+    [
+        # Juju's secret-grant only finds the secrets that the unit can manage.
+        ('grant', ops.SecretNotFoundError),
+        # Juju's secret-revoke accepts the call and fails the hook when it
+        # commits the change. ops.testing raises from revoke() instead.
+        ('revoke', ops.ModelError),
+    ],
+)
+def test_grant_revoke_follower_app_secret(method: str, error: type[ops.ModelError]):
+    ctx = Context(Charm, meta={'name': 'local', 'provides': {'foo': {'interface': 'bar'}}})
+    relation = Relation('foo', remote_app_name='remote')
+    secret = Secret({'a': 'b'}, owner='app')
+    state = State(leader=False, relations={relation}, secrets={secret})
+    with ctx(ctx.on.update_status(), state) as mgr:
+        foo = mgr.charm.model.get_relation('foo')
+        assert foo is not None
+        secret_obj = mgr.charm.model.get_secret(id=secret.id)
+        with pytest.raises(ops.ModelError) as excinfo:
+            getattr(secret_obj, method)(foo)
+        assert type(excinfo.value) is error
+        mgr.run()
+
+
+@pytest.mark.parametrize('leader', [True, False])
+def test_grant_unit_not_in_relation(leader: bool):
+    ctx = Context(Charm, meta={'name': 'local', 'provides': {'foo': {'interface': 'bar'}}})
+    relation = Relation('foo', remote_app_name='remote')
+    secret = Secret({'a': 'b'}, owner='app')
+    state = State(leader=leader, relations={relation}, secrets={secret})
+    with ctx(ctx.on.update_status(), state) as mgr:
+        foo = mgr.charm.model.get_relation('foo')
+        assert foo is not None
+        secret_obj = mgr.charm.model.get_secret(id=secret.id)
+        with pytest.raises(ops.ModelError) as excinfo:
+            secret_obj.grant(foo, unit=mgr.charm.model.get_unit('other/0'))
+        assert type(excinfo.value) is ops.ModelError
+        assert 'cannot specify unit "other/0" in relation to application "remote"' in str(
+            excinfo.value
+        )
+        mgr.run()
 
 
 def test_set_label_on_get():

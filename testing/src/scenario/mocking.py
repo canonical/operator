@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import (
     TYPE_CHECKING,
     Any,
+    BinaryIO,
     Literal,
     NoReturn,
     TextIO,
@@ -87,7 +88,7 @@ class _MockExecProcess:
         stdin: TextIO | io.BytesIO | None,
         stdout: TextIO | io.BytesIO | None,
         stderr: TextIO | io.BytesIO | None,
-        writer_error: Exception | None,
+        io_error: Exception | None,
     ):
         self._change_id = change_id
         self._args = args
@@ -96,7 +97,7 @@ class _MockExecProcess:
         self.stdin = stdin
         self.stdout = stdout
         self.stderr = stderr
-        self._writer_error = writer_error
+        self._io_error = io_error
 
     def __del__(self):
         if not self._waited:
@@ -111,8 +112,8 @@ class _MockExecProcess:
         """Wait for the (mock) process to finish."""
         self._close_stdin()
         self._waited = True
-        if self._writer_error is not None:
-            raise self._writer_error
+        if self._io_error is not None:
+            raise self._io_error
         if self._return_code != 0:
             raise ExecError(list(self._args.command), self._return_code, None, None)
 
@@ -120,8 +121,8 @@ class _MockExecProcess:
         """Wait for the (mock) process to finish and return tuple of (stdout, stderr)."""
         self._close_stdin()
         self._waited = True
-        if self._writer_error is not None:
-            raise self._writer_error
+        if self._io_error is not None:
+            raise self._io_error
         stdout = self.stdout.read() if self.stdout is not None else None
         stderr = self.stderr.read() if self.stderr is not None else None
         if self._return_code != 0:
@@ -736,28 +737,41 @@ class _MockModelBackend(_ModelBackend):
     @_hook_command('secret-grant', 'id', 'relation_id', 'unit')
     def secret_grant(self, id: str, relation_id: int, *, unit: str | None = None):
         self._check_secrets_available('secret-grant')
+        # Juju checks the relation, and that the unit is in the remote
+        # application, before it looks at the secret.
+        remote_app = self.relation_remote_app_name(relation_id, _raise_on_error=True)
+        assert remote_app is not None  # guaranteed by _raise_on_error=True
+        if unit is not None and unit.split('/')[0] != remote_app:
+            raise ModelError(
+                f'ERROR cannot specify unit "{unit}" in relation to application "{remote_app}"\n'
+            )
         secret = self._get_secret(id)
+        if secret.owner == 'app' and not self.is_leader():
+            # Juju only looks in the secrets that the unit can manage, so to a
+            # follower the application's secrets are not found.
+            raise SecretNotFoundError(
+                f'App-owned secret {secret.id!r} can only be granted by the leader.',
+            )
         self._check_can_manage_secret(secret)
 
-        grantee = unit or self.relation_remote_app_name(
-            relation_id,
-            _raise_on_error=True,
-        )
-        assert grantee is not None  # guaranteed by _raise_on_error=True
+        grantee = unit or remote_app
         grants = cast('dict[int, frozenset[str]]', secret.remote_grants)
         grants[relation_id] = grants.get(relation_id, frozenset()).union({grantee})
 
     @_hook_command('secret-revoke', 'id', 'relation_id', 'unit')
     def secret_revoke(self, id: str, relation_id: int, *, unit: str | None = None):
         self._check_secrets_available('secret-revoke')
+        # Juju checks the relation before it looks at the secret.
+        remote_app = self.relation_remote_app_name(relation_id, _raise_on_error=True)
+        assert remote_app is not None  # guaranteed by _raise_on_error=True
+        # Juju accepts revoking a secret that the unit can't manage, and fails
+        # the hook when it commits the changes. Raising here instead is
+        # deliberate, so that the test fails where the hook would. (For a secret
+        # that doesn't exist, Juju 3.6 also fails the hook, and Juju 4.0 doesn't.)
         secret = self._get_secret(id)
         self._check_can_manage_secret(secret)
 
-        grantee = unit or self.relation_remote_app_name(
-            relation_id,
-            _raise_on_error=True,
-        )
-        assert grantee is not None  # guaranteed by _raise_on_error=True
+        grantee = unit or remote_app
         grants = cast('dict[int, frozenset[str]]', secret.remote_grants)
         # Juju accepts revoking a grant that was never made.
         if relation_id not in grants:
@@ -1210,13 +1224,19 @@ class _MockPebbleClient(_TestingPebbleClient):
         user: str | None = None,
         group_id: int | None = None,
         group: str | None = None,
-        stdin: str | bytes | TextIO | None = None,
-        stdout: TextIO | None = None,
-        stderr: TextIO | None = None,
+        stdin: str | bytes | TextIO | BinaryIO | None = None,
+        stdout: TextIO | BinaryIO | None = None,
+        stderr: TextIO | BinaryIO | None = None,
         encoding: str | None = 'utf-8',
         combine_stderr: bool = False,
         **kwargs: Any,
     ):
+        # Real Pebble checks these before it sends anything.
+        if isinstance(stdin, str) and encoding is None:
+            raise ValueError('encoding must be set if stdin is str')
+        if isinstance(stdin, bytes) and encoding is not None:
+            raise ValueError('encoding must be None if stdin is bytes')
+
         self._check_connection()
         handler = self._find_exec_handler(command)
         if not handler:
@@ -1231,31 +1251,49 @@ class _MockPebbleClient(_TestingPebbleClient):
                 f"'Container(..., execs={{scenario.Exec({list(command)}, ...)}})'",
             )
 
+        # Pebble raises an exception from reading stdin or from a writer once the
+        # process has finished, not from exec(), so keep the first one and raise
+        # it from wait().
+        io_error: Exception | None = None
+        # With encoding=None, Pebble sends bytes, so encode the mocked output.
+        handler_stdout = handler.stdout if encoding is not None else handler.stdout.encode()
+        handler_stderr = handler.stderr if encoding is not None else handler.stderr.encode()
         if stdin is None:
-            proc_stdin = self._transform_exec_handler_output('', encoding)
+            proc_stdin = self._transform_exec_handler_output(b'', encoding)
         else:
             proc_stdin = None
-            stdin = stdin.read() if hasattr(stdin, 'read') else stdin  # type: ignore
-        # Pebble raises a writer's exception once the process has finished, not
-        # from exec(), so keep the first one and raise it from wait().
-        writer_error: Exception | None = None
+            if isinstance(stdin, str) and encoding is not None:
+                # Like the real client, encode str input in exec().
+                stdin.encode(encoding)
+            elif hasattr(stdin, 'read'):
+                try:
+                    stdin = stdin.read()  # type: ignore
+                except Exception as exc:
+                    io_error = exc
+                    stdin = None
+                if isinstance(stdin, str) and encoding is not None:
+                    try:
+                        stdin.encode(encoding)
+                    except UnicodeEncodeError as exc:
+                        io_error = exc
         if stdout is None:
-            proc_stdout = self._transform_exec_handler_output(handler.stdout, encoding)
+            proc_stdout = self._transform_exec_handler_output(handler_stdout, encoding)
         else:
             proc_stdout = None
             try:
-                stdout.write(handler.stdout)
+                stdout.write(handler_stdout)  # type: ignore
             except Exception as exc:
-                writer_error = exc
+                if io_error is None:
+                    io_error = exc
         if stderr is None:
-            proc_stderr = self._transform_exec_handler_output(handler.stderr, encoding)
+            proc_stderr = self._transform_exec_handler_output(handler_stderr, encoding)
         else:
             proc_stderr = None
             try:
-                stderr.write(handler.stderr)
+                stderr.write(handler_stderr)  # type: ignore
             except Exception as exc:
-                if writer_error is None:
-                    writer_error = exc
+                if io_error is None:
+                    io_error = exc
 
         args = ExecArgs(
             command=command,
@@ -1285,7 +1323,7 @@ class _MockPebbleClient(_TestingPebbleClient):
                 stdin=proc_stdin,
                 stdout=proc_stdout,
                 stderr=proc_stderr,
-                writer_error=writer_error,
+                io_error=io_error,
             ),
         )
 
