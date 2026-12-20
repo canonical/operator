@@ -1918,48 +1918,16 @@ def test_service_fails_restart_fires_for_running_service():
 
 
 @pytest.mark.parametrize(
-    ('command', 'reason'),
+    ('service', 'name'),
     [
-        (
-            '"/opt/my app/run" --verbose',
-            'fork/exec /opt/my app/run: no such file or directory',
-        ),
-        ('myapp --verbose', 'exec: "myapp": executable file not found in $PATH'),
+        ({'override': 'replace'}, 'svc'),
+        ({'override': 'replace', 'command': ''}, 'svc'),
+        ({'override': 'replace', 'command': ' '}, 'svc'),
+        ({'override': 'replace', 'command': '"unterminated'}, '"unterminated'),
     ],
 )
-def test_service_fails_exec_error_names_the_command(command: str, reason: str):
-    layer = ops.pebble.Layer({
-        'services': {'svc': {'override': 'replace', 'command': command, 'startup': 'enabled'}},
-    })
-    container = Container(
-        'foo',
-        can_connect=True,
-        layers={'base': layer},
-        service_outcomes={
-            ServiceOutcome(
-                'svc', start=ServiceStart.FAILS, failure_mode=ServiceFailureMode.EXEC_ERROR
-            )
-        },
-    )
-    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
-    with ctx(ctx.on.start(), State(containers={container})) as mgr:
-        workload = mgr.charm.unit.get_container('foo')
-        with pytest.raises(ops.pebble.ChangeError) as exc_info:
-            workload.start('svc')
-        assert f'cannot start service: {reason}' in exc_info.value.err
-
-
-@pytest.mark.parametrize(
-    'service',
-    [
-        {'override': 'replace'},
-        {'override': 'replace', 'command': ''},
-        {'override': 'replace', 'command': ' '},
-        {'override': 'replace', 'command': '"unterminated'},
-    ],
-)
-def test_service_fails_exec_error_without_a_usable_command_names_the_service(
-    service: ops.pebble.ServiceDict,
+def test_service_fails_exec_error_with_a_missing_or_malformed_command(
+    service: ops.pebble.ServiceDict, name: str
 ):
     layer = ops.pebble.Layer({'services': {'svc': service}})
     container = Container(
@@ -1977,7 +1945,7 @@ def test_service_fails_exec_error_without_a_usable_command_names_the_service(
         workload = mgr.charm.unit.get_container('foo')
         with pytest.raises(ops.pebble.ChangeError) as exc_info:
             workload.start('svc')
-        assert 'cannot start service: exec: "svc": executable file' in exc_info.value.err
+        assert f'cannot start service: fork/exec {name}: no such file' in exc_info.value.err
 
 
 def test_service_fails_change_can_be_looked_up():

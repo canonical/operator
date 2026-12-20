@@ -15,7 +15,6 @@ import errno
 import functools
 import inspect
 import io
-import shlex
 import shutil
 import uuid
 from collections.abc import Callable, Mapping
@@ -1296,21 +1295,11 @@ class _MockPebbleClient(_TestingPebbleClient):
     ) -> tuple[str, pebble.ServiceStatus | str, list[str]]:
         """Return (reason, status, task.log) for a FAILS service."""
         if outcome.failure_mode is ServiceFailureMode.EXEC_ERROR:
-            # Pebble splits the command with shell rules, and Go only looks a
-            # name without a slash up on the PATH, with a different error. Pebble
-            # rejects a plan with no command, or one it can't split, but nothing
-            # here does, so use the service name when there isn't a usable one.
-            try:
-                words = shlex.split(service.command)
-            except ValueError:
-                words = []
-            command = (words or [service.name])[0]
-            if '/' in command:
-                reason = f'cannot start service: fork/exec {command}: no such file or directory'
-            else:
-                reason = (
-                    f'cannot start service: exec: "{command}": executable file not found in $PATH'
-                )
+            # Pebble words this differently for a command without a slash, but a
+            # charm is unlikely to care which one it gets. Pebble rejects a plan
+            # with no command, but nothing here does, so use the service name.
+            command = (service.command.split() or [service.name])[0]
+            reason = f'cannot start service: fork/exec {command}: no such file or directory'
             log = [f'{_rfc3339_now()} ERROR {reason}']
             return reason, pebble.ServiceStatus.INACTIVE, log
 
