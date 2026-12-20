@@ -1,4 +1,4 @@
-## 3.11.0: Improvements to have ops.testing match Juju more closely, and other fixes
+## 3.11.0: improvements to have ops.testing match Juju more closely, and other fixes
 
 This release makes relations in `ops.testing` behave more like they do under Juju, with two breaking changes for charm tests. It also fixes cases where `Container.exec` could hang a charm, and makes `Container.pull` much faster for large files.
 
