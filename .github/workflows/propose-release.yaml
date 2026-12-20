@@ -123,8 +123,8 @@ jobs:
 
       # The exemplars in .github/release/release-note-exemplars.md are chosen
       # for how they read rather than for being the most recent: 3.11.0 for
-      # breaking changes to tests only, with documentation links, 2.23.4 for a
-      # fixes release, 3.8.1 for features and polish, 3.8.2 for a release that
+      # breaking changes to tests only, with documentation links; 2.23.4 for a
+      # fixes release; 3.8.1 for features and polish; 3.8.2 for a release that
       # says it is routine and stops. Replace one when a release beats it.
       # Each is headed with the release's title, so the model sees how our
       # titles read as well as our notes.
