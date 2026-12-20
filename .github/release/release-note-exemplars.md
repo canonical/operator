@@ -11,11 +11,11 @@ We also improved the documentation, including:
 
 ### Breaking changes (to tests only)
 
-In `ops.testing`, the keys that Juju writes to a unit's relation settings ("databag") are no longer in the state. These keys are `ingress-address`, `egress-subnets`, and on Juju 3 also `private-address`. A defaulted `Relation`, `PeerRelation` or `SubordinateRelation` now has empty unit databags, rather than all three keys set to `192.0.2.0`. A test that compares a whole unit databag in the output state will now see only what the charm wrote, such as `{'c': 'd'}`.
+In `ops.testing`, the keys that Juju writes to a unit's relation settings are no longer in the state. These keys are `ingress-address`, `egress-subnets`, and on Juju 3 also `private-address`. A defaulted `Relation`, `PeerRelation` or `SubordinateRelation` now has empty unit settings, rather than all three keys set to `192.0.2.0`. A test that compares all of a unit's settings in the output state will now see only what the charm wrote, such as `{'c': 'd'}`.
 
 Inside the charm (during tests), the reverse is true. When the charm reads a unit's relation settings, it sees these keys, even if the test passed `{}`. The local unit's values come from the endpoint's `Network`, so the settings and `network-get` align, and `egress-subnets` defaults to `192.0.2.0/24`. Remote units get `203.0.113.<id>` and peers get `198.51.100.<id>`, so a charm building a list of peers gets distinct members.
 
-Values in the state take priority, so a test that needs a specific address can set the key in that unit's databag. The [relations how-to](https://canonical.com/juju/docs/ops/latest/howto/manage-relations/) has a new section on unit addresses in unit tests, including the places where `ops.testing` knowingly differs from Juju 3. See [#2637](https://github.com/canonical/operator/pull/2637).
+Values in the state take priority, so a test that needs a specific address can set the key in that unit's settings. The [relations how-to](https://canonical.com/juju/docs/ops/latest/howto/manage-relations/) has a new section on unit addresses in unit tests, including the places where `ops.testing` knowingly differs from Juju 3. See [#2637](https://github.com/canonical/operator/pull/2637).
 
 Also in `ops.testing`, `Relation.units` now leaves out units that have departed, as under Juju. During `relation-departed`, it no longer includes the departing unit. During `relation-broken`, it is empty. A test that asserts on the unit count in these hooks will see one unit fewer in `relation-departed`, and none in `relation-broken`. During `relation-departed`, the remote unit now defaults to the departing unit. `departing_unit=0` is no longer treated as unset. See [#2961](https://github.com/canonical/operator/pull/2961).
 
@@ -119,7 +119,7 @@ This is a fixes-and-polish release, with most of the work in the state transitio
 
 In state transition testing, entity names are now validated the way Juju itself validates them, and simulated dispatch matches how real Juju invokes hooks, so a test can no longer pass against a charm that Juju would refuse to deploy. Note that tests using names that Juju would reject will now fail. Secret `grant` and `revoke` no longer try to mutate immutable state.
 
-In `ops` itself, `Relation.load()` now only decodes the fields that your data class declares, so loading a unit databag into a dataclass or Pydantic model no longer trips over the values that Juju sets automatically, such as `egress-subnets` and `private-address`. The `access` field of `IdentityDict` accepts the `IdentityAccess` enum as well as the string literals.
+In `ops` itself, `Relation.load()` now only decodes the fields that your data class declares, so loading a unit's relation settings into a dataclass or Pydantic model no longer trips over the values that Juju sets automatically, such as `egress-subnets` and `private-address`. The `access` field of `IdentityDict` accepts the `IdentityAccess` enum as well as the string literals.
 
 On the documentation side, there is a new how-to guide for debugging Kubernetes charms, a new how-to for configuring Jubilant logs, expanded guidance on naming charms, and a series of improvements to the Kubernetes tutorial, including setting and testing the workload version and moving the demo server to a rock.
 
