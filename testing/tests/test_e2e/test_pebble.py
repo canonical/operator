@@ -1724,8 +1724,9 @@ def test_service_fails_mixed_batch_leaves_other_service_active():
         assert workload.get_service('bad').current == ops.pebble.ServiceStatus.ERROR
 
 
-def test_service_fails_unsupported_on_failure_policy_raises():
-    layer = _crash_layer(on_failure='shutdown')
+@pytest.mark.parametrize('on_failure', ['shutdown', 'some-future-action'])
+def test_service_fails_other_on_failure_yields_error_status(on_failure: str):
+    layer = _crash_layer(on_failure=on_failure)
     container = Container(
         'foo',
         can_connect=True,
@@ -1735,8 +1736,10 @@ def test_service_fails_unsupported_on_failure_policy_raises():
     ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
     with ctx(ctx.on.start(), State(containers={container})) as mgr:
         workload = mgr.charm.unit.get_container('foo')
-        with pytest.raises(NotImplementedError):
+        with pytest.raises(ops.pebble.ChangeError) as exc_info:
             workload.start('svc')
+        assert f'will {on_failure}' in exc_info.value.err
+        assert workload.get_service('svc').current == ops.pebble.ServiceStatus.ERROR
 
 
 @pytest.mark.parametrize('method', ['start', 'restart'])

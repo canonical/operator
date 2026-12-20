@@ -1303,26 +1303,15 @@ class _MockPebbleClient(_TestingPebbleClient):
             log = [f'{_rfc3339_now()} ERROR {reason}']
             return reason, pebble.ServiceStatus.INACTIVE, log
 
-        verb = self._on_failure_verb(service.on_failure)
+        verb = service.on_failure or 'restart'
         reason = f'service start attempt: exited quickly with code 1, will {verb}'
         status: pebble.ServiceStatus | str = (
-            pebble.ServiceStatus.ERROR if verb == 'ignore' else 'backoff'
+            'backoff' if verb == 'restart' else pebble.ServiceStatus.ERROR
         )
         # Pebble only adds the service's recent output when there is some, and
         # a declared failure has none.
         log = [f'{_rfc3339_now()} ERROR {reason}']
         return reason, status, log
-
-    @staticmethod
-    def _on_failure_verb(on_failure: str) -> str:
-        if on_failure in ('', 'restart'):
-            return 'restart'
-        if on_failure == 'ignore':
-            return 'ignore'
-        raise NotImplementedError(
-            f'ServiceStart.FAILS does not model on-failure: {on_failure!r} yet; only '
-            "'' (Pebble's default, equivalent to 'restart') and 'ignore'."
-        )
 
     def add_layer(
         self,

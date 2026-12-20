@@ -1315,14 +1315,12 @@ class ServiceFailureMode(Enum):
     CRASH = 'crash'
     """The command execs, then exits immediately with a nonzero code. The
     resulting status depends on the service's ``on-failure`` policy in the
-    plan: :attr:`ops.pebble.ServiceStatus.ERROR` for ``on-failure: ignore``,
-    or the raw string ``'backoff'`` for ``on-failure: restart`` (Pebble's
-    default). ``'backoff'`` has no :class:`ops.pebble.ServiceStatus` member,
-    so ``ServiceInfo.current`` is a plain :class:`str` in that
-    case, exactly as with real Pebble. Only the ``ignore`` and ``restart``
-    (including unset, which defaults to ``restart``) policies are supported;
-    a service configured with any other ``on-failure`` value raises
-    ``NotImplementedError``."""
+    plan: the raw string ``'backoff'`` for ``on-failure: restart`` (Pebble's
+    default), or :attr:`ops.pebble.ServiceStatus.ERROR` for any other value.
+    ``'backoff'`` has no :class:`ops.pebble.ServiceStatus` member, so
+    ``ServiceInfo.current`` is a plain :class:`str` in that case, exactly as
+    with real Pebble. With ``on-failure: shutdown``, real Pebble would also
+    shut down, but here the container stays reachable."""
 
     EXEC_ERROR = 'exec-error'
     """The configured command can't be exec'd at all (for example, the
