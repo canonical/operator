@@ -781,14 +781,14 @@ def check_containers_consistency(
             f'Missing from metadata: {diff}.',
         )
 
-    # A container holds at most one behaviour per service. The behaviours
+    # A container holds at most one outcome per service. The outcomes
     # compare by every field, so the frozenset can hold two for one service.
     for container in state.containers:
         errors.extend(
             _duplicates(
-                f'service behaviour for container {container.name!r}',
+                f'service outcome for container {container.name!r}',
                 'service_name',
-                (behaviour.service_name for behaviour in container.service_behaviours),
+                (outcome.service_name for outcome in container.service_outcomes),
             )
         )
 

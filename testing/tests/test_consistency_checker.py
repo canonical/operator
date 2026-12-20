@@ -29,7 +29,7 @@ from scenario.state import (
     RelationBase,
     Resource,
     Secret,
-    ServiceBehaviour,
+    ServiceOutcome,
     ServiceStart,
     State,
     Storage,
@@ -947,16 +947,16 @@ def test_duplicate_container_names():
     assert 'appears 3 times' in str(exc_info.value)
 
 
-def test_duplicate_service_behaviours():
+def test_duplicate_service_outcomes():
     meta: dict[str, Any] = {'name': 'foo', 'containers': {'bar': {}, 'baz': {}}}
     assert_inconsistent(
         State(
             containers={
                 Container(
                     'bar',
-                    service_behaviours={
-                        ServiceBehaviour('svc'),
-                        ServiceBehaviour('svc', start=ServiceStart.FAILS),
+                    service_outcomes={
+                        ServiceOutcome('svc'),
+                        ServiceOutcome('svc', start=ServiceStart.FAILS),
                     },
                 )
             }
@@ -964,26 +964,26 @@ def test_duplicate_service_behaviours():
         Event('start'),
         _CharmSpec(MyCharm, meta=meta),
     )
-    # Identical behaviours collapse to one, so there is no duplicate.
+    # Identical outcomes collapse to one, so there is no duplicate.
     assert_consistent(
         State(
             containers={
                 Container(
                     'bar',
-                    service_behaviours={ServiceBehaviour('svc'), ServiceBehaviour('svc')},
+                    service_outcomes={ServiceOutcome('svc'), ServiceOutcome('svc')},
                 )
             }
         ),
         Event('start'),
         _CharmSpec(MyCharm, meta=meta),
     )
-    # The same service can have a behaviour in each of two containers.
-    behaviour = ServiceBehaviour('svc', start=ServiceStart.FAILS)
+    # The same service can have an outcome in each of two containers.
+    outcome = ServiceOutcome('svc', start=ServiceStart.FAILS)
     assert_consistent(
         State(
             containers={
-                Container('bar', service_behaviours={behaviour, ServiceBehaviour('other')}),
-                Container('baz', service_behaviours={behaviour}),
+                Container('bar', service_outcomes={outcome, ServiceOutcome('other')}),
+                Container('baz', service_outcomes={outcome}),
             }
         ),
         Event('start'),

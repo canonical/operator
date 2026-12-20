@@ -1292,7 +1292,7 @@ class ServiceStart(Enum):
 
     RUNS = 'runs'
     """The service comes up and stays up. This is the default, so nothing
-    changes for existing tests that don't declare a :class:`ServiceBehaviour`."""
+    changes for existing tests that don't declare a :class:`ServiceOutcome`."""
 
     FAILS = 'fails'
     """The service never comes up. :meth:`ops.Container.start`,
@@ -1308,7 +1308,7 @@ class ServiceStart(Enum):
 class ServiceFailureMode(Enum):
     """How a :attr:`ServiceStart.FAILS` service fails to start.
 
-    Only meaningful when :attr:`ServiceBehaviour.start` is
+    Only meaningful when :attr:`ServiceOutcome.start` is
     :attr:`ServiceStart.FAILS`.
     """
 
@@ -1332,24 +1332,24 @@ class ServiceFailureMode(Enum):
 
 
 @dataclasses.dataclass(frozen=True)
-class ServiceBehaviour:
+class ServiceOutcome:
     """How a Pebble service behaves when the charm starts it.
 
-    A service with no declared ``ServiceBehaviour`` comes up when started.
+    A service with no declared ``ServiceOutcome`` comes up when started.
 
     For example, to simulate a service that fails to start::
 
         Container(
             'workload',
             can_connect=True,
-            service_behaviours={
-                ServiceBehaviour('myapp', start=ServiceStart.FAILS),
+            service_outcomes={
+                ServiceOutcome('myapp', start=ServiceStart.FAILS),
             },
         )
     """
 
     service_name: str
-    """The name of the service this behaviour applies to."""
+    """The name of the service this outcome applies to."""
 
     start: ServiceStart = ServiceStart.RUNS
     """What happens when the charm asks Pebble to start this service."""
@@ -1445,20 +1445,20 @@ class Container:
     check_infos: frozenset[CheckInfo]
     """All Pebble health checks that have been added to the container."""
 
-    service_behaviours: frozenset[ServiceBehaviour]
+    service_outcomes: frozenset[ServiceOutcome]
     """Simulate what happens when the charm asks Pebble to start a service.
 
-    Specify a :class:`ServiceBehaviour` for each service whose start outcome
+    Specify a :class:`ServiceOutcome` for each service whose start outcome
     the test needs to control, at most one per service. A service with no
-    declared behaviour, or with :attr:`ServiceBehaviour.start` left at the
+    declared outcome, or with :attr:`ServiceOutcome.start` left at the
     default :attr:`ServiceStart.RUNS`, behaves as it always has: it comes up.
 
     For example::
 
         container = Container(
             name='foo',
-            service_behaviours={
-                ServiceBehaviour('myapp', start=ServiceStart.FAILS),
+            service_outcomes={
+                ServiceOutcome('myapp', start=ServiceStart.FAILS),
             },
         )
     """
@@ -1479,7 +1479,7 @@ class Container:
         execs: Iterable[Exec] = (),
         notices: Iterable[Notice] = (),
         check_infos: Iterable[CheckInfo] = (),
-        service_behaviours: Iterable[ServiceBehaviour] = (),
+        service_outcomes: Iterable[ServiceOutcome] = (),
     ):
         # Juju passes the charm container name verbatim through to Kubernetes,
         # so the Kubernetes naming rules (RFC 1123 DNS label) apply.
@@ -1503,7 +1503,7 @@ class Container:
         # Stored as list for backwards compatibility.
         object.__setattr__(self, 'notices', list(notices))
         object.__setattr__(self, 'check_infos', frozenset(check_infos))
-        object.__setattr__(self, 'service_behaviours', frozenset(service_behaviours))
+        object.__setattr__(self, 'service_outcomes', frozenset(service_outcomes))
 
     def __hash__(self) -> int:
         return hash(self.name)

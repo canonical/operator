@@ -65,8 +65,8 @@ from .state import (
     PeerRelation,
     Relation,
     RelationBase,
-    ServiceBehaviour,
     ServiceFailureMode,
+    ServiceOutcome,
     ServiceStart,
     Storage,
     SubordinateRelation,
@@ -1167,8 +1167,8 @@ class _MockPebbleClient(_TestingPebbleClient):
     ) -> pebble.ChangeID:
         if isinstance(services, str):
             raise TypeError(f'start_services should take a list of names, not just "{services}"')
-        if self._has_failing_behaviour(self._not_running(services)):
-            return self._start_with_behaviours('start', services, skip_running=True)
+        if self._has_failing_outcome(self._not_running(services)):
+            return self._start_with_outcomes('start', services, skip_running=True)
         return super().start_services(services, timeout=timeout, delay=delay)
 
     def restart_services(
@@ -1179,14 +1179,14 @@ class _MockPebbleClient(_TestingPebbleClient):
     ) -> pebble.ChangeID:
         if isinstance(services, str):
             raise TypeError(f'restart_services should take a list of names, not just "{services}"')
-        if self._has_failing_behaviour(services):
-            return self._start_with_behaviours('restart', services)
+        if self._has_failing_outcome(services):
+            return self._start_with_outcomes('restart', services)
         return super().restart_services(services, timeout=timeout, delay=delay)
 
     def autostart_services(self, timeout: float = 30.0, delay: float = 0.1):
         enabled = self._enabled_service_names()
-        if self._has_failing_behaviour(self._not_running(enabled)):
-            return self._start_with_behaviours('autostart', enabled, skip_running=True)
+        if self._has_failing_outcome(self._not_running(enabled)):
+            return self._start_with_outcomes('autostart', enabled, skip_running=True)
         return super().autostart_services(timeout=timeout, delay=delay)
 
     def _enabled_service_names(self) -> list[str]:
@@ -1197,10 +1197,10 @@ class _MockPebbleClient(_TestingPebbleClient):
             if service.startup == pebble.ServiceStartup.ENABLED.value
         ]
 
-    def _find_service_behaviour(self, service_name: str) -> ServiceBehaviour | None:
-        for behaviour in self._container.service_behaviours:
-            if behaviour.service_name == service_name:
-                return behaviour
+    def _find_service_outcome(self, service_name: str) -> ServiceOutcome | None:
+        for outcome in self._container.service_outcomes:
+            if outcome.service_name == service_name:
+                return outcome
         return None
 
     def _not_running(self, services: list[str]) -> list[str]:
@@ -1210,22 +1210,22 @@ class _MockPebbleClient(_TestingPebbleClient):
         active = (pebble.ServiceStatus.ACTIVE, pebble.ServiceStatus.ACTIVE.value)
         return [name for name in services if self._service_status.get(name) not in active]
 
-    def _has_failing_behaviour(self, services: list[str]) -> bool:
+    def _has_failing_outcome(self, services: list[str]) -> bool:
         for name in services:
-            behaviour = self._find_service_behaviour(name)
-            if behaviour is not None and behaviour.start is ServiceStart.FAILS:
+            outcome = self._find_service_outcome(name)
+            if outcome is not None and outcome.start is ServiceStart.FAILS:
                 return True
         return False
 
-    def _start_with_behaviours(
+    def _start_with_outcomes(
         self, action: str, services: list[str], *, skip_running: bool = False
     ) -> NoReturn:
-        """Apply declared ``ServiceBehaviour``s for a start/restart/autostart request.
+        """Apply declared ``ServiceOutcome``s for a start/restart/autostart request.
 
         Only called when at least one requested service is declared
         ``ServiceStart.FAILS``, so this always raises ``pebble.ChangeError``,
         matching what real Pebble raises. Services with no declared FAILS
-        behaviour reach ACTIVE before the error is raised. This doesn't follow
+        outcome reach ACTIVE before the error is raised. This doesn't follow
         ``requires`` yet: Pebble holds a service that requires a failing one,
         but here it reaches ACTIVE too.
 
@@ -1242,11 +1242,11 @@ class _MockPebbleClient(_TestingPebbleClient):
 
         if skip_running:
             services = self._not_running(services)
-        failing: list[tuple[str, ServiceBehaviour]] = []
+        failing: list[tuple[str, ServiceOutcome]] = []
         for name in services:
-            behaviour = self._find_service_behaviour(name)
-            if behaviour is not None and behaviour.start is ServiceStart.FAILS:
-                failing.append((name, behaviour))
+            outcome = self._find_service_outcome(name)
+            if outcome is not None and outcome.start is ServiceStart.FAILS:
+                failing.append((name, outcome))
             else:
                 self._service_status[name] = pebble.ServiceStatus.ACTIVE
 
@@ -1254,9 +1254,9 @@ class _MockPebbleClient(_TestingPebbleClient):
         bullets: list[str] = []
         spawn_time = datetime.datetime.now(tz=datetime.timezone.utc)
         ready_time = spawn_time + datetime.timedelta(milliseconds=10)
-        for name, behaviour in failing:
+        for name, outcome in failing:
             service = known_services[name]
-            reason, status, log = self._service_failure_detail(service, behaviour)
+            reason, status, log = self._service_failure_detail(service, outcome)
             self._service_status[name] = status
             bullets.append(f'- Start service "{name}" ({reason})')
             tasks.append(
@@ -1292,10 +1292,10 @@ class _MockPebbleClient(_TestingPebbleClient):
     def _service_failure_detail(
         self,
         service: pebble.Service,
-        behaviour: ServiceBehaviour,
+        outcome: ServiceOutcome,
     ) -> tuple[str, pebble.ServiceStatus | str, list[str]]:
         """Return (reason, status, task.log) for a FAILS service."""
-        if behaviour.failure_mode is ServiceFailureMode.EXEC_ERROR:
+        if outcome.failure_mode is ServiceFailureMode.EXEC_ERROR:
             # Pebble splits the command with shell rules, and Go only looks a
             # name without a slash up on the PATH, with a different error. Pebble
             # rejects a plan with no command, or one it can't split, but nothing

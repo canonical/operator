@@ -19,8 +19,8 @@ from scenario.state import (
     Exec,
     Mount,
     Notice,
-    ServiceBehaviour,
     ServiceFailureMode,
+    ServiceOutcome,
     ServiceStart,
     State,
 )
@@ -1517,7 +1517,7 @@ def test_service_fails_on_failure_ignore_yields_error_status():
         'foo',
         can_connect=True,
         layers={'base': layer},
-        service_behaviours={ServiceBehaviour('svc', start=ServiceStart.FAILS)},
+        service_outcomes={ServiceOutcome('svc', start=ServiceStart.FAILS)},
     )
     ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
     with ctx(ctx.on.start(), State(containers={container})) as mgr:
@@ -1535,7 +1535,7 @@ def test_service_fails_default_on_failure_yields_backoff_string(on_failure: str 
         'foo',
         can_connect=True,
         layers={'base': layer},
-        service_behaviours={ServiceBehaviour('svc', start=ServiceStart.FAILS)},
+        service_outcomes={ServiceOutcome('svc', start=ServiceStart.FAILS)},
     )
     ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
     with ctx(ctx.on.start(), State(containers={container})) as mgr:
@@ -1565,8 +1565,8 @@ def test_service_fails_exec_error_yields_inactive():
         'foo',
         can_connect=True,
         layers={'base': layer},
-        service_behaviours={
-            ServiceBehaviour(
+        service_outcomes={
+            ServiceOutcome(
                 'svc', start=ServiceStart.FAILS, failure_mode=ServiceFailureMode.EXEC_ERROR
             )
         },
@@ -1589,7 +1589,7 @@ def test_service_fails_change_error_shape():
         'foo',
         can_connect=True,
         layers={'base': layer},
-        service_behaviours={ServiceBehaviour('svc', start=ServiceStart.FAILS)},
+        service_outcomes={ServiceOutcome('svc', start=ServiceStart.FAILS)},
     )
     ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
     with ctx(ctx.on.start(), State(containers={container})) as mgr:
@@ -1643,8 +1643,8 @@ def test_service_fails_exec_error_log_has_one_entry():
         'foo',
         can_connect=True,
         layers={'base': layer},
-        service_behaviours={
-            ServiceBehaviour(
+        service_outcomes={
+            ServiceOutcome(
                 'svc', start=ServiceStart.FAILS, failure_mode=ServiceFailureMode.EXEC_ERROR
             )
         },
@@ -1669,7 +1669,7 @@ def test_service_fails_via_restart_and_replan(trigger_op: str):
         'foo',
         can_connect=True,
         layers={'base': layer},
-        service_behaviours={ServiceBehaviour('svc', start=ServiceStart.FAILS)},
+        service_outcomes={ServiceOutcome('svc', start=ServiceStart.FAILS)},
     )
     ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
     with ctx(ctx.on.start(), State(containers={container})) as mgr:
@@ -1681,8 +1681,8 @@ def test_service_fails_via_restart_and_replan(trigger_op: str):
                 workload.restart('svc')
 
 
-def test_service_with_no_behaviour_still_runs():
-    """A service with no declared ServiceBehaviour is unaffected (the RUNS default)."""
+def test_service_with_no_outcome_still_runs():
+    """A service with no declared ServiceOutcome is unaffected (the RUNS default)."""
     layer = ops.pebble.Layer({
         'services': {
             'svc': {'override': 'replace', 'command': '/bin/true', 'startup': 'enabled'},
@@ -1713,7 +1713,7 @@ def test_service_fails_mixed_batch_leaves_other_service_active():
         'foo',
         can_connect=True,
         layers={'base': layer},
-        service_behaviours={ServiceBehaviour('bad', start=ServiceStart.FAILS)},
+        service_outcomes={ServiceOutcome('bad', start=ServiceStart.FAILS)},
     )
     ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
     with ctx(ctx.on.start(), State(containers={container})) as mgr:
@@ -1730,7 +1730,7 @@ def test_service_fails_unsupported_on_failure_policy_raises():
         'foo',
         can_connect=True,
         layers={'base': layer},
-        service_behaviours={ServiceBehaviour('svc', start=ServiceStart.FAILS)},
+        service_outcomes={ServiceOutcome('svc', start=ServiceStart.FAILS)},
     )
     ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
     with ctx(ctx.on.start(), State(containers={container})) as mgr:
@@ -1745,7 +1745,7 @@ def test_service_fails_unknown_service_names_the_action(method: str):
         'foo',
         can_connect=True,
         layers={'base': _crash_layer()},
-        service_behaviours={ServiceBehaviour('svc', start=ServiceStart.FAILS)},
+        service_outcomes={ServiceOutcome('svc', start=ServiceStart.FAILS)},
     )
     ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
     with ctx(ctx.on.start(), State(containers={container})) as mgr:
@@ -1767,7 +1767,7 @@ def test_service_fails_rejects_a_single_name(method: str):
         'foo',
         can_connect=True,
         layers={'base': layer},
-        service_behaviours={ServiceBehaviour('x', start=ServiceStart.FAILS)},
+        service_outcomes={ServiceOutcome('x', start=ServiceStart.FAILS)},
     )
     ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
     with ctx(ctx.on.start(), State(containers={container})) as mgr:
@@ -1791,7 +1791,7 @@ def test_service_fails_raises_connection_error_when_container_cannot_connect(met
         'foo',
         can_connect=False,
         layers={'base': _crash_layer()},
-        service_behaviours={ServiceBehaviour('svc', start=ServiceStart.FAILS)},
+        service_outcomes={ServiceOutcome('svc', start=ServiceStart.FAILS)},
     )
     ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
     with ctx(ctx.on.start(), State(containers={container})) as mgr:
@@ -1814,7 +1814,7 @@ def test_service_fails_replan_still_records_checks():
         'foo',
         can_connect=True,
         layers={'base': layer},
-        service_behaviours={ServiceBehaviour('svc', start=ServiceStart.FAILS)},
+        service_outcomes={ServiceOutcome('svc', start=ServiceStart.FAILS)},
     )
     ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
     with ctx(ctx.on.start(), State(containers={container})) as mgr:
@@ -1862,7 +1862,7 @@ def test_service_fails_does_not_fire_for_running_service(
         can_connect=True,
         layers={'base': _two_service_layer()},
         service_statuses={'a': status, 'b': active},
-        service_behaviours={ServiceBehaviour('a', start=ServiceStart.FAILS)},
+        service_outcomes={ServiceOutcome('a', start=ServiceStart.FAILS)},
     )
     ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
     with ctx(ctx.on.start(), State(containers={container})) as mgr:
@@ -1884,9 +1884,9 @@ def test_service_fails_only_fires_for_services_not_running():
         can_connect=True,
         layers={'base': _two_service_layer()},
         service_statuses={'a': active},
-        service_behaviours={
-            ServiceBehaviour('a', start=ServiceStart.FAILS),
-            ServiceBehaviour('b', start=ServiceStart.FAILS),
+        service_outcomes={
+            ServiceOutcome('a', start=ServiceStart.FAILS),
+            ServiceOutcome('b', start=ServiceStart.FAILS),
         },
     )
     ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
@@ -1906,7 +1906,7 @@ def test_service_fails_restart_fires_for_running_service():
         can_connect=True,
         layers={'base': _two_service_layer()},
         service_statuses={'a': ops.pebble.ServiceStatus.ACTIVE},
-        service_behaviours={ServiceBehaviour('a', start=ServiceStart.FAILS)},
+        service_outcomes={ServiceOutcome('a', start=ServiceStart.FAILS)},
     )
     ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
     with ctx(ctx.on.start(), State(containers={container})) as mgr:
@@ -1935,8 +1935,8 @@ def test_service_fails_exec_error_names_the_command(command: str, reason: str):
         'foo',
         can_connect=True,
         layers={'base': layer},
-        service_behaviours={
-            ServiceBehaviour(
+        service_outcomes={
+            ServiceOutcome(
                 'svc', start=ServiceStart.FAILS, failure_mode=ServiceFailureMode.EXEC_ERROR
             )
         },
@@ -1966,8 +1966,8 @@ def test_service_fails_exec_error_without_a_usable_command_names_the_service(
         'foo',
         can_connect=True,
         layers={'base': layer},
-        service_behaviours={
-            ServiceBehaviour(
+        service_outcomes={
+            ServiceOutcome(
                 'svc', start=ServiceStart.FAILS, failure_mode=ServiceFailureMode.EXEC_ERROR
             )
         },
@@ -1985,7 +1985,7 @@ def test_service_fails_change_can_be_looked_up():
         'foo',
         can_connect=True,
         layers={'base': _crash_layer()},
-        service_behaviours={ServiceBehaviour('svc', start=ServiceStart.FAILS)},
+        service_outcomes={ServiceOutcome('svc', start=ServiceStart.FAILS)},
     )
     ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
     with ctx(ctx.on.start(), State(containers={container})) as mgr:
@@ -2002,7 +2002,7 @@ def test_service_fails_autostart_raises_and_records_backoff():
         'foo',
         can_connect=True,
         layers={'base': _crash_layer()},
-        service_behaviours={ServiceBehaviour('svc', start=ServiceStart.FAILS)},
+        service_outcomes={ServiceOutcome('svc', start=ServiceStart.FAILS)},
     )
     ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
     with ctx(ctx.on.start(), State(containers={container})) as mgr:
