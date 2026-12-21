@@ -162,6 +162,7 @@ def report(
     *,
     lookup_failed: Collection[str] = (),
     main_failed: Collection[str] = (),
+    commit_unknown: bool = False,
 ) -> str:
     """The comment, in Markdown.
 
@@ -175,8 +176,16 @@ def report(
         lookup_failed: The workflows whose run couldn't be looked up.
         main_failed: The workflows whose last scheduled run on main couldn't be
             looked up.
+        commit_unknown: Whether the runs were found by the branch's name alone,
+            because the commit at its tip couldn't be found.
     """
     lines = [f'**Release checks on `{branch}`**', '']
+    if commit_unknown:
+        lines += [
+            f"Couldn't find the tip of `{branch}`, so these may include runs from an earlier"
+            ' attempt at this release.',
+            '',
+        ]
     for workflow, run in runs.items():
         title = WORKFLOWS[workflow]
         if run is None and workflow in lookup_failed:
@@ -223,11 +232,17 @@ def main():
     # Only runs of the branch's current commit count. A release that's proposed
     # again reuses the branch name, and the newest run listed for it may still be
     # one from the last attempt.
-    commit = retry(functools.partial(head_commit, args.repo, args.branch))
+    # A branch that has been deleted has no tip, but its runs are still there,
+    # so they're found by its name alone, and the report says so.
+    try:
+        commit = retry(functools.partial(head_commit, args.repo, args.branch))
+    except subprocess.CalledProcessError:
+        commit = None
+    by_commit = ('--commit', commit) if commit else ()
     lookup_failed: set[str] = set()
     runs = wait_for_runs(
         lambda workflow: newest_run(
-            args.repo, workflow, args.branch, 'workflow_dispatch', '--commit', commit
+            args.repo, workflow, args.branch, 'workflow_dispatch', *by_commit
         ),
         args.timeout_minutes * 60,
         lookup_failed=lookup_failed,
@@ -263,6 +278,7 @@ def main():
         on_main,
         lookup_failed=lookup_failed,
         main_failed=main_failed,
+        commit_unknown=commit is None,
     )
     args.output.write_text(comment)
 

@@ -242,6 +242,15 @@ def test_main_that_cannot_be_looked_up_still_leaves_a_report(
     assert "Couldn't look up the last scheduled run on main to compare with." in comment
 
 
+def test_a_deleted_branch_is_reported_by_its_name(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+):
+    """Without the branch's tip, its runs are still reported, with a warning."""
+    comment = run_main(monkeypatch, tmp_path, release_gh('/commits/'))
+    assert "Couldn't find the tip of `b`, so these may include runs from an earlier" in comment
+    assert '* [Integration tests](https://run): 1 job failed.\n' in comment
+
+
 def test_a_run_that_cannot_be_looked_up_is_not_called_missing():
     """A failed lookup isn't reported as the branch having no run."""
 
