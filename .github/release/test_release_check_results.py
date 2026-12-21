@@ -117,7 +117,7 @@ def test_report():
                 'a (4.1/edge)': 'Prepare',
             }
         },
-        {INTEGRATION: ('https://main', ['a (4.0/stable)'])},
+        {INTEGRATION: ('https://main', '2026-12-14', ['a (4.0/stable)'])},
     )
     assert (
         comment
@@ -134,7 +134,7 @@ Integration tests:
   * `a (4.1/edge)`
   * `b (4.1/edge)`
 * Failed at `Test`:
-  * `a (4.0/stable)` (also failed in [the last scheduled run on main](https://main))
+  * `a (4.0/stable)` (also failed in [the scheduled run on main on 2026-12-14](https://main))
 """
     )
 
@@ -187,7 +187,12 @@ def release_gh(broken: str = '', times: int = ATTEMPTS_FOREVER) -> Any:
             return json.dumps({'name': 'a', 'conclusion': 'failure', 'steps': [step]}) + '\n'
         if '--branch main' in call:
             return json.dumps([
-                {**run(conclusion='failure'), 'databaseId': 2, 'url': 'https://main'}
+                {
+                    **run(conclusion='failure'),
+                    'databaseId': 2,
+                    'url': 'https://main',
+                    'createdAt': '2026-12-14T07:50:16Z',
+                }
             ])
         return json.dumps([run(conclusion='failure') if INTEGRATION in call else run()])
 
@@ -214,7 +219,7 @@ def test_a_lookup_after_the_wait_is_tried_again(
     """One error from GitHub after the wait doesn't change the report."""
     comment = run_main(monkeypatch, tmp_path, release_gh('runs/1/jobs', times=1))
     assert '* [Integration tests](https://run): 1 job failed.\n' in comment
-    assert '(also failed in [the last scheduled run on main](https://main))' in comment
+    assert '(also failed in [the scheduled run on main on 2026-12-14](https://main))' in comment
 
 
 def test_jobs_that_cannot_be_listed_still_leave_a_report(

@@ -57,7 +57,7 @@ def newest_run(repo: str, workflow: str, branch: str, event: str, *extra: str) -
         gh(
             *('run', 'list', '--repo', repo, '--workflow', workflow, '--branch', branch),
             *('--event', event, '--limit', '1', *extra),
-            *('--json', 'databaseId,status,conclusion,url'),
+            *('--json', 'databaseId,status,conclusion,url,createdAt'),
         )
     )
     return runs[0] if runs else None
@@ -138,7 +138,9 @@ def wait_for_runs(
         sleep(INTERVAL)
 
 
-def failure_lines(failed: dict[str, str], on_main: Sequence[str], main_url: str) -> list[str]:
+def failure_lines(
+    failed: dict[str, str], on_main: Sequence[str], main_url: str, main_date: str
+) -> list[str]:
     """A bullet for each step that jobs failed at, with those jobs under it."""
     by_step: dict[str, list[str]] = {}
     for job, step in failed.items():
@@ -147,7 +149,7 @@ def failure_lines(failed: dict[str, str], on_main: Sequence[str], main_url: str)
     for step, jobs in by_step.items():
         lines.append(f'* Failed at `{step}`:' if step else '* Failed outside of a step:')
         for job in sorted(jobs):
-            also = f' (also failed in [the last scheduled run on main]({main_url}))'
+            also = f' (also failed in [the scheduled run on main on {main_date}]({main_url}))'
             lines.append(f'  * `{job}`{also if job in on_main else ""}')
     return lines
 
@@ -156,7 +158,7 @@ def report(
     branch: str,
     runs: dict[str, Run | None],
     failures: dict[str, dict[str, str] | None],
-    main: dict[str, tuple[str, Sequence[str]]],
+    main: dict[str, tuple[str, str, Sequence[str]]],
     *,
     lookup_failed: Collection[str] = (),
     main_failed: Collection[str] = (),
@@ -168,8 +170,8 @@ def report(
         runs: Each workflow's run on that branch.
         failures: For each workflow that failed, its failed jobs and their steps,
             or None if they couldn't be listed.
-        main: For each workflow with a scheduled run on main, the last one's URL
-            and the jobs that failed in it.
+        main: For each workflow with a scheduled run on main, the last one's URL,
+            the date it started, and the jobs that failed in it.
         lookup_failed: The workflows whose run couldn't be looked up.
         main_failed: The workflows whose last scheduled run on main couldn't be
             looked up.
@@ -197,8 +199,13 @@ def report(
         lines.append(f'* [{title}]({run["url"]}): {result}')
     for workflow, failed in failures.items():
         if failed:
-            url, on_main = main.get(workflow, ('', ()))
-            lines += ['', f'{WORKFLOWS[workflow]}:', '', *failure_lines(failed, on_main, url)]
+            url, date, on_main = main.get(workflow, ('', '', ()))
+            lines += [
+                '',
+                f'{WORKFLOWS[workflow]}:',
+                '',
+                *failure_lines(failed, on_main, url, date),
+            ]
             if workflow in main_failed:
                 lines += ['', "Couldn't look up the last scheduled run on main to compare with."]
     return '\n'.join(lines) + '\n'
@@ -228,7 +235,7 @@ def main():
     # From here on, an error from GitHub leaves something out of the report
     # rather than losing it, and with it the hours spent waiting.
     failures: dict[str, dict[str, str] | None] = {}
-    on_main: dict[str, tuple[str, Sequence[str]]] = {}
+    on_main: dict[str, tuple[str, str, Sequence[str]]] = {}
     main_failed: set[str] = set()
     for workflow, run in runs.items():
         if run is None or run['status'] != 'completed' or run['conclusion'] == 'success':
@@ -245,7 +252,8 @@ def main():
             last = retry(find_last)
             if last is not None:
                 failed_on_main = retry(functools.partial(failed_jobs, args.repo, last))
-                on_main[workflow] = (last['url'], list(failed_on_main))
+                date = last['createdAt'][:10]
+                on_main[workflow] = (last['url'], date, list(failed_on_main))
         except subprocess.CalledProcessError:
             main_failed.add(workflow)
     comment = report(
