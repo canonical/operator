@@ -66,13 +66,17 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/results"
           # Usage: check TARGET NAME [OPTION...]. The results go in NAME.json.
+          # --timeout is per charm. If every charm hangs, the unit run takes two
+          # rounds of four workers, then static and common/ one each: 20 minutes
+          # at 300 seconds, inside the job's 30, so the results are still
+          # checked and uploaded. The slowest charm takes about 75 seconds.
           check() {
             # --no-fail: the next step decides whether the results are good enough.
             hyrum check "$1" \
               --charms-dir "$RUNNER_TEMP/charms" \
               --patch "ops @ $GITHUB_WORKSPACE" \
               --workers 4 \
-              --timeout 600 \
+              --timeout 300 \
               --save "$RUNNER_TEMP/results/$2.json" \
               --log-dir "$RUNNER_TEMP/results/$1" \
               --no-fail \
