@@ -106,6 +106,17 @@ def test_any_other_status_fails(
     assert PASSING[target, charm] in output
 
 
+def test_a_branch_is_named_as_hyrum_names_its_checkout(run: Run):
+    """Hyrum puts a branch other than the default in `<name>-<branch>`."""
+    run.charms.write_text(CHARMS.replace('one-operator,,', 'one-operator,v2,'))
+    for key in [key for key in run.outcomes if key[1] == 'canonical/one-operator']:
+        renamed = (key[0], 'canonical/one-operator-v2')
+        run.outcomes[renamed] = run.outcome(renamed[1], 'passed')
+        run.logs[renamed] = run.logs.pop(key)
+        del run.outcomes[key]
+    assert run.main() == 0
+
+
 def test_a_charm_that_was_not_run_fails(run: Run, capsys: pytest.CaptureFixture[str]):
     key = ('unit', 'canonical/many-operators/machines')
     del run.outcomes[key], run.logs[key]

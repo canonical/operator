@@ -54,7 +54,10 @@ def expected(charms_csv: pathlib.Path) -> list[tuple[str, str]]:
     pairs: list[tuple[str, str]] = []
     with charms_csv.open(newline='') as file:
         for row in csv.DictReader(file):
-            repo = '/'.join(row['Repository'].rstrip('/').split('/')[-2:])
+            owner, name = row['Repository'].rstrip('/').split('/')[-2:]
+            # Hyrum clones a branch other than the default into `<name>-<branch>`.
+            branch = row['Branch (if not the default)']
+            repo = f'{owner}/{name}-{branch}' if branch else f'{owner}/{name}'
             if not row['Charms'].split() or not row['Targets'].split():
                 raise ValueError(f'{repo} needs at least one charm and one target')
             for target in row['Targets'].split():
