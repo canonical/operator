@@ -262,7 +262,7 @@ exclude = ["tracing/ops_tracing/vendor/*"]
     "line-too-long",  # E501: The failure messages read best kept whole.
 ]
 ".github/release/release-check-results.py" = [
-    "start-process-with-partial-path",  # S607
+    "start-process-with-partial-path",  # S607: Calls gh by name, as the workflow has it on PATH.
 ]
 "docs/custom_conf.py" = [
     "undocumented-public-module",  # D100
