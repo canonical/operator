@@ -12,7 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Support legacy ops.main.main() import."""
+"""Legacy module that keeps ``ops.main.main()`` working for charms written before Ops 2.16.
+
+Modern charms should use `ops.main() <#ops-main-entry-point>`_ instead.
+"""
 
 from __future__ import annotations
 
