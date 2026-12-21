@@ -16,7 +16,7 @@ Changes are proposed as [pull requests on GitHub](https://github.com/canonical/o
 - Sequence your commits logically if possible. But don't worry too much -- we'll squash to `main` after review.
 - Don't force-push after review has started.
 - Follow [conventional commit style](https://www.conventionalcommits.org/en/) for the PR title (not required for individual commits). We consider Ops too small a project to use scopes, so we don't use them.
-- The PR title becomes a line in the changelog. If nobody can use the change yet, such as the groundwork for a feature that isn't public, add a line to the PR description that says only `Changelog: none`, and the change is left out.
+- The PR title becomes a line in the changelog. If nobody can use the change yet, such as the groundwork for a feature that isn't public, add a line to the PR description that says only `Changelog: none`, and the change is left out. If such a change is reverted later, the revert needs the line too, or it's listed as a breaking change.
 
 ## Branch updates
 
