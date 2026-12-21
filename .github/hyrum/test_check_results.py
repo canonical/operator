@@ -142,6 +142,27 @@ def test_a_second_run_of_a_target_counts(run: Run, status: str, code: int):
     assert run.main() == code
 
 
+@pytest.mark.parametrize(('status', 'code'), [('passed', 0), ('failed', 1)])
+def test_a_skip_in_the_first_run_does_not_hide_the_second(run: Run, status: str, code: int):
+    charm = 'canonical/many-operators/machines'
+    run.outcomes['unit', charm] = run.outcome(charm, 'skipped')
+    run.results.mkdir()
+    (run.results / 'unit-common.json').write_text(
+        json.dumps({'outcomes': [run.outcome(charm, status)]})
+    )
+    assert run.main() == code
+
+
+@pytest.mark.parametrize('field', ['error', 'skip_reason'])
+def test_the_problem_falls_back_from_the_summary(
+    run: Run, field: str, capsys: pytest.CaptureFixture[str]
+):
+    charm = 'canonical/one-operator'
+    run.outcomes['unit', charm] = run.outcome(charm, 'failed', **{field: 'what went wrong'})
+    assert run.main() == 1
+    assert f'| {charm} | unit | failed: what went wrong |' in capsys.readouterr().out
+
+
 def test_missing_results_fail(run: Run):
     assert check_results.main(run.charms, run.results) == 1
 
