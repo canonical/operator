@@ -49,12 +49,12 @@ SKIP = {
     'postgresql-operator',
     'postgresql-k8s-operator',
     'mysql-operators',
-    'hello-kubecon',  # Not in the canonical org anyway (jnsgruk).
-    'hello-juju-charm',  # Not in the canonical org anyway (juju).
-    # Handled by charm-tests.yaml, or by hyrum.yaml's larger list.
+    'hello-juju-charm',
     'alertmanager-k8s-operator',
     'prometheus-k8s-operator',
     'grafana-k8s-operator',
+    # Not in the canonical org (jnsgruk), and not in either list.
+    'hello-kubecon',
     # This has a redirect, which is too complicated to handle for now.
     'bundle-jupyter',
     # Not ops.
