@@ -180,7 +180,7 @@ The [canonical/hyrum](https://github.com/canonical/hyrum) tool is useful for aut
 
 ### Regression testing against existing charms
 
-Every pull request runs the unit tests of the charms in [`.github/hyrum/charms.csv`](.github/hyrum/charms.csv) with `ops` from the pull request, using Hyrum. All of them have to pass.
+Every pull request runs the tests listed for each charm in [`.github/hyrum/charms.csv`](.github/hyrum/charms.csv) (unit tests, and static checks for some) with `ops` from the pull request, using Hyrum. All of them have to pass.
 
 Each charm is pinned to a commit. We rely on automation to [update the pins](.github/actions/update-charm-pins/) each month. The script can be run locally too.
 
