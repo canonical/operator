@@ -122,7 +122,7 @@ def test_report():
     assert (
         comment
         == """\
-**Integration and profile tests on `release-prep-3.11.0`**
+**Release checks on `release-prep-3.11.0`**
 
 * [Integration tests](https://run): 3 jobs failed.
 * [Example charm integration tests](https://run): passed.

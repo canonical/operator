@@ -174,7 +174,7 @@ def report(
         main_failed: The workflows whose last scheduled run on main couldn't be
             looked up.
     """
-    lines = [f'**Integration and profile tests on `{branch}`**', '']
+    lines = [f'**Release checks on `{branch}`**', '']
     for workflow, run in runs.items():
         title = WORKFLOWS[workflow]
         if run is None and workflow in lookup_failed:
