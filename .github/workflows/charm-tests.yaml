@@ -88,8 +88,12 @@ jobs:
           # isn't a charm, and hyrum only runs directories that look like one.
           # It has to run after the two charms, not beside them: hyrum patches
           # common/ for them too, and would undo that when common/ finished.
-          echo 'name: placeholder' > "$RUNNER_TEMP/charms/canonical/postgresql-operators/common/metadata.yaml"
-          check unit unit-common --repo 'common$'
+          # If common/ has gone, the next step reports it as not run.
+          common="$RUNNER_TEMP/charms/canonical/postgresql-operators/common"
+          if [[ -d "$common" ]]; then
+            echo 'name: placeholder' > "$common/metadata.yaml"
+            check unit unit-common --repo 'common$'
+          fi
 
       - name: Check that every charm passed
         run: python3 .github/hyrum/check-results.py .github/hyrum/charms.csv "$RUNNER_TEMP/results"
