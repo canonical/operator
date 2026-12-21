@@ -17,13 +17,14 @@ workflow.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import pathlib
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Sequence
-from typing import Any
+from collections.abc import Callable, Collection, Sequence
+from typing import Any, TypeVar
 
 # The workflows that propose-release starts on the release branch, and what to
 # call them. A maintenance branch may not have them all.
@@ -38,8 +39,11 @@ FAILED = ('failure', 'timed_out', 'cancelled', 'startup_failure')
 # run is only reported as missing after this many seconds.
 GRACE = 180
 INTERVAL = 60
+# How many times to ask GitHub before giving up, outside the wait for the runs.
+ATTEMPTS = 3
 
 Run = dict[str, Any]
+T = TypeVar('T')
 
 
 def gh(*args: str) -> str:
@@ -57,6 +61,18 @@ def newest_run(repo: str, workflow: str, branch: str, event: str, *extra: str) -
         )
     )
     return runs[0] if runs else None
+
+
+def retry(call: Callable[[], T], attempts: int = ATTEMPTS) -> T:
+    """Call, trying again after an error from GitHub, and raise the last error."""
+    try:
+        return call()
+    except subprocess.CalledProcessError as e:
+        if attempts <= 1:
+            raise
+        print(f"Couldn't ask GitHub, trying again: {e}", file=sys.stderr)
+        time.sleep(INTERVAL)
+        return retry(call, attempts - 1)
 
 
 def head_commit(repo: str, branch: str) -> str:
@@ -87,13 +103,17 @@ def wait_for_runs(
     *,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
+    lookup_failed: set[str] | None = None,
 ) -> dict[str, Run | None]:
     """Wait until every workflow's run is done, and return the runs.
 
     A run that's still going after ``timeout`` seconds is returned as it is. A
     failure to ask GitHub is tried again, since one shouldn't lose hours of
-    waiting.
+    waiting. The workflows whose last lookup failed are added to
+    ``lookup_failed``, so that one with no run isn't reported as having none.
     """
+    if lookup_failed is None:
+        lookup_failed = set()
     start = clock()
     runs: dict[str, Run | None] = dict.fromkeys(WORKFLOWS)
     while True:
@@ -103,6 +123,9 @@ def wait_for_runs(
                     runs[workflow] = find(workflow) or run
                 except subprocess.CalledProcessError as e:
                     print(f"Couldn't look up {workflow}: {e}", file=sys.stderr)
+                    lookup_failed.add(workflow)
+                else:
+                    lookup_failed.discard(workflow)
         waited = clock() - start
         waiting = [
             workflow
@@ -132,21 +155,31 @@ def failure_lines(failed: dict[str, str], on_main: Sequence[str], main_url: str)
 def report(
     branch: str,
     runs: dict[str, Run | None],
-    failures: dict[str, dict[str, str]],
+    failures: dict[str, dict[str, str] | None],
     main: dict[str, tuple[str, Sequence[str]]],
+    *,
+    lookup_failed: Collection[str] = (),
+    main_failed: Collection[str] = (),
 ) -> str:
     """The comment, in Markdown.
 
     Args:
         branch: The release branch.
         runs: Each workflow's run on that branch.
-        failures: For each workflow that failed, its failed jobs and their steps.
+        failures: For each workflow that failed, its failed jobs and their steps,
+            or None if they couldn't be listed.
         main: For each workflow with a scheduled run on main, the last one's URL
             and the jobs that failed in it.
+        lookup_failed: The workflows whose run couldn't be looked up.
+        main_failed: The workflows whose last scheduled run on main couldn't be
+            looked up.
     """
     lines = [f'**Integration and profile tests on `{branch}`**', '']
     for workflow, run in runs.items():
         title = WORKFLOWS[workflow]
+        if run is None and workflow in lookup_failed:
+            lines.append(f"* {title}: couldn't look up its run.")
+            continue
         if run is None:
             lines.append(f'* {title}: no run on this branch.')
             continue
@@ -155,6 +188,8 @@ def report(
             result = 'still running when this was written.'
         elif run['conclusion'] == 'success':
             result = 'passed.'
+        elif failed is None:
+            result = f"finished as `{run['conclusion']}`, but its jobs couldn't be listed."
         elif failed:
             result = f'{len(failed)} {"job" if len(failed) == 1 else "jobs"} failed.'
         else:
@@ -164,6 +199,8 @@ def report(
         if failed:
             url, on_main = main.get(workflow, ('', ()))
             lines += ['', f'{WORKFLOWS[workflow]}:', '', *failure_lines(failed, on_main, url)]
+            if workflow in main_failed:
+                lines += ['', "Couldn't look up the last scheduled run on main to compare with."]
     return '\n'.join(lines) + '\n'
 
 
@@ -179,23 +216,47 @@ def main():
     # Only runs of the branch's current commit count. A release that's proposed
     # again reuses the branch name, and the newest run listed for it may still be
     # one from the last attempt.
-    commit = head_commit(args.repo, args.branch)
+    commit = retry(functools.partial(head_commit, args.repo, args.branch))
+    lookup_failed: set[str] = set()
     runs = wait_for_runs(
         lambda workflow: newest_run(
             args.repo, workflow, args.branch, 'workflow_dispatch', '--commit', commit
         ),
         args.timeout_minutes * 60,
+        lookup_failed=lookup_failed,
     )
-    failures: dict[str, dict[str, str]] = {}
+    # From here on, an error from GitHub leaves something out of the report
+    # rather than losing it, and with it the hours spent waiting.
+    failures: dict[str, dict[str, str] | None] = {}
     on_main: dict[str, tuple[str, Sequence[str]]] = {}
+    main_failed: set[str] = set()
     for workflow, run in runs.items():
         if run is None or run['status'] != 'completed' or run['conclusion'] == 'success':
             continue
-        failures[workflow] = failed_jobs(args.repo, run)
-        last = newest_run(args.repo, workflow, 'main', 'schedule', '--status', 'completed')
-        if last is not None:
-            on_main[workflow] = (last['url'], list(failed_jobs(args.repo, last)))
-    args.output.write_text(report(args.branch, runs, failures, on_main))
+        try:
+            failures[workflow] = retry(functools.partial(failed_jobs, args.repo, run))
+        except subprocess.CalledProcessError:
+            failures[workflow] = None
+            continue
+        find_last = functools.partial(
+            newest_run, args.repo, workflow, 'main', 'schedule', '--status', 'completed'
+        )
+        try:
+            last = retry(find_last)
+            if last is not None:
+                failed_on_main = retry(functools.partial(failed_jobs, args.repo, last))
+                on_main[workflow] = (last['url'], list(failed_on_main))
+        except subprocess.CalledProcessError:
+            main_failed.add(workflow)
+    comment = report(
+        args.branch,
+        runs,
+        failures,
+        on_main,
+        lookup_failed=lookup_failed,
+        main_failed=main_failed,
+    )
+    args.output.write_text(comment)
 
 
 if __name__ == '__main__':

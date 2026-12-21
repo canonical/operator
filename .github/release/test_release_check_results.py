@@ -32,6 +32,8 @@ def load(name: str) -> types.ModuleType:
 results = load('release-check-results')
 
 INTEGRATION, EXAMPLES, PROFILES = results.WORKFLOWS
+# More failures than any number of attempts.
+ATTEMPTS_FOREVER = 1_000
 
 
 class Clock:
@@ -165,6 +167,92 @@ def test_only_runs_of_the_branch_head_are_reported(
     )
     results.main()
     assert '* [Integration tests](https://new): passed.\n' in output.read_text()
+
+
+def release_gh(broken: str = '', times: int = ATTEMPTS_FOREVER) -> Any:
+    """A gh for a release whose integration run failed in `a`, as on main.
+
+    Any call whose arguments contain ``broken`` fails, the first ``times`` times.
+    """
+    failures = iter(range(times))
+
+    def gh(*args: str) -> str:
+        call = ' '.join(args)
+        if broken and broken in call and next(failures, None) is not None:
+            raise subprocess.CalledProcessError(1, 'gh')
+        if args[0] == 'api' and '/commits/' in args[1]:
+            return 'sha\n'
+        if args[0] == 'api':
+            step = {'name': 'Test', 'conclusion': 'failure'}
+            return json.dumps({'name': 'a', 'conclusion': 'failure', 'steps': [step]}) + '\n'
+        if '--branch main' in call:
+            return json.dumps([
+                {**run(conclusion='failure'), 'databaseId': 2, 'url': 'https://main'}
+            ])
+        return json.dumps([run(conclusion='failure') if INTEGRATION in call else run()])
+
+    return gh
+
+
+def run_main(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, gh: Any) -> str:
+    """Run the script with a fake gh, without waiting, and return the comment."""
+    output = tmp_path / 'comment.md'
+    monkeypatch.setattr(results, 'gh', gh)
+    monkeypatch.setattr(results.time, 'sleep', lambda _: None)
+    monkeypatch.setattr(
+        sys,
+        'argv',
+        ['release-check-results.py', '--repo', 'o/r', '--branch', 'b', '--output', str(output)],
+    )
+    results.main()
+    return output.read_text()
+
+
+def test_a_lookup_after_the_wait_is_tried_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+):
+    """One error from GitHub after the wait doesn't change the report."""
+    comment = run_main(monkeypatch, tmp_path, release_gh('runs/1/jobs', times=1))
+    assert '* [Integration tests](https://run): 1 job failed.\n' in comment
+    assert '(also failed in [the last scheduled run on main](https://main))' in comment
+
+
+def test_jobs_that_cannot_be_listed_still_leave_a_report(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+):
+    """The run is still reported when its jobs can't be listed."""
+    comment = run_main(monkeypatch, tmp_path, release_gh('runs/1/jobs'))
+    assert (
+        "* [Integration tests](https://run): finished as `failure`, but its jobs couldn't be"
+        ' listed.\n'
+    ) in comment
+
+
+def test_main_that_cannot_be_looked_up_still_leaves_a_report(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+):
+    """The failed jobs are still reported when main can't be compared with."""
+    comment = run_main(monkeypatch, tmp_path, release_gh('--branch main'))
+    assert '* Failed at `Test`:\n  * `a`\n' in comment
+    assert "Couldn't look up the last scheduled run on main to compare with." in comment
+
+
+def test_a_run_that_cannot_be_looked_up_is_not_called_missing():
+    """A failed lookup isn't reported as the branch having no run."""
+
+    def find(workflow: str):
+        if workflow == EXAMPLES:
+            raise subprocess.CalledProcessError(1, 'gh')
+        return run()
+
+    clock = Clock()
+    lookup_failed: set[str] = set()
+    runs = results.wait_for_runs(
+        find, 10_000, clock=clock, sleep=clock.sleep, lookup_failed=lookup_failed
+    )
+    assert lookup_failed == {EXAMPLES}
+    comment = results.report('b', runs, {}, {}, lookup_failed=lookup_failed)
+    assert "* Example charm integration tests: couldn't look up its run.\n" in comment
 
 
 @pytest.mark.parametrize(
