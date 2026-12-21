@@ -15,6 +15,8 @@ it needs comes from the environment the workflow sets:
                    calls and for the changelog tool's pull request author
                    lookups.
 
+It also reads `$RUNNER_TEMP/public-api.txt`, which an earlier step writes.
+
 It writes the changelog entry for the commits since the last tag to
 `$RUNNER_TEMP/changes-entry.md`, for the later steps, and sets `previous`,
 `version`, `newest` and `date` (the entry's date) as step outputs.
