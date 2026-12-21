@@ -47,9 +47,6 @@ jobs:
           BRANCH: ${{ inputs.branch }}
         run: |
           set -euo pipefail
-          # A run isn't listed straight after it's started. Without this, a
-          # release that's proposed again could pick up the last attempt's runs.
-          sleep 30
           python3 .github/release/release-check-results.py --repo "$GITHUB_REPOSITORY" \
             --branch "$BRANCH" --output "$RUNNER_TEMP/comment.md"
           cat "$RUNNER_TEMP/comment.md" >> "$GITHUB_STEP_SUMMARY"

@@ -59,6 +59,11 @@ def newest_run(repo: str, workflow: str, branch: str, event: str, *extra: str) -
     return runs[0] if runs else None
 
 
+def head_commit(repo: str, branch: str) -> str:
+    """The SHA of the commit at the tip of a branch."""
+    return gh('api', f'repos/{repo}/commits/{branch}', '--jq', '.sha').strip()
+
+
 def failed_jobs(repo: str, run: Run) -> dict[str, str]:
     """The jobs that failed in a run's latest attempt, and the step each failed at."""
     lines = gh(
@@ -171,8 +176,14 @@ def main():
     parser.add_argument('--timeout-minutes', type=float, default=300)
     args = parser.parse_args()
 
+    # Only runs of the branch's current commit count. A release that's proposed
+    # again reuses the branch name, and the newest run listed for it may still be
+    # one from the last attempt.
+    commit = head_commit(args.repo, args.branch)
     runs = wait_for_runs(
-        lambda workflow: newest_run(args.repo, workflow, args.branch, 'workflow_dispatch'),
+        lambda workflow: newest_run(
+            args.repo, workflow, args.branch, 'workflow_dispatch', '--commit', commit
+        ),
         args.timeout_minutes * 60,
     )
     failures: dict[str, dict[str, str]] = {}

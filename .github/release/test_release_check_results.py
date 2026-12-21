@@ -9,8 +9,10 @@ See test_update_release_versions.py for how the tests in this directory are run.
 from __future__ import annotations
 
 import importlib.util
+import json
 import pathlib
 import subprocess
+import sys
 import types
 from typing import Any
 
@@ -133,6 +135,36 @@ Integration tests:
   * `a (4.0/stable)` (also failed in [the last scheduled run on main](https://main))
 """
     )
+
+
+def test_only_runs_of_the_branch_head_are_reported(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+):
+    """A run left from an earlier attempt at the same release isn't reported."""
+    old = {**run(conclusion='failure'), 'url': 'https://old'}
+    new = {**run(), 'url': 'https://new'}
+
+    def gh(*args: str) -> str:
+        if args[0] == 'api' and '/commits/' in args[1]:
+            return 'new-sha\n'
+        if args[0] == 'api':
+            return json.dumps({'name': 'a', 'conclusion': 'failure', 'steps': []}) + '\n'
+        if 'main' in args:
+            return '[]'
+        # The newest run listed for the branch is the old attempt's, unless
+        # the lookup asks for the new commit.
+        latest = new if args[args.index('--commit') + 1] == 'new-sha' else old
+        return json.dumps([latest])
+
+    output = tmp_path / 'comment.md'
+    monkeypatch.setattr(results, 'gh', gh)
+    monkeypatch.setattr(
+        sys,
+        'argv',
+        ['release-check-results.py', '--repo', 'o/r', '--branch', 'b', '--output', str(output)],
+    )
+    results.main()
+    assert '* [Integration tests](https://new): passed.\n' in output.read_text()
 
 
 @pytest.mark.parametrize(
