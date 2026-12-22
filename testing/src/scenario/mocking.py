@@ -1297,7 +1297,8 @@ class _MockPebbleClient(_TestingPebbleClient):
         if outcome.failure_mode is ServiceFailureMode.EXEC_ERROR:
             # Pebble words this differently for a command without a slash, but a
             # charm is unlikely to care which one it gets. Pebble rejects a plan
-            # with no command, but nothing here does, so use the service name.
+            # with no command, but ops.testing accepts one, so use the service
+            # name.
             command = (service.command.split() or [service.name])[0]
             reason = f'cannot start service: fork/exec {command}: no such file or directory'
             log = [f'{_rfc3339_now()} ERROR {reason}']
