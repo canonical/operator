@@ -17,6 +17,7 @@ from __future__ import annotations
 import dataclasses
 import enum
 import functools
+import logging
 import pathlib
 import tempfile
 import typing
@@ -33,6 +34,7 @@ except ImportError:
 
 import ops
 import ops.charm
+import ops.storage
 from ops import testing
 from ops._main import _Abort
 from ops.hookcmds import StatusName
@@ -372,6 +374,54 @@ storage:
         'StorageAttachedEvent',
         'StorageAttachedEvent',
     ]
+
+
+def test_deferred_storage_event_dropped_after_storage_removed(
+    request: pytest.FixtureRequest,
+    fake_script: FakeScript,
+    caplog: pytest.LogCaptureFixture,
+):
+    class MyCharm(ops.CharmBase):
+        def __init__(self, framework: ops.Framework):
+            super().__init__(framework)
+            self.seen: list[str] = []
+            self.framework.observe(self.on['stor'].storage_detaching, self._on_detaching)
+
+        def _on_detaching(self, event: ops.StorageDetachingEvent):
+            self.seen.append(event.handle.path)
+            event.defer()
+
+    meta = ops.CharmMeta.from_yaml("""
+name: my-charm
+storage:
+  stor:
+    type: filesystem
+""")
+    fake_script.write(
+        'storage-get',
+        """echo '{"kind": "filesystem", "location": "/var/srv/stor/0"}'""",
+    )
+    fake_script.write('storage-list', """echo '["stor/0"]'""")
+    framework = create_framework(request, meta=meta)
+    charm = MyCharm(framework)
+    charm.on['stor'].storage_detaching.emit(ops.Storage('stor', 0, charm.model._backend))
+    assert len(charm.seen) == 1
+    assert len(tuple(framework._storage.notices())) == 1
+
+    # The storage is gone by the time the deferred event would be re-emitted.
+    fake_script.write('storage-list', "echo '[]'")
+    fake_script.write('storage-get', 'exit 1')
+    # The model caches the storage list, so forget it as a fresh dispatch would.
+    charm.model.storages._invalidate('stor')
+    with caplog.at_level(logging.WARNING, logger='ops.framework'):
+        framework.reemit()
+
+    assert len(charm.seen) == 1
+    assert tuple(framework._storage.notices()) == ()
+    with pytest.raises(ops.storage.NoSnapshotError):
+        framework._storage.load_snapshot(charm.seen[0])
+    assert 'Dropping deferred event' in caplog.text
+    assert 'storage stor/0 no longer exists' in caplog.text
 
 
 def test_workload_events(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch):
