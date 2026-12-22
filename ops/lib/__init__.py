@@ -97,7 +97,7 @@ def use(name: str, api: int, author: str) -> ModuleType:
     raise ImportError(msg, name=name)
 
 
-def autoimport():
+def autoimport() -> None:
     """Find all libs in the path and enable use of them.
 
     Call this function only when a package has been installed or sys.path has been
@@ -240,7 +240,7 @@ def _parse_lib(spec: ModuleSpec) -> _Lib | None:
                         _Missing(libinfo),
                     )
                     return None
-    except Exception as e:
+    except Exception as e:  # ruff: ignore[blind-except]  # Any failure means it isn't a library.
         logger.debug('      Failed: %s', e)
         return None
 

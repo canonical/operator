@@ -96,8 +96,9 @@ def setup_root_logging(
     ) -> None:
         logger.error('Uncaught exception while in charm code:', exc_info=(etype, value, tb))
         if exc_stderr:
-            print(f'Uncaught {etype.__name__} in charm code: {value}', file=sys.stderr)
-            print('Use `juju debug-log` to see the full traceback.', file=sys.stderr)
+            # An uncaught exception is reported on stderr as well as logged.
+            print(f'Uncaught {etype.__name__} in charm code: {value}', file=sys.stderr)  # ruff: ignore[print]
+            print('Use `juju debug-log` to see the full traceback.', file=sys.stderr)  # ruff: ignore[print]
         _log_security_event(
             _SecurityEventLevel.WARN,
             _SecurityEvent.SYS_CRASH,

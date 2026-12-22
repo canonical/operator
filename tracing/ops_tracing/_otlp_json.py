@@ -46,7 +46,7 @@ def encode_spans(spans: Sequence[ReadableSpan]) -> bytes:
     resource_cache: dict[Resource, tuple] = {}
     scope_cache: dict[InstrumentationScope, tuple] = {}
 
-    def linearise(span: ReadableSpan):
+    def linearise(span: ReadableSpan) -> tuple[tuple, tuple]:
         r = span.resource
         if r not in resource_cache:
             resource_cache[r] = (r.schema_url, tuple(r.attributes.items()))
@@ -85,7 +85,7 @@ def encode_spans(spans: Sequence[ReadableSpan]) -> bytes:
     return json.dumps(rv, separators=(',', ':')).encode('utf-8')
 
 
-def _resource(resource: Resource):
+def _resource(resource: Resource) -> dict[str, Any]:
     # TODO: add schema_url once that lands in opentelemetry-sdk
     return _attributes(resource)
 
@@ -153,7 +153,7 @@ def _value(v: Any) -> dict[str, Any]:
     raise ValueError(f'Cannot convert attribute value of {type(v)=}')
 
 
-def _scope(scope: InstrumentationScope):
+def _scope(scope: InstrumentationScope) -> dict[str, str]:
     rv = {
         'name': scope.name,
         # Upstream code for attrs and schema has landed, but wasn't released yet
@@ -176,7 +176,7 @@ def _flags(trace_flags: int, is_remote: bool) -> int:
     return (_REMOTE if is_remote else _LOCAL) | (int(trace_flags) & 0xFF)
 
 
-def _span(span: ReadableSpan):
+def _span(span: ReadableSpan) -> dict[str, Any]:
     assert span.context  # ruff: ignore[assert]  # SDK invariant: ReadableSpan has a context.
     rv = {
         'name': span.name,
