@@ -360,8 +360,8 @@ class TestExtensions:
             # Extension action is still present.
             assert 'rotate-secret-key' in spec.actions
 
-    def test_local_assumes_merged_with_extension(self, tmp_path: Path):
-        """Local assumes list is merged with extension assumes."""
+    def test_local_assumes_conflicts_with_extension(self, tmp_path: Path):
+        """Local assumes that differ from the extension's are an error, as in charmcraft."""
         with create_tempcharm(
             tmp_path,
             meta={
@@ -373,10 +373,8 @@ class TestExtensions:
                 'assumes': ['juju >= 3.1'],
             },
         ) as charm:
-            spec = _CharmSpec.autoload(charm)
-            assumes = spec.meta['assumes']
-            assert 'k8s-api' in assumes
-            assert 'juju >= 3.1' in assumes
+            with pytest.raises(ValueError, match=r"'assumes' in charmcraft\.yaml conflicts"):
+                _CharmSpec.autoload(charm)
 
     def test_django_extension_has_create_superuser(self, tmp_path: Path):
         """Django extension adds the create-superuser action."""
@@ -411,6 +409,21 @@ class TestExtensions:
                 spec = _CharmSpec.autoload(charm)
             # No extension data merged, but the charm still loads.
             assert spec.meta['name'] == 'my-app'
+
+    def test_unknown_extension_warning_points_at_the_context(self, tmp_path: Path):
+        with create_tempcharm(
+            tmp_path,
+            meta={
+                'type': 'charm',
+                'name': 'my-app',
+                'summary': 'foo',
+                'description': 'foo',
+                'extensions': ['nonexistent-extension'],
+            },
+        ) as charm:
+            with pytest.warns(UserWarning, match='Unknown charmcraft extension') as record:
+                Context(charm)
+            assert record[0].filename == __file__
 
     def test_extension_stripped_from_meta(self, tmp_path: Path):
         """The 'extensions' key should not remain in the loaded meta."""
