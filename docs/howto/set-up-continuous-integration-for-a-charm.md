@@ -134,7 +134,9 @@ A minimal workflow looks like:
 ```yaml
   integration:
     name: Integration / ${{ matrix.task }}
-    runs-on: ubuntu-latest
+    # On GitHub Actions, `charmcraft test` only runs jobs for the runner's own Ubuntu
+    # release, so this must match the system in the "Run spread test" step.
+    runs-on: ubuntu-24.04
     needs:
       - unit
     strategy:
