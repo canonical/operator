@@ -2163,6 +2163,18 @@ class TestStoredState:
             parent._stored.set_default(on=1)
         assert 'on' not in parent._stored._data
 
+    def test_set_default_reserved_key_already_stored(self, request: pytest.FixtureRequest):
+        framework = create_framework(request)
+
+        class StatefulObject(ops.Object):
+            _stored = ops.StoredState()
+
+        parent = StatefulObject(framework, 'key')
+        # Older versions of ops let set_default store 'on'.
+        parent._stored._data['on'] = 1
+        with pytest.raises(AttributeError, match="attribute 'on' is reserved and cannot be set"):
+            parent._stored.set_default(on=2)
+
     def test_set_default_invalid_type(self, request: pytest.FixtureRequest):
         framework = create_framework(request)
 
@@ -2183,8 +2195,8 @@ class TestStoredState:
             _stored = ops.StoredState()
 
         parent = StatefulObject(framework, 'key')
-        # The isinstance check in attribute assignment only looks at the outer
-        # list, so it misses this, but set_default checks the whole value.
+        # Attribute assignment only looks at the type of the outer value, so
+        # it misses this. set_default checks the whole value.
         with pytest.raises(AttributeError, match="attribute 'foo' cannot be stored"):
             parent._stored.set_default(foo=[object()])
         assert 'foo' not in parent._stored._data

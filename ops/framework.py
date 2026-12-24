@@ -1281,14 +1281,14 @@ class BoundStoredState:
         these. Unlike attribute assignment, this accepts tuples.
 
         Raises:
-            AttributeError: if a key that is not already set is ``on``, which is
-                reserved, or if its value contains something other than simple
-                types, so it cannot be stored.
+            AttributeError: if a key is ``on``, which is reserved, or if a key
+                that is not already set cannot be stored because its value
+                contains something other than simple types.
         """
         for k, v in kwargs.items():
+            if k == 'on':
+                raise AttributeError("attribute 'on' is reserved and cannot be set")
             if k not in self._data:
-                if k == 'on':
-                    raise AttributeError("attribute 'on' is reserved and cannot be set")
                 unwrapped = _unwrap_stored(self._data, v)
                 _check_storable(k, unwrapped)
                 self._data[k] = unwrapped
