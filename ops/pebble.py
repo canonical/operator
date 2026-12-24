@@ -948,6 +948,17 @@ class Change:
         )
 
 
+def _without_nulls(raw: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Return a copy of raw without its null values.
+
+    A key with nothing after it in YAML, such as a bare ``services:`` header,
+    is null once loaded. Pebble treats that the same as leaving the key out.
+    Only the top level is changed: nulls inside a value, such as in a
+    service's ``environment``, are kept as given.
+    """
+    return {k: v for k, v in (raw or {}).items() if v is not None}
+
+
 def _get_unknown_fields(dct: Mapping[str, Any], known: Collection[str]) -> dict[str, Any]:
     """Return a copy of the keys of a layer dict that aren't modelled.
 
@@ -975,11 +986,11 @@ class Plan:
     _unknown_fields: dict[str, Any]
 
     def __init__(self, raw: str | PlanDict | None = None):
-        if isinstance(raw, str):  # ruff: ignore[if-else-block-instead-of-if-exp]
-            d = yaml.safe_load(raw) or {}  # type: ignore
+        if isinstance(raw, str):
+            loaded: Mapping[str, Any] | None = yaml.safe_load(raw)
         else:
-            d = raw or {}
-        d = typing.cast('PlanDict', d)
+            loaded = raw
+        d = typing.cast('PlanDict', _without_nulls(loaded))
 
         self._raw = raw
         self._services = {
@@ -1076,11 +1087,11 @@ class Layer:
     _unknown_fields: dict[str, Any]
 
     def __init__(self, raw: str | LayerDict | None = None):
-        if isinstance(raw, str):  # ruff: ignore[if-else-block-instead-of-if-exp]
-            d = yaml.safe_load(raw) or {}  # type: ignore
+        if isinstance(raw, str):
+            loaded: Mapping[str, Any] | None = yaml.safe_load(raw)
         else:
-            d = raw or {}
-        d = typing.cast('LayerDict', d)
+            loaded = raw
+        d = typing.cast('LayerDict', _without_nulls(loaded))
 
         self.summary = d.get('summary', '')
         self.description = d.get('description', '')
@@ -1232,7 +1243,7 @@ class Service:
 
     def __init__(self, name: str, raw: ServiceDict | None = None):
         self.name = name
-        dct: ServiceDict = raw or {}
+        dct = typing.cast('ServiceDict', _without_nulls(raw))
         self.summary = dct.get('summary', '')
         self.description = dct.get('description', '')
         self.startup = dct.get('startup', '')
@@ -1417,7 +1428,7 @@ class Check:
 
     def __init__(self, name: str, raw: CheckDict | None = None):
         self.name = name
-        dct: CheckDict = raw or {}
+        dct = typing.cast('CheckDict', _without_nulls(raw))
         self.override = dct.get('override', '')
         try:
             level: CheckLevel | str = CheckLevel(dct.get('level', ''))
@@ -1541,7 +1552,7 @@ class LogTarget:
 
     def __init__(self, name: str, raw: LogTargetDict | None = None):
         self.name = name
-        dct: LogTargetDict = raw or {}
+        dct = typing.cast('LogTargetDict', _without_nulls(raw))
         self.override = dct.get('override', '')
         self.type = dct.get('type', '')
         self.location = dct.get('location', '')
@@ -2016,6 +2027,8 @@ class ExecProcess(Generic[AnyStr]):
         threads: list[threading.Thread],
         stdin_thread: threading.Thread | None = None,
         output_errors: list[Exception] | None = None,
+        stdin_errors: list[Exception] | None = None,
+        finished: threading.Event | None = None,
     ):
         self.stdin = stdin
         self.stdout = stdout
@@ -2033,6 +2046,8 @@ class ExecProcess(Generic[AnyStr]):
         self._threads = threads
         self._stdin_thread = stdin_thread
         self._output_errors = output_errors if output_errors is not None else []
+        self._stdin_errors = stdin_errors if stdin_errors is not None else []
+        self._finished = finished if finished is not None else threading.Event()
         self._waited = False
 
     def __del__(self):
@@ -2049,13 +2064,17 @@ class ExecProcess(Generic[AnyStr]):
         Raises:
             ChangeError: if there was an error starting or running the process.
             ExecError: if the process exits with a non-zero exit code.
-            Exception: whatever writing to the ``stdout`` or ``stderr`` passed to
-                :meth:`Client.exec` raised. The process isn't stopped: it keeps
-                running, the rest of that output is discarded, and the exception
-                is raised once the process has finished, instead of
-                :class:`ExecError`. If another exception is raised instead,
-                for example :class:`ChangeError` or :class:`TimeoutError`, the
-                writer's exception is its ``__cause__``.
+            Exception: whatever reading the ``stdin`` or writing to the
+                ``stdout`` or ``stderr`` passed to :meth:`Client.exec` raised.
+                If reading failed, the process is killed, and its standard
+                input is ended, so a process it started may act on the part of
+                the input it was sent. If the process had already finished by
+                itself, it didn't need that input, and the error is ignored. If
+                writing failed, the process isn't stopped, and the rest of that
+                output is discarded. The exception is raised once the process
+                has finished, instead of :class:`ExecError`. If another
+                exception is raised instead, for example :class:`ChangeError`
+                or :class:`TimeoutError`, this exception is its ``__cause__``.
         """
         with self._client._start_span('pebble wait'):
             exit_code = self._wait()
@@ -2071,6 +2090,7 @@ class ExecProcess(Generic[AnyStr]):
         try:
             change = self._client.wait_change(self._change_id, timeout=timeout)
         except BaseException as e:
+            self._finished.set()
             # The wait failed or was interrupted, for example because the
             # change didn't finish before the client-side timeout above. The
             # I/O threads may still be blocked on their websockets, so tear
@@ -2079,9 +2099,11 @@ class ExecProcess(Generic[AnyStr]):
             # and at interpreter shutdown block the join of non-daemon
             # threads (#2556).
             self._teardown_after_error()
-            if self._output_errors and isinstance(e, Exception) and e.__cause__ is None:
-                e.__cause__ = self._output_errors[0]
+            errors = self._stdin_errors + self._output_errors
+            if errors and isinstance(e, Exception) and e.__cause__ is None:
+                e.__cause__ = errors[0]
             raise
+        self._finished.set()
 
         # If stdin reader thread is running, stop it
         if self._cancel_stdin is not None:
@@ -2110,17 +2132,25 @@ class ExecProcess(Generic[AnyStr]):
         if self._stderr_ws is not None:
             self._stderr_ws.shutdown()
 
-        if change.err:
-            if self._output_errors:
-                raise ChangeError(change.err, change) from self._output_errors[0]
-            raise ChangeError(change.err, change)
-
-        if self._output_errors:
-            raise self._output_errors[0]
-
         exit_code = -1
         if change.tasks:
             exit_code = change.tasks[0].data.get('exit-code', -1)
+
+        # After a stdin error, the stdin thread kills the process. If the
+        # process had already finished by itself, it never read the input
+        # that failed, so the error doesn't matter.
+        errors = self._output_errors
+        if self._stdin_errors and (change.err or exit_code in _KILLED_EXIT_CODES):
+            errors = self._stdin_errors + errors
+
+        if change.err:
+            if errors:
+                raise ChangeError(change.err, change) from errors[0]
+            raise ChangeError(change.err, change)
+
+        if errors:
+            raise errors[0]
+
         return exit_code
 
     def _join_stdin_thread(self) -> None:
@@ -2177,13 +2207,17 @@ class ExecProcess(Generic[AnyStr]):
             ChangeError: if there was an error starting or running the process.
             ExecError: if the process exits with a non-zero exit code.
             TypeError: if :meth:`Client.exec` was called with the ``stdout`` argument.
-            Exception: whatever writing to the ``stderr`` passed to
-                :meth:`Client.exec` raised. The process isn't stopped: it keeps
-                running, the rest of that output is discarded, and the exception
-                is raised once the process has finished, instead of
-                :class:`ExecError`. If another exception is raised instead,
-                for example :class:`ChangeError` or :class:`TimeoutError`, the
-                writer's exception is its ``__cause__``.
+            Exception: whatever reading the ``stdin`` or writing to the
+                ``stderr`` passed to :meth:`Client.exec` raised. If reading
+                failed, the process is killed, and its standard input is ended,
+                so a process it started may act on the part of the input it was
+                sent. If the process had already finished by itself, it didn't
+                need that input, and the error is ignored. If writing failed,
+                the process isn't stopped, and the rest of that output is
+                discarded. The exception is raised once the process has
+                finished, instead of :class:`ExecError`. If another exception
+                is raised instead, for example :class:`ChangeError` or
+                :class:`TimeoutError`, this exception is its ``__cause__``.
         """
         with self._client._start_span('pebble wait_output'):
             if self.stdout is None:
@@ -2251,31 +2285,73 @@ def _reader_to_websocket(
     encoding: str,
     cancel_reader: int | None = None,
     bufsize: int = 16 * 1024,
+    errors: list[Exception] | None = None,
+    control_ws: _WebSocket | None = None,
+    finished: threading.Event | None = None,
 ) -> None:
-    """Read reader through to EOF and send each chunk read to the websocket."""
+    """Read reader through to EOF and send each chunk read to the websocket.
+
+    If reading or encoding raises and *errors* is given, the exception is
+    appended to *errors*, and the process is killed through *control_ws* so
+    that it doesn't act on part of its input. Once *finished* is set, or after
+    a second, the end of the input is sent, so that a process it started isn't
+    left waiting for more input. Without *errors*, the exception is raised.
+    """
     try:
         while True:
-            if cancel_reader is not None:
-                # Wait for either a read to be ready or the caller to cancel stdin.
-                # If the reader is also ready, drain it first so a cancel that
-                # arrives before this thread runs doesn't drop pending input.
-                result = select.select([cancel_reader, reader], [], [])
-                if reader not in result[0]:
-                    break
+            try:
+                if cancel_reader is not None:
+                    # Wait for either a read to be ready or the caller to cancel stdin.
+                    # If the reader is also ready, drain it first so a cancel that
+                    # arrives before this thread runs doesn't drop pending input.
+                    result = select.select([cancel_reader, reader], [], [])
+                    if reader not in result[0]:
+                        break
 
-            chunk = reader.read(bufsize)
+                chunk = reader.read(bufsize)
+                if isinstance(chunk, str):
+                    chunk = chunk.encode(encoding)
+            except Exception as e:
+                if errors is None:
+                    raise
+                errors.append(e)
+                if control_ws is not None:
+                    _kill_after_stdin_error(control_ws)
+                    # Pebble handles each websocket separately, so ending the
+                    # input straight away could let the process see the end
+                    # before the kill, and act on what it has.
+                    if finished is not None:
+                        finished.wait(_END_AFTER_KILL_TIMEOUT)
+                break
             if not chunk:
                 break
-            if isinstance(chunk, str):
-                chunk = chunk.encode(encoding)
             ws.send_binary(chunk)
 
         ws.send('{"command":"end"}')  # Send "end" command as TEXT frame to signal EOF
     except (websocket.WebSocketException, OSError) as e:
-        # The websocket or cancel pipe was closed underneath us (for example,
+        # The websocket was closed underneath us (for example,
         # because the exec failed and ExecProcess._wait tore the connection
         # down), so there's nowhere to send the rest of the input to.
         logger.debug('exec stdin forwarder stopped: %s', e)
+
+
+# Pebble reports a process killed by a signal as 128 plus the signal number,
+# and versions before 1.1.1 report it as -1.
+_KILLED_EXIT_CODES = (128 + 9, -1)
+
+# How long the stdin thread waits after killing the process before it ends the
+# input anyway, for a process the killed one started.
+_END_AFTER_KILL_TIMEOUT = 1.0
+
+
+def _kill_after_stdin_error(control_ws: _WebSocket) -> None:
+    # Pebble only signals the process itself, not processes it started,
+    # which is why the end of the input is still sent afterwards.
+    msg = json.dumps({'command': 'signal', 'signal': {'name': 'SIGKILL'}}, sort_keys=True)
+    try:
+        control_ws.send(msg)
+    except (websocket.WebSocketException, OSError) as e:
+        logger.debug('exec stdin forwarder could not kill the process: %s', e)
 
 
 def _websocket_to_writer(
@@ -3710,7 +3786,9 @@ class Client:
             cancel_reader: int | None = None
             threads: list[threading.Thread] = []
             stdin_thread: threading.Thread | None = None
+            stdin_errors: list[Exception] = []
             output_errors: list[Exception] = []
+            finished = threading.Event()
 
             if stdin is not None:
                 if _has_fileno(stdin):
@@ -3726,7 +3804,14 @@ class Client:
                     cancel_stdin = _cancel_stdin
 
                 stdin_thread = _start_thread(
-                    _reader_to_websocket, stdin, stdio_ws, encoding, cancel_reader
+                    _reader_to_websocket,
+                    stdin,
+                    stdio_ws,
+                    encoding,
+                    cancel_reader,
+                    errors=stdin_errors,
+                    control_ws=control_ws,
+                    finished=finished,
                 )
                 threads.append(stdin_thread)
                 process_stdin = None
@@ -3786,6 +3871,8 @@ class Client:
                 threads=threads,
                 stdin_thread=stdin_thread,
                 output_errors=output_errors,
+                stdin_errors=stdin_errors,
+                finished=finished,
             )
             return process
 
@@ -3798,7 +3885,11 @@ class Client:
         try:
             sock.connect(self.socket_path)
             url = self._websocket_url(task_id, websocket_id)
-            ws: _WebSocket = websocket.WebSocket(skip_utf8_validation=True)  # type: ignore
+            # The stdin thread can send on the control websocket while the
+            # caller does; websocket-client only locks sends by default from 1.2.
+            ws: _WebSocket = websocket.WebSocket(  # type: ignore
+                skip_utf8_validation=True, enable_multithread=True
+            )
             ws.connect(url, socket=sock)
         except BaseException:
             sock.close()

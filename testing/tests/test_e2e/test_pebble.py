@@ -349,6 +349,26 @@ def test_pebble_plan(
     assert container.services['barserv'].startup == ops.pebble.ServiceStartup.DISABLED
 
 
+def test_restart_unknown_service():
+    # Pebble rejects the whole request when one of the names isn't in the plan, so a
+    # running service is left running.
+    layer = ops.pebble.Layer({'services': {'foo': {'override': 'replace', 'command': 'sleep'}}})
+    container = Container(
+        'foo',
+        can_connect=True,
+        layers={'layer1': layer},
+        service_statuses={'foo': ops.pebble.ServiceStatus.ACTIVE},
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.config_changed(), State(containers={container})) as mgr:
+        with pytest.raises(ops.pebble.APIError) as excinfo:
+            mgr.charm.unit.get_container('foo').restart('foo', 'typo')
+        assert excinfo.value.code == 400
+        state_out = mgr.run()
+    services = state_out.get_container('foo').services
+    assert services['foo'].current == ops.pebble.ServiceStatus.ACTIVE
+
+
 class AddLayerWithoutOverrideCharm(ops.CharmBase):
     def __init__(self, framework: ops.Framework):
         super().__init__(framework)
@@ -480,6 +500,80 @@ def test_exec_writer_error(stream: str, method: str, return_code: int):
         assert healthy.getvalue() == expected_healthy
 
 
+def _bytes_exec_state(return_code: int = 0) -> State:
+    return State(
+        containers={
+            Container(
+                name='foo',
+                can_connect=True,
+                execs={Exec(['foo'], stdout='café', stderr='err', return_code=return_code)},
+            )
+        }
+    )
+
+
+def test_exec_bytes_writers():
+    # With encoding=None, Pebble writes bytes to the stdout and stderr writers.
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), _bytes_exec_state()) as mgr:
+        container = mgr.charm.unit.get_container('foo')
+        stdout = io.BytesIO()
+        stderr = io.BytesIO()
+        proc = container.exec(['foo'], stdout=stdout, stderr=stderr, encoding=None)
+        proc.wait()
+        assert stdout.getvalue() == 'café'.encode()
+        assert stderr.getvalue() == b'err'
+
+
+def test_exec_bytes_wait_output():
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), _bytes_exec_state()) as mgr:
+        container = mgr.charm.unit.get_container('foo')
+        proc = container.exec(['foo'], encoding=None)
+        assert proc.stdin is not None
+        proc.stdin.write(b'input')
+        assert proc.wait_output() == ('café'.encode(), b'err')
+        assert ctx.exec_history['foo'][0].stdin == b'input'
+
+
+def test_exec_bytes_wait_output_error():
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), _bytes_exec_state(return_code=1)) as mgr:
+        container = mgr.charm.unit.get_container('foo')
+        proc = container.exec(['foo'], encoding=None)
+        with pytest.raises(ops.pebble.ExecError) as exc_info:  # type: ignore
+            proc.wait_output()
+        assert exc_info.value.stdout == 'café'.encode()  # type: ignore
+        assert exc_info.value.stderr == b'err'  # type: ignore
+
+
+def test_exec_text_writer_without_encoding():
+    # With encoding=None, Pebble writes bytes, so a text writer fails, and the
+    # error is raised from wait().
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), _bytes_exec_state()) as mgr:
+        container = mgr.charm.unit.get_container('foo')
+        proc = container.exec(['foo'], stdout=io.StringIO(), encoding=None)  # type: ignore
+        with pytest.raises(TypeError):
+            proc.wait()  # type: ignore
+
+
+@pytest.mark.parametrize(
+    ('stdin', 'encoding', 'message'),
+    [
+        ('input', None, 'encoding must be set if stdin is str'),
+        (b'input', 'utf-8', 'encoding must be None if stdin is bytes'),
+    ],
+)
+def test_exec_stdin_encoding_mismatch(stdin: str | bytes, encoding: str | None, message: str):
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), _bytes_exec_state()) as mgr:
+        container = mgr.charm.unit.get_container('foo')
+        with pytest.raises(ValueError, match=message):
+            container.exec(['foo'], stdin=stdin, encoding=encoding)  # type: ignore
+        assert ctx.exec_history.get('foo', []) == []
+
+
 def test_exec_writer_errors_preserve_first():
     # Real Pebble writes each stream in its own thread, so which error it raises when
     # both writers fail depends on timing. Failing stdout first is only what the mock does.
@@ -517,6 +611,39 @@ def test_exec_writer_errors_preserve_first():
             proc.wait()
         assert exc_info.value is first
         assert calls == ['stdout', 'stderr']
+
+
+@pytest.mark.parametrize('stdin_kind', ['encode', 'read'])
+@pytest.mark.parametrize('method', ['wait', 'wait_output'])
+def test_exec_stdin_error(stdin_kind: str, method: str):
+    class ReadRaises(io.StringIO):
+        def read(self, size: int | None = -1) -> str:
+            raise ValueError('I/O operation on closed file.')
+
+    stdin, expected, recorded = {
+        'encode': (io.StringIO('héllo'), UnicodeEncodeError, 'héllo'),
+        'read': (ReadRaises(), ValueError, None),
+    }[stdin_kind]
+    state = State(
+        containers=[Container(name='foo', can_connect=True, execs={Exec(['foo'], stdout='out')})]
+    )
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), state) as mgr:
+        container = mgr.charm.unit.get_container('foo')
+        proc = container.exec(['foo'], stdin=stdin, encoding='ascii')
+        assert ctx.exec_history['foo'][0].stdin == recorded
+        with pytest.raises(expected):
+            getattr(proc, method)()
+
+
+def test_exec_stdin_str_encode_error():
+    state = State(containers=[Container(name='foo', can_connect=True, execs={Exec(['foo'])})])
+    ctx = Context(Charm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    with ctx(ctx.on.start(), state) as mgr:
+        container = mgr.charm.unit.get_container('foo')
+        # The real client encodes str input in exec(), not in a thread.
+        with pytest.raises(UnicodeEncodeError):
+            container.exec(['foo'], stdin='héllo', encoding='ascii')
 
 
 def test_pebble_custom_notice():
@@ -905,6 +1032,115 @@ def test_pebble_stop_check(reset_security_logging: None):
     state_out = ctx.run(ctx.on.config_changed(), state=State(containers={container}))
     info_out = state_out.get_container('foo').get_check_info('chk1')
     assert info_out.status == ops.pebble.CheckStatus.INACTIVE
+
+
+def test_pebble_check_validation_and_ordering():
+    class ValidationCharm(ops.CharmBase):
+        def __init__(self, framework: ops.Framework):
+            super().__init__(framework)
+            framework.observe(self.on.config_changed, self._on_config_changed)
+
+        def _on_config_changed(self, _: ops.EventBase):
+            container = self.unit.get_container('foo')
+            with pytest.raises(ops.pebble.APIError) as exc_info:
+                container.start_checks('a-off', 'unknown-b', 'unknown-a')
+            assert exc_info.value.code == 400
+            assert (
+                exc_info.value.message
+                == 'cannot start checks: cannot find checks in plan: unknown-a, unknown-b'
+            )
+            with pytest.raises(ops.pebble.APIError) as exc_info:
+                container.stop_checks('z-up', 'unknown-a')
+            assert exc_info.value.code == 400
+            assert (
+                exc_info.value.message
+                == 'cannot stop checks: cannot find checks in plan: unknown-a'
+            )
+
+    layer = ops.pebble.Layer({
+        'checks': {
+            'z-up': {'override': 'replace', 'startup': 'enabled', 'threshold': 3},
+            'a-off': {'override': 'replace', 'startup': 'disabled', 'threshold': 3},
+        }
+    })
+    check_infos = frozenset({
+        CheckInfo(
+            'z-up',
+            status=ops.pebble.CheckStatus.UP,
+            level=ops.pebble.CheckLevel.UNSET,
+            startup=ops.pebble.CheckStartup.ENABLED,
+            threshold=3,
+        ),
+        CheckInfo(
+            'a-off',
+            status=ops.pebble.CheckStatus.INACTIVE,
+            level=ops.pebble.CheckLevel.UNSET,
+            startup=ops.pebble.CheckStartup.DISABLED,
+            threshold=3,
+        ),
+    })
+    ctx = Context(ValidationCharm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    container = Container(
+        'foo', can_connect=True, check_infos=check_infos, layers={'layer': layer}
+    )
+    state_out = ctx.run(ctx.on.config_changed(), state=State(containers={container}))
+    assert (
+        state_out.get_container('foo').get_check_info('a-off').status
+        == ops.pebble.CheckStatus.INACTIVE
+    )
+    assert (
+        state_out.get_container('foo').get_check_info('z-up').status == ops.pebble.CheckStatus.UP
+    )
+
+    with ctx(ctx.on.start(), state=State(containers={container})) as mgr:
+        mgr.run()
+        pebble_client = mgr.charm.unit.get_container('foo').pebble
+        assert [info.name for info in pebble_client.get_checks()] == ['a-off', 'z-up']
+        with pytest.raises(ops.pebble.APIError) as exc_info:
+            pebble_client.start_checks([])
+        assert exc_info.value.code == 400
+        assert exc_info.value.message == 'must specify checks for start action'
+        with pytest.raises(ops.pebble.APIError) as exc_info:
+            pebble_client.stop_checks([])
+        assert exc_info.value.code == 400
+        assert exc_info.value.message == 'must specify checks for stop action'
+        assert pebble_client.start_checks(['z-up', 'a-off']) == ['a-off']
+        assert pebble_client.stop_checks(['z-up', 'a-off']) == ['a-off', 'z-up']
+
+
+@pytest.mark.parametrize('action', ['start', 'stop'])
+def test_pebble_check_in_plan_without_check_info(action: str):
+    layer = ops.pebble.Layer({
+        'checks': {
+            'known': {'override': 'replace', 'startup': 'enabled', 'threshold': 3},
+            'no-info': {'override': 'replace', 'startup': 'enabled', 'threshold': 3},
+        }
+    })
+    known = CheckInfo(
+        'known',
+        status=(
+            ops.pebble.CheckStatus.INACTIVE if action == 'start' else ops.pebble.CheckStatus.UP
+        ),
+        startup=ops.pebble.CheckStartup.ENABLED,
+        threshold=3,
+    )
+    ctx = Context(ops.CharmBase, meta={'name': 'foo', 'containers': {'foo': {}}})
+    container = Container('foo', can_connect=True, check_infos={known}, layers={'layer': layer})
+    with ctx(ctx.on.start(), state=State(containers={container})) as mgr:
+        mgr.run()
+        pebble_client = mgr.charm.unit.get_container('foo').pebble
+        change_checks = getattr(pebble_client, f'{action}_checks')
+        # Only the check that isn't in the plan is reported, and nothing is changed.
+        with pytest.raises(ops.pebble.APIError) as exc_info:
+            change_checks(['known', 'no-info', 'unknown'])
+        assert exc_info.value.code == 400
+        assert (
+            exc_info.value.message
+            == f'cannot {action} checks: cannot find checks in plan: unknown'
+        )
+        # A check in the plan without a check info is skipped.
+        assert change_checks(['no-info']) == []
+        assert change_checks(['no-info', 'known']) == ['known']
 
 
 class ReplanCharm(ops.CharmBase):

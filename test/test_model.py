@@ -184,6 +184,46 @@ class TestModel:
             ],
         )
 
+    def test_relation_ids_error_does_not_cache_empty_relations(
+        self, fake_juju_version: None
+    ) -> None:
+        meta = ops.CharmMeta.from_yaml('name: myapp\nrequires:\n  db:\n    interface: pgsql\n')
+        backend = _ModelBackend('myapp/0')
+        model = ops.Model(meta, backend)
+
+        with mock.patch.object(backend, 'relation_ids', side_effect=ops.ModelError('boom')):
+            with pytest.raises(ops.ModelError, match='boom'):
+                model.relations['db']
+
+        with mock.patch.object(backend, 'relation_ids', return_value=[3]) as relation_ids:
+            with mock.patch.object(backend, 'relation_list', return_value=['remote/0']):
+                assert [rel.id for rel in model.relations['db']] == [3]
+                assert [rel.id for rel in model.relations['db']] == [3]
+        assert relation_ids.call_count == 1
+
+    def test_relation_list_error_does_not_cache_partial_relations(
+        self, fake_juju_version: None
+    ) -> None:
+        meta = ops.CharmMeta.from_yaml('name: myapp\nrequires:\n  db:\n    interface: pgsql\n')
+        backend = _ModelBackend('myapp/0')
+        model = ops.Model(meta, backend)
+
+        with mock.patch.object(backend, 'relation_ids', return_value=[3, 4]):
+            with mock.patch.object(
+                backend,
+                'relation_list',
+                side_effect=[['remote/0'], ops.ModelError('boom')],
+            ):
+                with pytest.raises(ops.ModelError, match='boom'):
+                    model.relations['db']
+
+            with mock.patch.object(
+                backend, 'relation_list', return_value=['remote/0']
+            ) as relation_list:
+                assert [rel.id for rel in model.relations['db']] == [3, 4]
+                assert [rel.id for rel in model.relations['db']] == [3, 4]
+            assert relation_list.call_count == 2
+
     def test_relations_immutable(self, harness: ops.testing.Harness[ops.CharmBase]):
         with pytest.raises(AttributeError):
             harness.model.relations = {}  # type: ignore
@@ -1348,6 +1388,24 @@ class TestModel:
             with pytest.raises(TypeError):
                 model.storages.request('data', count_v)  # type: ignore
 
+    def test_storage_list_error_does_not_cache_empty_storages(
+        self, fake_juju_version: None
+    ) -> None:
+        meta = ops.CharmMeta()
+        raw: ops.charm._StorageMetaDict = {'type': 'filesystem'}
+        meta.storages = {'data': ops.StorageMeta('data', raw)}
+        backend = _ModelBackend('myapp/0')
+        model = ops.Model(meta, backend)
+
+        with mock.patch.object(backend, 'storage_list', side_effect=ops.ModelError('boom')):
+            with pytest.raises(ops.ModelError, match='boom'):
+                model.storages['data']
+
+        with mock.patch.object(backend, 'storage_list', return_value=[0]) as storage_list:
+            assert [storage.index for storage in model.storages['data']] == [0]
+            assert [storage.index for storage in model.storages['data']] == [0]
+        assert storage_list.call_count == 1
+
     def test_storages_immutable(self, harness: ops.testing.Harness[ops.CharmBase]):
         with pytest.raises(AttributeError):
             harness.model.storages = {}  # type: ignore
@@ -2256,7 +2314,7 @@ containers:
     def test_restart_fallback(self, container: ops.Container):
         def restart_services(service_names: str):
             container.pebble.requests.append(('restart', service_names))  # type: ignore
-            raise pebble.APIError({}, 400, '', '')
+            raise pebble.APIError({}, 400, '', 'action "restart" is unsupported')
 
         container.pebble.restart_services = restart_services  # type: ignore
         # Setup the Pebble client to respond to a call to get_services()
@@ -2292,6 +2350,21 @@ containers:
         with pytest.raises(pebble.APIError) as excinfo:
             container.restart('foo')
         assert excinfo.value.code == 500
+
+    def test_restart_unknown_service(self, container: ops.Container):
+        def restart_services(service_names: str):
+            container.pebble.requests.append(('restart', service_names))  # type: ignore
+            raise pebble.APIError(
+                {}, 400, '', 'cannot restart services: service "bar" does not exist'
+            )
+
+        container.pebble.restart_services = restart_services  # type: ignore
+        with pytest.raises(pebble.APIError) as excinfo:
+            container.restart('foo', 'bar')
+        assert excinfo.value.code == 400
+        # container.pebble.requests should only contain the `restart` service action.
+        # It must not contain the `stop` service action for 'foo', which Pebble has left running.
+        assert container.pebble.requests == [('restart', ('foo', 'bar'))]  # type: ignore
 
     def test_restart_no_arguments(self, container: ops.Container):
         with pytest.raises(TypeError):
@@ -5152,12 +5225,14 @@ class TestSecretClass:
             expire=expire,
             rotate=ops.SecretRotate.MONTHLY,
         )
+        assert secret.label == 'lab'
 
         # If secret doesn't have an ID, we'll run secret-info-get to fetch it
         secret = self.make_secret(model, label='y')
         assert secret.id is None
         secret.set_info(label='lbl')
         assert secret.id == f'secret://{model._backend.model_uuid}/z'
+        assert secret.label == 'lbl'
 
         assert fake_script.calls(clear=True) == [
             [
@@ -5183,6 +5258,72 @@ class TestSecretClass:
 
         with pytest.raises(TypeError):
             secret.set_info()  # no args provided
+
+    def test_set_info_label_not_sent_on_later_reads(
+        self, model: ops.Model, fake_script: FakeScript
+    ):
+        fake_script.write('secret-set', """exit 0""")
+        fake_script.write('secret-get', """echo '{"foo": "bar"}'""")
+
+        secret = self.make_secret(model, id='x', label='old-label')
+        secret.set_info(label='new-label')
+        assert secret.label == 'new-label'
+        secret.peek_content()
+        secret.get_content(refresh=True)
+
+        secret_uri = f'secret://{model._backend.model_uuid}/x'
+        assert fake_script.calls(clear=True) == [
+            ['secret-set', '--label', 'new-label', secret_uri],
+            ['secret-get', '--format=json', secret_uri, '--peek'],
+            ['secret-get', '--format=json', secret_uri, '--refresh'],
+        ]
+
+    def test_set_info_label_not_sent_on_later_reads_pre36(
+        self, model_pre36: ops.Model, fake_script: FakeScript
+    ):
+        fake_script.write('secret-set', """exit 0""")
+        fake_script.write('secret-get', """echo '{"foo": "bar"}'""")
+        fake_script.write(
+            'secret-info-get', """echo '{"x": {"label": "old-label", "revision": 1}}'"""
+        )
+
+        secret = self.make_secret(model_pre36, id='x', label='old-label')
+        secret.set_info(label='new-label')
+        assert secret.label == 'new-label'
+        secret.peek_content()
+        secret.get_content(refresh=True)
+
+        secret_uri = f'secret://{model_pre36._backend.model_uuid}/x'
+        assert fake_script.calls(clear=True) == [
+            ['secret-get', '--format=json', secret_uri, '--peek'],
+            ['secret-info-get', '--format=json', secret_uri],
+            ['secret-set', '--label', 'new-label', secret_uri, mock.ANY],
+            ['secret-get', '--format=json', secret_uri, '--peek'],
+            ['secret-get', '--format=json', secret_uri, '--refresh'],
+        ]
+
+    @pytest.mark.parametrize('label', (None, ''))
+    def test_set_info_without_label_keeps_label(
+        self, model: ops.Model, fake_script: FakeScript, label: str | None
+    ):
+        fake_script.write('secret-set', """exit 0""")
+        fake_script.write('secret-get', """echo '{"foo": "bar"}'""")
+
+        secret = self.make_secret(model, id='x', label='lbl')
+        # Juju ignores an empty label.
+        secret.set_info(label=label, description='desc')
+        assert secret.label == 'lbl'
+        secret.peek_content()
+
+        secret_uri = f'secret://{model._backend.model_uuid}/x'
+        assert fake_script.calls(clear=True)[-1] == [
+            'secret-get',
+            '--format=json',
+            secret_uri,
+            '--label',
+            'lbl',
+            '--peek',
+        ]
 
     def test_content_is_copied(self, model: ops.Model):
         content = {'foo': 'bar'}
