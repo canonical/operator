@@ -109,13 +109,15 @@ This API for testing was previously called 'Scenario'.
 .. autoclass:: ops.testing.ICMPPort
 .. autoclass:: ops.testing.JujuLogLine
 .. autoclass:: ops.testing.MaintenanceStatus
-.. autoclass:: ops.testing.Manager
+.. The empty parentheses hide the constructor, which isn't public.
+.. autoclass:: ops.testing.Manager()
 .. autoclass:: ops.testing.Model
 .. autoclass:: ops.testing.Mount
 .. autoclass:: ops.testing.Network
 .. autoclass:: ops.testing.Notice
 .. autoclass:: ops.testing.PeerRelation
-.. autoclass:: ops.testing.Port
+.. The empty parentheses hide the constructor, which isn't public.
+.. autoclass:: ops.testing.Port()
 .. autoclass:: ops.testing.ProxyConfig
 .. autoclass:: ops.testing.Relation
 .. autoclass:: ops.testing.RelationBase
