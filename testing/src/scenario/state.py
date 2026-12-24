@@ -1316,17 +1316,17 @@ class ServiceStart(Enum):
     :attr:`ServiceBehaviour.exit_code` and the service's ``on-success`` or
     ``on-failure`` policy.
 
-    ``start``, ``replan`` and ``autostart`` leave a service that's already
-    running alone, so only ``restart`` makes it exit again then. In Pebble, a
-    replan also restarts a running service whose configuration has changed.
-    That isn't modelled, so use ``restart`` to test it.
-
     If that policy is a shutdown (``shutdown``, ``success-shutdown`` or
     ``failure-shutdown``), the status is
     :attr:`ops.pebble.ServiceStatus.ERROR`, the call still succeeds, and then
     Pebble shuts itself down: every later Pebble call in the run raises
     :class:`ops.pebble.ConnectionError`, and the output state's container has
-    ``can_connect=False``."""
+    ``can_connect=False``.
+
+    ``start``, ``replan`` and ``autostart`` leave a service that's already
+    running alone, so only ``restart`` makes it exit again then. In Pebble, a
+    replan also restarts a running service whose configuration has changed.
+    That isn't modelled, so use ``restart`` to test it."""
 
 
 class ServiceFailureMode(Enum):
