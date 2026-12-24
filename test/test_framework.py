@@ -2152,6 +2152,84 @@ class TestStoredState:
         # TODO: jam 2020-01-30 is there a clean way to tell that
         #       parent._stored._data.dirty is False?
 
+    def test_set_default_reserved_key(self, request: pytest.FixtureRequest):
+        framework = create_framework(request)
+
+        class StatefulObject(ops.Object):
+            _stored = ops.StoredState()
+
+        parent = StatefulObject(framework, 'key')
+        with pytest.raises(AttributeError, match="attribute 'on' is reserved and cannot be set"):
+            parent._stored.set_default(on=1)
+        assert 'on' not in parent._stored._data
+
+    def test_set_default_reserved_key_already_stored(self, request: pytest.FixtureRequest):
+        framework = create_framework(request)
+
+        class StatefulObject(ops.Object):
+            _stored = ops.StoredState()
+
+        parent = StatefulObject(framework, 'key')
+        # Older versions of ops let set_default store 'on'.
+        parent._stored._data['on'] = 1
+        with pytest.raises(AttributeError, match="attribute 'on' is reserved and cannot be set"):
+            parent._stored.set_default(on=2)
+
+    def test_set_default_invalid_type(self, request: pytest.FixtureRequest):
+        framework = create_framework(request)
+
+        class StatefulObject(ops.Object):
+            _stored = ops.StoredState()
+
+        parent = StatefulObject(framework, 'key')
+        with pytest.raises(AttributeError, match="attribute 'foo' cannot be stored") as excinfo:
+            parent._stored.set_default(foo=object())
+        assert isinstance(excinfo.value.__cause__, ValueError)
+        assert 'foo' not in parent._stored._data
+        framework.commit()
+
+    def test_set_default_nested_invalid_type(self, request: pytest.FixtureRequest):
+        framework = create_framework(request)
+
+        class StatefulObject(ops.Object):
+            _stored = ops.StoredState()
+
+        parent = StatefulObject(framework, 'key')
+        # Attribute assignment only looks at the type of the outer value, so
+        # it misses this. set_default checks the whole value.
+        with pytest.raises(AttributeError, match="attribute 'foo' cannot be stored"):
+            parent._stored.set_default(foo=[object()])
+        assert 'foo' not in parent._stored._data
+        framework.commit()
+
+    def test_set_default_tuple(self, request: pytest.FixtureRequest):
+        framework = create_framework(request)
+
+        class StatefulObject(ops.Object):
+            _stored = ops.StoredState()
+
+        parent = StatefulObject(framework, 'key')
+        # Attribute assignment rejects tuples, but set_default has always
+        # accepted them, and commit() saves them.
+        parent._stored.set_default(x=(1, 2))
+        assert parent._stored.x == (1, 2)
+        framework.commit()
+        del parent
+        parent = StatefulObject(framework, 'key')
+        assert parent._stored.x == (1, 2)
+
+    def test_set_default_existing_key_not_validated(self, request: pytest.FixtureRequest):
+        framework = create_framework(request)
+
+        class StatefulObject(ops.Object):
+            _stored = ops.StoredState()
+
+        parent = StatefulObject(framework, 'key')
+        parent._stored.foo = 1
+        # foo is already set, so the default is ignored rather than rejected.
+        parent._stored.set_default(foo=object())
+        assert parent._stored.foo == 1
+
 
 class GenericObserver(ops.Object):
     """Generic observer for the tests."""

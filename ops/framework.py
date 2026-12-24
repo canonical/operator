@@ -1272,10 +1272,26 @@ class BoundStoredState:
         self._data[key] = unwrapped
 
     def set_default(self, **kwargs: Any) -> None:
-        """Set the value of any given key if it has not already been set."""
+        """Set the value of any given key if it has not already been set.
+
+        Keys that are already set are left unchanged and their new values are
+        not checked. Other values are checked in the same way as when the
+        stored state is saved, so a value must contain only simple types, such
+        as None, numbers, strings, bytes, and lists, tuples, sets and dicts of
+        these. Unlike attribute assignment, this accepts tuples.
+
+        Raises:
+            AttributeError: if a key is ``on``, which is reserved, or if a key
+                that is not already set cannot be stored because its value
+                contains something other than simple types.
+        """
         for k, v in kwargs.items():
+            if k == 'on':
+                raise AttributeError("attribute 'on' is reserved and cannot be set")
             if k not in self._data:
-                self._data[k] = _unwrap_stored(self._data, v)
+                unwrapped = _unwrap_stored(self._data, v)
+                _check_storable(k, unwrapped)
+                self._data[k] = unwrapped
 
 
 class StoredState:
@@ -1384,6 +1400,17 @@ def _unwrap_stored(parent_data: StoredStateData, value: Any) -> Any:
     if isinstance(value, (StoredDict, StoredList, StoredSet)):
         return value._under
     return value
+
+
+def _check_storable(key: str, value: Any) -> None:
+    # Use the same check that Framework.save_snapshot makes on commit, so the
+    # error is raised where the value is set rather than in a later commit.
+    try:
+        marshal.dumps(value)
+    except ValueError as e:
+        raise AttributeError(
+            f'attribute {key!r} cannot be stored, it must contain only simple types'
+        ) from e
 
 
 def _wrapped_repr(obj: _StoredObject) -> str:
