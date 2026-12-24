@@ -17,7 +17,7 @@ import inspect
 import io
 import shutil
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -1153,12 +1153,12 @@ class _MockPebbleClient(_TestingPebbleClient):
         super().add_layer(label, layer, combine=combine)
         self._update_state_check_infos()
 
-    def start_checks(self, names: list[str]) -> list[str]:
+    def start_checks(self, names: Iterable[str]) -> list[str]:
         started = super().start_checks(names)
         self._update_state_check_infos()
         return started
 
-    def stop_checks(self, names: list[str]) -> list[str]:
+    def stop_checks(self, names: Iterable[str]) -> list[str]:
         stopped = super().stop_checks(names)
         self._update_state_check_infos()
         return stopped
