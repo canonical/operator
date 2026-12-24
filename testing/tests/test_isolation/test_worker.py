@@ -254,9 +254,13 @@ def test_an_event_that_runs_too_long_kills_the_worker(
 ):
     # Without this, sys.stdout in the worker is block-buffered.
     monkeypatch.delenv('PYTHONUNBUFFERED', raising=False)
-    worker = Worker(CHARMS / 'slow', timeout=0.5)
+    worker = Worker(CHARMS / 'slow')
     workers.append(worker)
-    with pytest.raises(IsolationError, match=r'more than 0\.5 seconds') as caught:
+    # Load the charm with the default timeout, because on a busy machine that can
+    # take longer than the short one that's only meant for the event that hangs.
+    worker.run(on.start(), State())
+    worker._timeout = 1.0
+    with pytest.raises(IsolationError, match=r'An event took more than 1\.0 seconds') as caught:
         worker.run(on.install(), State())
     assert 'about to hang' in str(caught.value)
     with pytest.raises(IsolationError, match="isn't restarted after it crashes"):
