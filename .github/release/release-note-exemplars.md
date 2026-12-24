@@ -1,3 +1,41 @@
+## 3.11.0: improvements to have ops.testing match Juju more closely, and other fixes
+
+This release makes relations in `ops.testing` behave more like they do under Juju, with two breaking changes for charm tests. It also fixes cases where `Container.exec` could hang a charm, and makes `Container.pull` much faster for large files.
+
+We also improved the documentation, including:
+
+- [how to manage the workload container](https://canonical.com/juju/docs/ops/latest/howto/manage-containers/manage-the-workload-container/), which now says what replan treats as a change, and what `Container.start` does to a running service
+- [how to manage secrets](https://canonical.com/juju/docs/ops/latest/howto/manage-secrets/), which now says which units can read and change a secret that the application or unit owns
+- [defer guidance](https://canonical.com/juju/docs/ops/latest/explanation/defer-guidance/), which now explains when a deferred handler runs again
+- [how to manage actions](https://canonical.com/juju/docs/ops/latest/howto/manage-actions/), which now says which units an action runs on, and when to check leadership
+
+### Breaking changes (to tests only)
+
+In `ops.testing`, the keys that Juju writes to a unit's relation settings are no longer in the state. These keys are `ingress-address`, `egress-subnets`, and on Juju 3 also `private-address`. A defaulted `Relation`, `PeerRelation` or `SubordinateRelation` now has empty unit settings, rather than all three keys set to `192.0.2.0`. A test that compares all of a unit's settings in the output state will now see only what the charm wrote, such as `{'c': 'd'}`.
+
+Inside the charm (during tests), the reverse is true. When the charm reads a unit's relation settings, it sees these keys, even if the test passed `{}`. The local unit's values come from the endpoint's `Network`, so the settings and `network-get` align, and `egress-subnets` defaults to `192.0.2.0/24`. Remote units get `203.0.113.<id>` and peers get `198.51.100.<id>`, so a charm building a list of peers gets distinct members.
+
+Values in the state take priority, so a test that needs a specific address can set the key in that unit's settings. The [relations how-to](https://canonical.com/juju/docs/ops/latest/howto/manage-relations/) has a new section on unit addresses in unit tests, including the places where `ops.testing` knowingly differs from Juju 3. See [#2637](https://github.com/canonical/operator/pull/2637).
+
+Also in `ops.testing`, `Relation.units` now leaves out units that have departed, as under Juju. During `relation-departed`, it no longer includes the departing unit. During `relation-broken`, it is empty. A test that asserts on the unit count in these hooks will see one unit fewer in `relation-departed`, and none in `relation-broken`. During `relation-departed`, the remote unit now defaults to the departing unit. `departing_unit=0` is no longer treated as unset. See [#2961](https://github.com/canonical/operator/pull/2961).
+
+### Container.exec and Container.pull
+
+`ExecProcess.wait()` and `wait_output()` could hang forever, ignoring `timeout=`, in three cases:
+
+- a `stdout` or `stderr` writer passed to `Container.exec` raised an error, such as on a full disk
+- the command exited without reading a large `stdin`
+- reading or encoding the `stdin` raised an error
+
+Now `wait()` raises the writer's or the reader's exception, and returns in the `stdin` case. A writer's error is raised instead of `ExecError` for a non-zero exit code. In `ops.testing`, these errors also come from `wait()` and `wait_output()` rather than from `exec()`. This means you can test a charm that wraps only `wait()` in `try`/`except`.
+
+```python
+process = container.exec(['cat'], stdin=io.StringIO('héllo'), encoding='ascii')
+process.wait_output()  # used to hang, now raises UnicodeEncodeError
+```
+
+`Container.pull` took quadratic time and kept the whole file in memory. Pulling a 32 MiB file took about 75 seconds, and now takes about 0.1 seconds.
+
 ## 2.23.4: backport fixes from 3.x
 
 2.23 is the LTS series for Ops, and this release brings it up to date with the bug fixes made in the 3.x series from **3.1.0 through to 3.8.0** (everything that was applicable to 2.23 and did not require behaviour changes or features that only exist in 3.x).
@@ -81,7 +119,7 @@ This is a fixes-and-polish release, with most of the work in the state transitio
 
 In state transition testing, entity names are now validated the way Juju itself validates them, and simulated dispatch matches how real Juju invokes hooks, so a test can no longer pass against a charm that Juju would refuse to deploy. Note that tests using names that Juju would reject will now fail. Secret `grant` and `revoke` no longer try to mutate immutable state.
 
-In `ops` itself, `Relation.load()` now only decodes the fields that your data class declares, so loading a unit databag into a dataclass or Pydantic model no longer trips over the values that Juju sets automatically, such as `egress-subnets` and `private-address`. The `access` field of `IdentityDict` accepts the `IdentityAccess` enum as well as the string literals.
+In `ops` itself, `Relation.load()` now only decodes the fields that your data class declares, so loading a unit's relation settings into a dataclass or Pydantic model no longer trips over the values that Juju sets automatically, such as `egress-subnets` and `private-address`. The `access` field of `IdentityDict` accepts the `IdentityAccess` enum as well as the string literals.
 
 On the documentation side, there is a new how-to guide for debugging Kubernetes charms, a new how-to for configuring Jubilant logs, expanded guidance on naming charms, and a series of improvements to the Kubernetes tutorial, including setting and testing the workload version and moving the demo server to a rock.
 
