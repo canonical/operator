@@ -7363,6 +7363,15 @@ class TestChecks:
         assert chk3.failures == 0
         assert chk3.status == pebble.CheckStatus.INACTIVE
 
+    def test_checks_count_successes(self, request: pytest.FixtureRequest):
+        # Pebble 1.23 and later count successes, from 0, for every check.
+        container = self._container_with_layer(request)
+        container.replan()
+        for name in ('chk1', 'chk2', 'chk3'):
+            info = container.get_checks(name)[name]
+            assert info.successes == 0
+            assert not info.has_run
+
     def test_get_checks_empty_names(self, request: pytest.FixtureRequest):
         container = self._container_with_layer(request)
         # Pebble treats an empty list of names the same as no names.
