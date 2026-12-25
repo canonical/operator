@@ -128,7 +128,8 @@ def tracing_juju() -> Generator[jubilant.Juju]:
         # Concierge turns hook retries off by default. The tempo charms restart
         # their own pods while they're being set up, and the first hook after a
         # restart sometimes fails. Without a retry, the unit is stuck until the
-        # wait times out.
+        # wait times out. Retries stay on after setup because `test_with_tls`
+        # reconfigures tempo.
         juju.cli('model-config', 'automatically-retry-hooks=true')
         try:
             _deploy_tracing_stack(juju)
