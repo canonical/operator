@@ -8,6 +8,7 @@ See test_update_release_versions.py for how the tests in this directory are run.
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import json
 import pathlib
@@ -53,7 +54,13 @@ class Clock:
 
 def run(status: str = 'completed', conclusion: str = 'success') -> dict[str, Any]:
     """A run, as `gh run list` describes it."""
-    return {'databaseId': 1, 'status': status, 'conclusion': conclusion, 'url': 'https://run'}
+    return {
+        'databaseId': 1,
+        'status': status,
+        'conclusion': conclusion,
+        'url': 'https://run',
+        'headSha': 'sha',
+    }
 
 
 def wait(find: Any, timeout: float = 10_000) -> tuple[dict[str, Any], float]:
@@ -139,34 +146,38 @@ Integration tests:
     )
 
 
-def test_only_runs_of_the_branch_head_are_reported(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+@pytest.mark.parametrize(
+    ('history', 'line'),
+    [
+        (['tested', 'base'], '* [Integration tests](https://tested): passed.\n'),
+        # Somebody has pushed to the branch since the checks were started.
+        (
+            ['pushed', 'tested', 'base'],
+            '* [Integration tests](https://tested): passed.'
+            ' It ran on `tested`, and the branch has changed since.\n',
+        ),
+        # The release has been proposed again, and its checks haven't started.
+        (['again', 'base'], '* Integration tests: no run on this branch.\n'),
+    ],
+)
+def test_only_runs_of_the_branch_commits_are_reported(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, history: list[str], line: str
 ):
-    """A run left from an earlier attempt at the same release isn't reported."""
-    old = {**run(conclusion='failure'), 'url': 'https://old'}
-    new = {**run(), 'url': 'https://new'}
+    """A run on an earlier commit counts, but not one from an earlier attempt."""
+    listed = [
+        {**run(conclusion='failure'), 'url': 'https://old', 'headSha': 'old-attempt'},
+        {**run(), 'url': 'https://tested', 'headSha': 'tested'},
+    ]
+    clock = Clock()
 
     def gh(*args: str) -> str:
-        if args[0] == 'api' and '/commits/' in args[1]:
-            return 'new-sha\n'
-        if args[0] == 'api':
-            return json.dumps({'name': 'a', 'conclusion': 'failure', 'steps': []}) + '\n'
-        if 'main' in args:
-            return '[]'
-        # The newest run listed for the branch is the old attempt's, unless
-        # the lookup asks for the new commit.
-        latest = new if args[args.index('--commit') + 1] == 'new-sha' else old
-        return json.dumps([latest])
+        if args[0] == 'api' and '/commits?' in args[1]:
+            return ''.join(f'{sha}\n' for sha in history)
+        return json.dumps(listed)
 
-    output = tmp_path / 'comment.md'
-    monkeypatch.setattr(results, 'gh', gh)
-    monkeypatch.setattr(
-        sys,
-        'argv',
-        ['release-check-results.py', '--repo', 'o/r', '--branch', 'b', '--output', str(output)],
-    )
-    results.main()
-    assert '* [Integration tests](https://new): passed.\n' in output.read_text()
+    wait_for_runs = functools.partial(results.wait_for_runs, clock=clock, sleep=clock.sleep)
+    monkeypatch.setattr(results, 'wait_for_runs', wait_for_runs)
+    assert line in run_main(monkeypatch, tmp_path, gh)
 
 
 def release_gh(broken: str = '', times: int = ATTEMPTS_FOREVER) -> Any:
@@ -180,7 +191,7 @@ def release_gh(broken: str = '', times: int = ATTEMPTS_FOREVER) -> Any:
         call = ' '.join(args)
         if broken and broken in call and next(failures, None) is not None:
             raise subprocess.CalledProcessError(1, 'gh')
-        if args[0] == 'api' and '/commits/' in args[1]:
+        if args[0] == 'api' and '/commits?' in args[1]:
             return 'sha\n'
         if args[0] == 'api':
             step = {'name': 'Test', 'conclusion': 'failure'}
@@ -245,9 +256,9 @@ def test_main_that_cannot_be_looked_up_still_leaves_a_report(
 def test_a_deleted_branch_is_reported_by_its_name(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ):
-    """Without the branch's tip, its runs are still reported, with a warning."""
-    comment = run_main(monkeypatch, tmp_path, release_gh('/commits/'))
-    assert "Couldn't find the tip of `b`, so these may include runs from an earlier" in comment
+    """Without the branch's commits, its runs are still reported, with a warning."""
+    comment = run_main(monkeypatch, tmp_path, release_gh('/commits?'))
+    assert "Couldn't find the commits of `b`, so these may include runs from an earlier" in comment
     assert '* [Integration tests](https://run): 1 job failed.\n' in comment
 
 

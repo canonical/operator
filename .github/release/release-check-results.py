@@ -51,16 +51,26 @@ def gh(*args: str) -> str:
     return subprocess.run(['gh', *args], check=True, text=True, stdout=subprocess.PIPE).stdout
 
 
-def newest_run(repo: str, workflow: str, branch: str, event: str, *extra: str) -> Run | None:
-    """The newest run of a workflow on a branch, or None if there isn't one."""
+def newest_run(
+    repo: str,
+    workflow: str,
+    branch: str,
+    event: str,
+    *extra: str,
+    commits: Collection[str] | None = None,
+) -> Run | None:
+    """The newest run of a workflow on a branch, or None if there isn't one.
+
+    With ``commits``, only a run of one of those commits counts.
+    """
     runs = json.loads(
         gh(
             *('run', 'list', '--repo', repo, '--workflow', workflow, '--branch', branch),
-            *('--event', event, '--limit', '1', *extra),
-            *('--json', 'databaseId,status,conclusion,url,createdAt'),
+            *('--event', event, '--limit', '20', *extra),
+            *('--json', 'databaseId,status,conclusion,url,createdAt,headSha'),
         )
     )
-    return runs[0] if runs else None
+    return next((run for run in runs if commits is None or run['headSha'] in commits), None)
 
 
 def retry(call: Callable[[], T], attempts: int = ATTEMPTS) -> T:
@@ -75,9 +85,11 @@ def retry(call: Callable[[], T], attempts: int = ATTEMPTS) -> T:
         return retry(call, attempts - 1)
 
 
-def head_commit(repo: str, branch: str) -> str:
-    """The SHA of the commit at the tip of a branch."""
-    return gh('api', f'repos/{repo}/commits/{branch}', '--jq', '.sha').strip()
+def branch_commits(repo: str, branch: str) -> list[str]:
+    """The SHAs of a branch's latest 100 commits, newest first."""
+    return gh(
+        'api', f'repos/{repo}/commits?sha={branch}&per_page=100', '--jq', '.[].sha'
+    ).splitlines()
 
 
 def failed_jobs(repo: str, run: Run) -> dict[str, str]:
@@ -162,7 +174,7 @@ def report(
     *,
     lookup_failed: Collection[str] = (),
     main_failed: Collection[str] = (),
-    commit_unknown: bool = False,
+    commits: Sequence[str] | None = (),
 ) -> str:
     """The comment, in Markdown.
 
@@ -176,13 +188,13 @@ def report(
         lookup_failed: The workflows whose run couldn't be looked up.
         main_failed: The workflows whose last scheduled run on main couldn't be
             looked up.
-        commit_unknown: Whether the runs were found by the branch's name alone,
-            because the commit at its tip couldn't be found.
+        commits: The branch's commits, newest first, or None if they couldn't be
+            found, and the runs were found by the branch's name alone.
     """
     lines = [f'**Release checks on `{branch}`**', '']
-    if commit_unknown:
+    if commits is None:
         lines += [
-            f"Couldn't find the tip of `{branch}`, so these may include runs from an earlier"
+            f"Couldn't find the commits of `{branch}`, so these may include runs from an earlier"
             ' attempt at this release.',
             '',
         ]
@@ -205,6 +217,10 @@ def report(
             result = f'{len(failed)} {"job" if len(failed) == 1 else "jobs"} failed.'
         else:
             result = f'finished as `{run["conclusion"]}`, with no failed job to point at.'
+        # Somebody may have fixed the changelog, for example, since the checks
+        # were started.
+        if commits and run['headSha'] != commits[0]:
+            result += f' It ran on `{run["headSha"][:7]}`, and the branch has changed since.'
         lines.append(f'* [{title}]({run["url"]}): {result}')
     for workflow, failed in failures.items():
         if failed:
@@ -229,20 +245,20 @@ def main():
     parser.add_argument('--timeout-minutes', type=float, default=300)
     args = parser.parse_args()
 
-    # Only runs of the branch's current commit count. A release that's proposed
+    # Only runs of the branch's own commits count. A release that's proposed
     # again reuses the branch name, and the newest run listed for it may still be
-    # one from the last attempt.
-    # A branch that has been deleted has no tip, but its runs are still there,
-    # so they're found by its name alone, and the report says so.
+    # one from the last attempt. An earlier commit is fine, since the branch may
+    # have been pushed to after the checks were started.
+    # A branch that has been deleted has no commits, but its runs are still
+    # there, so they're found by its name alone, and the report says so.
     try:
-        commit = retry(functools.partial(head_commit, args.repo, args.branch))
+        commits = retry(functools.partial(branch_commits, args.repo, args.branch))
     except subprocess.CalledProcessError:
-        commit = None
-    by_commit = ('--commit', commit) if commit else ()
+        commits = None
     lookup_failed: set[str] = set()
     runs = wait_for_runs(
         lambda workflow: newest_run(
-            args.repo, workflow, args.branch, 'workflow_dispatch', *by_commit
+            args.repo, workflow, args.branch, 'workflow_dispatch', commits=commits
         ),
         args.timeout_minutes * 60,
         lookup_failed=lookup_failed,
@@ -278,7 +294,7 @@ def main():
         on_main,
         lookup_failed=lookup_failed,
         main_failed=main_failed,
-        commit_unknown=commit is None,
+        commits=commits,
     )
     args.output.write_text(comment)
 
