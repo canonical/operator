@@ -125,9 +125,19 @@ def tracing_juju() -> Generator[jubilant.Juju]:
         # later dispatch, so make update-status fire frequently to bound how
         # long the tests wait for spans to arrive.
         juju.cli('model-config', 'update-status-hook-interval=1m')
-        _deploy_tracing_stack(juju)
-        yield juju
-        print(juju.debug_log())
+        # Concierge turns hook retries off by default. The tempo charms restart
+        # their own pods while they're being set up, and the first hook after a
+        # restart sometimes fails. Without a retry, the unit is stuck until the
+        # wait times out. Retries stay on after setup because `test_with_tls`
+        # reconfigures tempo.
+        juju.cli('model-config', 'automatically-retry-hooks=true')
+        try:
+            _deploy_tracing_stack(juju)
+            yield juju
+        finally:
+            # Also print the log if deploying the stack fails, because the
+            # model is destroyed on exit.
+            print(juju.debug_log())
 
 
 def _deploy_tracing_stack(juju: jubilant.Juju) -> None:
