@@ -1,13 +1,14 @@
 # Copyright 2026 Canonical Ltd.
 # See LICENSE file for licensing details.
 
-"""Print what each public module of ops exports, for the release notes draft.
+"""Print what each public module of ops exports, for the changelog and notes.
 
 Called by the propose-release workflow, from its own checkout of the default
 branch. The calling environment needs the branch being released to be
 installed with its `testing` extra. The model drafting the notes uses the
 output to check where a charm imports a name from, instead of guessing from
-the module a commit message names.
+the module a commit message names. The changelog tool puts the names in
+backticks.
 """
 
 from __future__ import annotations

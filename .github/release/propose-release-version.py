@@ -15,9 +15,13 @@ it needs comes from the environment the workflow sets:
                    calls and for the changelog tool's pull request author
                    lookups.
 
+It also reads `$RUNNER_TEMP/public-api.txt`, which an earlier step writes.
+
 It writes the changelog entry for the commits since the last tag to
-`$RUNNER_TEMP/changes-entry.md`, for the later steps, and sets `previous`,
-`version`, `newest` and `date` (the entry's date) as step outputs.
+`$RUNNER_TEMP/changes-entry.md`, for the later steps, and any changes left out
+of the entry to `$RUNNER_TEMP/left-out.md`, for the pull request's description
+and the run summary. It sets `previous`, `version`, `newest` and `date` (the
+entry's date) as step outputs.
 Every refusal is a workflow error annotation and a non-zero exit.
 """
 
@@ -32,6 +36,10 @@ import subprocess
 import sys
 import typing
 import zoneinfo
+
+# What `changes-entry` prints to stderr in front of the title of a change that
+# has `Changelog: none` in its description.
+LEFT_OUT = 'changelog: left out, as its description asks: '
 
 
 def run(*args: str, input: str | None = None) -> str:
@@ -88,6 +96,14 @@ def newest_release() -> str:
     """The highest X.Y.Z release tag in the repository, from any branch."""
     tags = run('git', 'tag', '--list', '[0-9]*.[0-9]*.[0-9]*', '--sort=-v:refname').split()
     return next((tag for tag in tags if re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', tag)), '')
+
+
+def left_out(stderr: str) -> str:
+    """The changes that `changes-entry` says it left out, as a Markdown list."""
+    subjects = [
+        line.removeprefix(LEFT_OUT) for line in stderr.splitlines() if line.startswith(LEFT_OUT)
+    ]
+    return ''.join(f'* {subject}\n' for subject in subjects)
 
 
 def main() -> None:
@@ -176,20 +192,33 @@ def main() -> None:
     today = datetime.datetime.now(zoneinfo.ZoneInfo('Pacific/Auckland')).date()
     # A git log only has a handle for someone who commits from a no-reply
     # address, so the contributors are credited by their pull request's login.
-    entry = run(
-        *tool,
-        'changes-entry',
-        '--repo',
-        repository,
-        '--tag',
-        version,
-        '--github-logins',
-        '--date',
-        today.isoformat(),
-        *extra,
+    result = subprocess.run(
+        [
+            *tool,
+            'changes-entry',
+            '--repo',
+            repository,
+            '--tag',
+            version,
+            '--github-logins',
+            '--date',
+            today.isoformat(),
+            # What ops exports, from an earlier step, so that the names in it get
+            # backticks. The file is empty if that step failed.
+            '--public-api',
+            str(runner_temp / 'public-api.txt'),
+            *extra,
+        ],
         input=log,
+        capture_output=True,
+        text=True,
     )
+    # Still in the log, and before the check, so that it says why this failed.
+    print(result.stderr, end='', file=sys.stderr)
+    result.check_returncode()
+    entry = result.stdout
     (runner_temp / 'changes-entry.md').write_text(entry)
+    (runner_temp / 'left-out.md').write_text(left_out(result.stderr))
     print(entry, end='')
 
     count = run('git', 'rev-list', '--count', f'{previous}..HEAD').strip()
