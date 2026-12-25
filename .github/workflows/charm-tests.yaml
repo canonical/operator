@@ -70,6 +70,9 @@ jobs:
           # rounds of four workers, then static and common/ one each: 20 minutes
           # at 300 seconds, inside the job's 30, so the results are still
           # checked and uploaded. The slowest charm takes about 75 seconds.
+          # Updating the lock files has its own limit. If all of those hang, it's
+          # five rounds (static patches every charm, so it takes two), which is
+          # also 20 minutes at 240 seconds.
           check() {
             # --no-fail: the next step decides whether the results are good enough.
             hyrum check "$1" \
@@ -77,6 +80,7 @@ jobs:
               --patch "ops @ $GITHUB_WORKSPACE" \
               --workers 4 \
               --timeout 300 \
+              --lock-timeout 240 \
               --save "$RUNNER_TEMP/results/$2.json" \
               --log-dir "$RUNNER_TEMP/results/$1" \
               --no-fail \
