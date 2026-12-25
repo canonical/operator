@@ -33,9 +33,9 @@ jobs:
   integration:
     name: ${{ matrix.charm }} / ${{ matrix.task }}
     needs: collect-spread-jobs
-    # On GitHub Actions, `charmcraft test` runs the tests on the runner itself, and
-    # only runs jobs for the runner's own Ubuntu release. This must match the system
-    # in the charm's `spread.yaml` and in the "Run spread test" step below.
+    # On GitHub Actions, `charmcraft test` only runs jobs for the runner's own Ubuntu
+    # release, so this must match the system in the charm's `spread.yaml` and in the
+    # "Run spread test" step below.
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
