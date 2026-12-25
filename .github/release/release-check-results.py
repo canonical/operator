@@ -186,8 +186,8 @@ def report(
         main: For each workflow with a scheduled run on main, the last one's URL,
             the date it started, and the jobs that failed in it.
         lookup_failed: The workflows whose run couldn't be looked up.
-        main_failed: The workflows whose last scheduled run on main couldn't be
-            looked up.
+        main_failed: The workflows that couldn't be compared with their last
+            scheduled run on main.
         commits: The branch's commits, newest first, or None if they couldn't be
             found, and the runs were found by the branch's name alone.
     """
@@ -232,7 +232,7 @@ def report(
                 *failure_lines(failed, on_main, url, date),
             ]
             if workflow in main_failed:
-                lines += ['', "Couldn't look up the last scheduled run on main to compare with."]
+                lines += ['', "Couldn't compare with the last scheduled run on main."]
     return '\n'.join(lines) + '\n'
 
 

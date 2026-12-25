@@ -244,13 +244,21 @@ def test_jobs_that_cannot_be_listed_still_leave_a_report(
     ) in comment
 
 
-def test_main_that_cannot_be_looked_up_still_leaves_a_report(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+@pytest.mark.parametrize(
+    'broken',
+    [
+        '--branch main',
+        # The run on main is found, but its jobs can't be listed.
+        'runs/2/jobs',
+    ],
+)
+def test_main_that_cannot_be_compared_with_still_leaves_a_report(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, broken: str
 ):
     """The failed jobs are still reported when main can't be compared with."""
-    comment = run_main(monkeypatch, tmp_path, release_gh('--branch main'))
+    comment = run_main(monkeypatch, tmp_path, release_gh(broken))
     assert '* Failed at `Test`:\n  * `a`\n' in comment
-    assert "Couldn't look up the last scheduled run on main to compare with." in comment
+    assert "Couldn't compare with the last scheduled run on main." in comment
 
 
 def test_a_deleted_branch_is_reported_by_its_name(
