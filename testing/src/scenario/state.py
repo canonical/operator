@@ -1319,9 +1319,9 @@ class ServiceStart(Enum):
     If that policy is a shutdown (``shutdown``, ``success-shutdown`` or
     ``failure-shutdown``), the status is
     :attr:`ops.pebble.ServiceStatus.ERROR`, the call still succeeds, and then
-    Pebble shuts itself down: every later Pebble call in the run raises
-    :class:`ops.pebble.ConnectionError`, and the output state's container has
-    ``can_connect=False``.
+    Pebble shuts itself down. The output state's container has
+    ``can_connect=False``, and later Pebble calls in the run behave as described
+    in :attr:`ServiceFailureMode.CRASH`.
 
     ``start``, ``replan`` and ``autostart`` leave a service that's already
     running alone, so only ``restart`` makes it exit again then. In Pebble, a
