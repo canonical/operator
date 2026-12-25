@@ -64,6 +64,9 @@ from .state import (
     PeerRelation,
     Relation,
     RelationBase,
+    ServiceFailureMode,
+    ServiceOutcome,
+    ServiceStart,
     Storage,
     SubordinateRelation,
     _EntityStatus,
@@ -77,6 +80,11 @@ if TYPE_CHECKING:  # pragma: no cover
     from .state import Event, Exec, Secret, State, _CharmSpec
 
 logger = scenario_logger.getChild('mocking')
+
+
+def _rfc3339_now() -> str:
+    """An RFC3339 timestamp for the current time, for synthesised Pebble task logs."""
+    return datetime.datetime.now(tz=datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
 class _MockExecProcess:
@@ -1140,8 +1148,171 @@ class _MockPebbleClient(_TestingPebbleClient):
         object.__setattr__(self._container, 'check_infos', frozenset(infos))
 
     def replan_services(self, timeout: float = 30.0, delay: float = 0.1):
-        super().replan_services(timeout=timeout, delay=delay)
-        self._update_state_check_infos()
+        # Harness sets up the checks before it checks the connection, so check it
+        # first to leave the state alone when Pebble can't be reached.
+        self._check_connection()
+        # A service declared to fail makes the replan raise after the checks
+        # have been set up, and Pebble keeps those checks, so record them anyway.
+        try:
+            super().replan_services(timeout=timeout, delay=delay)
+        finally:
+            self._update_state_check_infos()
+
+    def start_services(
+        self,
+        services: list[str],
+        timeout: float = 30.0,
+        delay: float = 0.1,
+    ) -> pebble.ChangeID:
+        if isinstance(services, str):
+            raise TypeError(f'start_services should take a list of names, not just "{services}"')
+        if self._has_failing_outcome(self._not_running(services)):
+            return self._start_with_outcomes('start', services, skip_running=True)
+        return super().start_services(services, timeout=timeout, delay=delay)
+
+    def restart_services(
+        self,
+        services: list[str],
+        timeout: float = 30.0,
+        delay: float = 0.1,
+    ) -> pebble.ChangeID:
+        if isinstance(services, str):
+            raise TypeError(f'restart_services should take a list of names, not just "{services}"')
+        if self._has_failing_outcome(services):
+            return self._start_with_outcomes('restart', services)
+        return super().restart_services(services, timeout=timeout, delay=delay)
+
+    def autostart_services(self, timeout: float = 30.0, delay: float = 0.1):
+        enabled = self._enabled_service_names()
+        if self._has_failing_outcome(self._not_running(enabled)):
+            return self._start_with_outcomes('autostart', enabled, skip_running=True)
+        return super().autostart_services(timeout=timeout, delay=delay)
+
+    def _enabled_service_names(self) -> list[str]:
+        # The services that ``autostart``/``replan`` will try to start.
+        return [
+            name
+            for name, service in self._render_services().items()
+            if service.startup == pebble.ServiceStartup.ENABLED.value
+        ]
+
+    def _find_service_outcome(self, service_name: str) -> ServiceOutcome | None:
+        for outcome in self._container.service_outcomes:
+            if outcome.service_name == service_name:
+                return outcome
+        return None
+
+    def _not_running(self, services: list[str]) -> list[str]:
+        # Pebble does nothing when asked to start a service that's already
+        # running, so a declared failure only applies to the others. The state
+        # can have the status as a string rather than a ServiceStatus.
+        active = (pebble.ServiceStatus.ACTIVE, pebble.ServiceStatus.ACTIVE.value)
+        return [name for name in services if self._service_status.get(name) not in active]
+
+    def _has_failing_outcome(self, services: list[str]) -> bool:
+        for name in services:
+            outcome = self._find_service_outcome(name)
+            if outcome is not None and outcome.start is ServiceStart.FAILS:
+                return True
+        return False
+
+    def _start_with_outcomes(
+        self, action: str, services: list[str], *, skip_running: bool = False
+    ) -> NoReturn:
+        """Apply declared ``ServiceOutcome``s for a start/restart/autostart request.
+
+        Only called when at least one requested service is declared
+        ``ServiceStart.FAILS``, so this always raises ``pebble.ChangeError``,
+        matching what real Pebble raises. Services with no declared FAILS
+        outcome reach ACTIVE before the error is raised. This doesn't follow
+        ``requires`` yet: Pebble holds a service that requires a failing one,
+        but here it reaches ACTIVE too.
+
+        With ``skip_running``, services that are already running are left
+        alone, as Pebble does for a start, autostart or replan.
+        """
+        self._check_connection()
+        known_services = self._render_services()
+        for name in services:
+            if name not in known_services:
+                raise self._api_error(
+                    400, f'cannot {action} services: service {name} does not exist'
+                )
+
+        if skip_running:
+            services = self._not_running(services)
+        failing: list[tuple[str, ServiceOutcome]] = []
+        for name in services:
+            outcome = self._find_service_outcome(name)
+            if outcome is not None and outcome.start is ServiceStart.FAILS:
+                failing.append((name, outcome))
+            else:
+                self._service_status[name] = pebble.ServiceStatus.ACTIVE
+
+        tasks: list[pebble.Task] = []
+        bullets: list[str] = []
+        spawn_time = datetime.datetime.now(tz=datetime.timezone.utc)
+        ready_time = spawn_time + datetime.timedelta(milliseconds=10)
+        for name, outcome in failing:
+            service = known_services[name]
+            reason, status, log = self._service_failure_detail(service, outcome)
+            self._service_status[name] = status
+            bullets.append(f'- Start service "{name}" ({reason})')
+            tasks.append(
+                pebble.Task(
+                    id=pebble.TaskID(str(uuid.uuid4())),
+                    kind='start',
+                    summary=f'Start service "{name}"',
+                    status='Error',
+                    log=log,
+                    progress=pebble.TaskProgress(label='', done=1, total=1),
+                    spawn_time=spawn_time,
+                    ready_time=ready_time,
+                )
+            )
+        err = 'cannot perform the following tasks:\n' + '\n'.join(bullets)
+        summary = f'Start service {failing[0][0]}'
+        if len(failing) > 1:
+            summary += f' and {len(failing) - 1} more'
+        change = pebble.Change(
+            id=pebble.ChangeID(str(uuid.uuid4())),
+            kind='start',
+            summary=summary,
+            status='Error',
+            tasks=tasks,
+            ready=True,
+            err=err,
+            spawn_time=spawn_time,
+            ready_time=ready_time,
+        )
+        self._changes[change.id] = change
+        raise pebble.ChangeError(err, change)
+
+    def _service_failure_detail(
+        self,
+        service: pebble.Service,
+        outcome: ServiceOutcome,
+    ) -> tuple[str, pebble.ServiceStatus | str, list[str]]:
+        """Return (reason, status, task.log) for a FAILS service."""
+        if outcome.failure_mode is ServiceFailureMode.EXEC_ERROR:
+            # Pebble words this differently for a command without a slash, but a
+            # charm is unlikely to care which one it gets. Pebble rejects a plan
+            # with no command, but ops.testing accepts one, so use the service
+            # name.
+            command = (service.command.split() or [service.name])[0]
+            reason = f'cannot start service: fork/exec {command}: no such file or directory'
+            log = [f'{_rfc3339_now()} ERROR {reason}']
+            return reason, pebble.ServiceStatus.INACTIVE, log
+
+        verb = service.on_failure or 'restart'
+        reason = f'service start attempt: exited quickly with code 1, will {verb}'
+        status: pebble.ServiceStatus | str = (
+            'backoff' if verb == 'restart' else pebble.ServiceStatus.ERROR
+        )
+        # Pebble only adds the service's recent output when there is some, and
+        # a declared failure has none.
+        log = [f'{_rfc3339_now()} ERROR {reason}']
+        return reason, status, log
 
     def add_layer(
         self,
@@ -1193,7 +1364,7 @@ class _MockPebbleClient(_TestingPebbleClient):
         return self._container.layers  # pyright: ignore[reportReturnType]
 
     @property
-    def _service_status(self) -> dict[str, pebble.ServiceStatus]:  # pyright: ignore[reportIncompatibleVariableOverride]
+    def _service_status(self) -> dict[str, pebble.ServiceStatus | str]:  # pyright: ignore[reportIncompatibleVariableOverride]
         # See _layers.
         return self._container.service_statuses  # pyright: ignore[reportReturnType]
 

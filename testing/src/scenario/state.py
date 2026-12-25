@@ -1287,6 +1287,79 @@ class CheckInfo:
         )
 
 
+class ServiceStart(Enum):
+    """What happens when the charm asks Pebble to start a service."""
+
+    RUNS = 'runs'
+    """The service comes up and stays up. This is the default, so nothing
+    changes for existing tests that don't declare a :class:`ServiceOutcome`."""
+
+    FAILS = 'fails'
+    """The service never comes up. :meth:`ops.Container.start`,
+    :meth:`ops.Container.restart`, :meth:`ops.Container.replan`, and
+    :meth:`ops.Container.autostart` all raise :class:`ops.pebble.ChangeError`
+    when asked to start this service, matching what real Pebble raises. As in
+    Pebble, ``start``, ``replan`` and ``autostart`` leave a service that's
+    already running alone, so only ``restart`` fails it then. Scenario doesn't
+    follow ``requires`` yet: a service that requires a failing one still
+    comes up, although real Pebble would hold it."""
+
+
+class ServiceFailureMode(Enum):
+    """How a :attr:`ServiceStart.FAILS` service fails to start.
+
+    Only meaningful when :attr:`ServiceOutcome.start` is
+    :attr:`ServiceStart.FAILS`.
+    """
+
+    CRASH = 'crash'
+    """The command execs, then exits immediately with a nonzero code. The
+    resulting status depends on the service's ``on-failure`` policy in the
+    plan: the raw string ``'backoff'`` for ``on-failure: restart`` (Pebble's
+    default), or :attr:`ops.pebble.ServiceStatus.ERROR` for any other value.
+    ``'backoff'`` has no :class:`ops.pebble.ServiceStatus` member, so
+    ``ServiceInfo.current`` is a plain :class:`str` in that case, exactly as
+    with real Pebble. With ``on-failure: shutdown``, real Pebble would also
+    shut down, but here the container stays reachable."""
+
+    EXEC_ERROR = 'exec-error'
+    """The configured command can't be exec'd at all (for example, the
+    binary doesn't exist). The resulting status is always
+    :attr:`ops.pebble.ServiceStatus.INACTIVE`: the process never started, so
+    Pebble's restart policy never engages."""
+
+
+@dataclasses.dataclass(frozen=True)
+class ServiceOutcome:
+    """How a Pebble service behaves when the charm starts it.
+
+    A service with no declared ``ServiceOutcome`` comes up when started.
+
+    For example, to simulate a service that fails to start::
+
+        Container(
+            'workload',
+            can_connect=True,
+            service_outcomes={
+                ServiceOutcome('myapp', start=ServiceStart.FAILS),
+            },
+        )
+
+    The service has to be in the Pebble plan when the charm starts it, either
+    from the container's ``layers`` or because the charm adds it.
+    """
+
+    service_name: str
+    """The name of the service this outcome applies to."""
+
+    start: ServiceStart = ServiceStart.RUNS
+    """What happens when the charm asks Pebble to start this service."""
+
+    failure_mode: ServiceFailureMode = ServiceFailureMode.CRASH
+    """Which way a ``FAILS`` service fails to start. Ignored unless
+    :attr:`start` is :attr:`ServiceStart.FAILS`."""
+
+
 @dataclasses.dataclass(frozen=True, init=False)
 class Container:
     """A Kubernetes container where a charm's workload runs."""
@@ -1314,8 +1387,14 @@ class Container:
     this means adding them in the order of the API calls.
     """
 
-    service_statuses: Mapping[str, pebble.ServiceStatus]
-    """The current status of each Pebble service running in the container."""
+    service_statuses: Mapping[str, pebble.ServiceStatus | str]
+    """The current status of each Pebble service running in the container.
+
+    Usually one of the :class:`ops.pebble.ServiceStatus` members. Real Pebble
+    can also report statuses that aren't in that enum, such as ``'backoff'``
+    for a service waiting to restart. In that case, this is the raw string,
+    matching :class:`ops.pebble.ServiceInfo`'s ``current``.
+    """
 
     mounts: Mapping[str, Mount]
     """Provides access to the contents of the simulated container filesystem.
@@ -1367,6 +1446,24 @@ class Container:
     check_infos: frozenset[CheckInfo]
     """All Pebble health checks that have been added to the container."""
 
+    service_outcomes: frozenset[ServiceOutcome]
+    """Simulate what happens when the charm asks Pebble to start a service.
+
+    Specify a :class:`ServiceOutcome` for each service whose start outcome
+    the test needs to control, at most one per service. A service with no
+    declared outcome, or with :attr:`ServiceOutcome.start` left at the
+    default :attr:`ServiceStart.RUNS`, behaves as it always has: it comes up.
+
+    For example::
+
+        container = Container(
+            name='foo',
+            service_outcomes={
+                ServiceOutcome('myapp', start=ServiceStart.FAILS),
+            },
+        )
+    """
+
     def __init__(
         self,
         name: str,
@@ -1378,11 +1475,12 @@ class Container:
         # charm.
         _base_plan: Mapping[str, Any] = {},
         layers: Mapping[str, pebble.Layer] = {},
-        service_statuses: Mapping[str, pebble.ServiceStatus] = {},
+        service_statuses: Mapping[str, pebble.ServiceStatus | str] = {},
         mounts: Mapping[str, Mount] = {},
         execs: Iterable[Exec] = (),
         notices: Iterable[Notice] = (),
         check_infos: Iterable[CheckInfo] = (),
+        service_outcomes: Iterable[ServiceOutcome] = (),
     ):
         # Juju passes the charm container name verbatim through to Kubernetes,
         # so the Kubernetes naming rules (RFC 1123 DNS label) apply.
@@ -1406,6 +1504,7 @@ class Container:
         # Stored as list for backwards compatibility.
         object.__setattr__(self, 'notices', list(notices))
         object.__setattr__(self, 'check_infos', frozenset(check_infos))
+        object.__setattr__(self, 'service_outcomes', frozenset(service_outcomes))
 
     def __hash__(self) -> int:
         return hash(self.name)
@@ -1452,10 +1551,16 @@ class Container:
                 startup = pebble.ServiceStartup.DISABLED
             else:
                 startup = pebble.ServiceStartup(service.startup)
+            # Pebble reports some statuses, such as 'backoff', that have no
+            # ServiceStatus member, so keep those as the string.
+            try:
+                current: pebble.ServiceStatus | str = pebble.ServiceStatus(status)
+            except ValueError:
+                current = status
             info = pebble.ServiceInfo(
                 name,
                 startup=startup,
-                current=pebble.ServiceStatus(status),
+                current=current,
             )
             infos[name] = info
         return infos

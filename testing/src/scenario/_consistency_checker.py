@@ -781,6 +781,17 @@ def check_containers_consistency(
             f'Missing from metadata: {diff}.',
         )
 
+    # A container holds at most one outcome per service. The outcomes
+    # compare by every field, so the frozenset can hold two for one service.
+    for container in state.containers:
+        errors.extend(
+            _duplicates(
+                f'service outcome for container {container.name!r}',
+                'service_name',
+                (outcome.service_name for outcome in container.service_outcomes),
+            )
+        )
+
     # If you have check-infos, then they must match the computed plan.
     for container in state.containers:
         plan = container.plan
