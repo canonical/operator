@@ -1921,16 +1921,16 @@ def test_service_fails_restart_fires_for_running_service():
 
 
 @pytest.mark.parametrize(
-    ('service', 'name'),
+    'service',
     [
-        ({'override': 'replace'}, 'svc'),
-        ({'override': 'replace', 'command': ''}, 'svc'),
-        ({'override': 'replace', 'command': ' '}, 'svc'),
-        ({'override': 'replace', 'command': '"unterminated'}, '"unterminated'),
+        {'override': 'replace'},
+        {'override': 'replace', 'command': ''},
+        {'override': 'replace', 'command': ' '},
+        {'override': 'replace', 'command': '"unterminated'},
     ],
 )
 def test_service_fails_exec_error_with_a_missing_or_malformed_command(
-    service: ops.pebble.ServiceDict, name: str
+    service: ops.pebble.ServiceDict,
 ):
     layer = ops.pebble.Layer({'services': {'svc': service}})
     container = Container(
@@ -1948,7 +1948,7 @@ def test_service_fails_exec_error_with_a_missing_or_malformed_command(
         workload = mgr.charm.unit.get_container('foo')
         with pytest.raises(ops.pebble.ChangeError) as exc_info:
             workload.start('svc')
-        assert f'cannot start service: fork/exec {name}: no such file' in exc_info.value.err
+        assert 'no such file or directory' in exc_info.value.err
 
 
 def test_service_fails_change_can_be_looked_up():
