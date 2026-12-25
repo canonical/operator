@@ -1344,6 +1344,9 @@ class ServiceOutcome:
                 ServiceOutcome('myapp', start=ServiceStart.FAILS),
             },
         )
+
+    The service has to be in the Pebble plan when the charm starts it, either
+    from the container's ``layers`` or because the charm adds it.
     """
 
     service_name: str
