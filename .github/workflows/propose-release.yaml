@@ -204,6 +204,12 @@ jobs:
                   f'{first_title}{notes.strip()}\n\n</details>\n\n'
               )
           changes_entry = (temp / 'changes-entry.md').read_text()
+          left_out = (temp / 'left-out.md').read_text()
+          if left_out:
+              left_out = (
+                  '\nThese changes are left out of the changelog, because their'
+                  f' descriptions ask for it:\n\n{left_out}'
+              )
           # Who the release's closing line will thank: the people the entry
           # credits by handle, matched as `changelog release-body` matches
           # them when it reads CHANGES.md back (CHANGES_CREDIT_REGEX). They
@@ -237,6 +243,7 @@ jobs:
               branch=branch,
               previous=previous,
               repo_url=repo_url,
+              left_out=left_out,
               title=title,
               notes=notes,
               first_draft=first_draft,
@@ -250,7 +257,7 @@ jobs:
           ## {version}, from `{branch}`
 
           Counted from the last tag on the branch, `{previous}`.
-
+          {left_out}
           <details><summary>Changelog entry</summary>
 
           {changes_entry}

@@ -13,7 +13,7 @@ Prepares the ${version} release from `${branch}`.
 * The version strings are updated across ops, ops-scenario, ops-tracing and the tool-versions table.
 * [Commits since ${previous}](${repo_url}/compare/${previous}...${branch})
 * [The integration tests and charmcraft profile tests that this branch has](${repo_url}/actions?query=branch%3Arelease-prep-${version}) have been started on it. Hyrum is running the unit tests of the charms in its list with this branch and with ${previous}, and will comment here with the difference.
-
+${left_out}
 The GitHub release is titled `${version}: ` followed by the summary under "Release title", and its body is the notes under "Release notes". Edit both here: this description is where they are read from. Each is wrapped in hidden markers, which you will see when you edit; keep them.
 
 Under the notes, the release also gets this version's `CHANGES.md` entry, an "All commits" link, and ${thanks}. They are added when the draft release is created, so they aren't below.
