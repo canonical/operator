@@ -341,3 +341,9 @@ jobs:
               -f candidate="$head_branch" -f baseline="$PREVIOUS" -f pr="$NUMBER"; then
             echo "::warning::Couldn't start the Hyrum release check; start it by hand."
           fi
+          # The other checks don't comment by themselves, so this waits for them
+          # and comments once with all their results.
+          if ! gh workflow run release-check-results.yaml --repo "$GITHUB_REPOSITORY" \
+              --ref "$GITHUB_REF_NAME" -f branch="$head_branch" -f pr="$NUMBER"; then
+            echo "::warning::Couldn't start the release check results; start it by hand."
+          fi
