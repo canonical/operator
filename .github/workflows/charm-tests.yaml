@@ -1,0 +1,110 @@
+---
+name: Charm Tests
+
+# Runs the unit tests of a small set of charms with ops, ops-scenario and
+# ops-tracing from this branch, using hyrum. The charms are pinned in
+# .github/hyrum/charms.csv, and every one of them has to pass. The release
+# check in hyrum.yaml covers many more charms, but only reports what changed.
+#
+# The charms are third-party code, so the job can only read this repository.
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  # Keep this the same as in hyrum.yaml.
+  HYRUM: hyrum==1.1.0
+
+jobs:
+  # Also checks that the three packages can be installed together.
+  build-wheels:
+    uses: $/.github/workflows/_build-wheels.yaml
+
+  charm-tests:
+    # Most of the charms run with the system Python, which is 3.14 on 26.04, and
+    # some of them need that version or later. The release check in hyrum.yaml
+    # has many older charms, so it may need a different one.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the build packages the charms need
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -yqq build-essential libffi-dev libpq-dev pkg-config python3-dev
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        with:
+          enable-cache: false
+
+      - name: Install hyrum, tox and poetry
+        run: |
+          uv tool install "$HYRUM"
+          # Some charms set a tox-uv runner without listing tox-uv in `requires`.
+          uv tool install tox --with tox-uv
+          uv tool install poetry
+
+      - name: Clone the charms
+        run: |
+          set -euo pipefail
+          hyrum get-charms --source .github/hyrum/charms.csv --dest "$RUNNER_TEMP/charms" --quiet
+
+      - name: Run the charms' tests
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/results"
+          # Usage: check TARGET NAME [OPTION...]. The results go in NAME.json.
+          # --timeout is per charm. If every charm hangs, the unit run takes two
+          # rounds of four workers, then static and common/ one each: 20 minutes
+          # at 300 seconds, inside the job's 30, so the results are still
+          # checked and uploaded. The slowest charm takes about 75 seconds.
+          # Updating the lock files has its own limit. If all of those hang, it's
+          # five rounds (static patches every charm, so it takes two), which is
+          # also 20 minutes at 240 seconds.
+          check() {
+            # --no-fail: the next step decides whether the results are good enough.
+            hyrum check "$1" \
+              --charms-dir "$RUNNER_TEMP/charms" \
+              --patch "ops @ $GITHUB_WORKSPACE" \
+              --workers 4 \
+              --timeout 300 \
+              --lock-timeout 240 \
+              --save "$RUNNER_TEMP/results/$2.json" \
+              --log-dir "$RUNNER_TEMP/results/$1" \
+              --no-fail \
+              "${@:3}"
+          }
+          check unit unit
+          check static static
+          # The PostgreSQL charms keep most of their code in common/, which
+          # isn't a charm, and hyrum only runs directories that look like one.
+          # It has to run after the two charms, not beside them: hyrum patches
+          # common/ for them too, and would undo that when common/ finished.
+          # If common/ has gone, the next step reports it as not run.
+          common="$RUNNER_TEMP/charms/canonical/postgresql-operators/common"
+          if [[ -d "$common" ]]; then
+            echo 'name: placeholder' > "$common/metadata.yaml"
+            check unit unit-common --repo 'common$'
+          fi
+
+      - name: Check that every charm passed
+        run: python3 .github/hyrum/check-results.py .github/hyrum/charms.csv "$RUNNER_TEMP/results"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: charm-tests
+          path: ${{ runner.temp }}/results/
+          if-no-files-found: ignore
