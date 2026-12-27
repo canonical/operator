@@ -29,6 +29,8 @@ from scenario.state import (
     RelationBase,
     Resource,
     Secret,
+    ServiceOutcome,
+    ServiceStart,
     State,
     Storage,
     StoredState,
@@ -943,6 +945,50 @@ def test_duplicate_container_names():
         )
     assert str(exc_info.value).count("container in State: name 'bar'") == 1
     assert 'appears 3 times' in str(exc_info.value)
+
+
+def test_duplicate_service_outcomes():
+    meta: dict[str, Any] = {'name': 'foo', 'containers': {'bar': {}, 'baz': {}}}
+    assert_inconsistent(
+        State(
+            containers={
+                Container(
+                    'bar',
+                    service_outcomes={
+                        ServiceOutcome('svc'),
+                        ServiceOutcome('svc', start=ServiceStart.FAILS),
+                    },
+                )
+            }
+        ),
+        Event('start'),
+        _CharmSpec(MyCharm, meta=meta),
+    )
+    # Identical outcomes collapse to one, so there is no duplicate.
+    assert_consistent(
+        State(
+            containers={
+                Container(
+                    'bar',
+                    service_outcomes={ServiceOutcome('svc'), ServiceOutcome('svc')},
+                )
+            }
+        ),
+        Event('start'),
+        _CharmSpec(MyCharm, meta=meta),
+    )
+    # The same service can have an outcome in each of two containers.
+    outcome = ServiceOutcome('svc', start=ServiceStart.FAILS)
+    assert_consistent(
+        State(
+            containers={
+                Container('bar', service_outcomes={outcome, ServiceOutcome('other')}),
+                Container('baz', service_outcomes={outcome}),
+            }
+        ),
+        Event('start'),
+        _CharmSpec(MyCharm, meta=meta),
+    )
 
 
 def test_duplicate_network_bindings():
