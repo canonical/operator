@@ -1458,6 +1458,7 @@ class Container:
 
         container = Container(
             name='foo',
+            can_connect=True,
             service_outcomes={
                 ServiceOutcome('myapp', start=ServiceStart.FAILS),
             },
