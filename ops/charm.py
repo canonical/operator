@@ -1920,7 +1920,8 @@ class CharmMeta:
         self.config = {
             name: ConfigMeta(
                 name,
-                type=config['type'],
+                # Juju 4.1 and later accept `integer` as another name for `int`.
+                type='int' if config['type'] == 'integer' else config['type'],
                 default=config.get('default'),
                 description=config.get('description'),
             )

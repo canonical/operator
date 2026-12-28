@@ -421,6 +421,9 @@ def test_config_types_match_juju(type_name: str, value: Any, consistent: bool):
         ('int', 1, True),
         ('int', True, False),
         ('int', 1.0, False),
+        ('integer', 1, True),
+        ('integer', True, False),
+        ('integer', 1.0, False),
         ('float', 1.5, True),
         ('float', 1, True),
         ('float', True, False),
@@ -434,6 +437,26 @@ def test_config_value_has_type(type_name: str, value: object, expected: bool):
 def test_config_value_has_type_unknown_type():
     with pytest.raises(ValueError):
         _config_value_has_type(1, 'unknown')
+
+
+@pytest.mark.parametrize(
+    'juju_version,value,consistent',
+    [
+        ('3.6.14', 1, False),
+        ('4.0.17', 1, False),
+        ('4.1.0', 1, True),
+        ('4.1.0', '1', False),
+        ('4.1.0', True, False),
+    ],
+)
+def test_config_integer(juju_version: str, value: Any, consistent: bool):
+    asserter = assert_consistent if consistent else assert_inconsistent
+    asserter(
+        State(config={'foo': value}),
+        Event('bar'),
+        _CharmSpec(MyCharm, {}, config={'options': {'foo': {'type': 'integer'}}}),
+        juju_version=juju_version,
+    )
 
 
 @pytest.mark.parametrize('juju_version', ('3.4', '3.5', '4.0'))

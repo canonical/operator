@@ -602,6 +602,13 @@ def test_config_from_yaml():
     assert meta.config['sssh'].description == 'a user secret'
 
 
+def test_config_integer_type_is_int():
+    options = {'options': {'foo': {'type': 'integer', 'default': 42}}}
+    meta = ops.CharmMeta(raw={'name': 'bob'}, config_raw=options)
+    assert meta.config['foo'].type == 'int'
+    assert meta.config['foo'].default == 42
+
+
 def test_config_from_raw():
     options = {
         'options': {

@@ -464,6 +464,8 @@ _CONFIG_TYPE_CHECKS: dict[str, Callable[[object], bool]] = {
     'string': lambda value: isinstance(value, str),
     'secret': lambda value: isinstance(value, str),
     'int': lambda value: isinstance(value, int) and not isinstance(value, bool),
+    # Juju 4.1 and later accept ``integer`` as another name for ``int``.
+    'integer': lambda value: isinstance(value, int) and not isinstance(value, bool),
     'float': lambda value: isinstance(value, (int, float)) and not isinstance(value, bool),
 }
 
@@ -514,6 +516,8 @@ def check_config_consistency(
         known_types = set(_CONFIG_TYPE_CHECKS)
         if juju_version < '3.4':
             known_types.discard('secret')
+        if juju_version < '4.1':
+            known_types.discard('integer')
         if expected_type_name not in known_types:
             errors.append(
                 f"config invalid for option {key!r}: 'type' {expected_type_name} unknown",
