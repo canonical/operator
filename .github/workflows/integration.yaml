@@ -42,6 +42,7 @@ jobs:
           - 3/stable
           - 4.0/stable
           - 4.0/edge
+          - 4.1/stable
           - 4.1/edge
         test: ${{ fromJson(needs.collect.outputs.tests) }}
         exclude:
