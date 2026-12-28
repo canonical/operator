@@ -325,6 +325,15 @@ class Model:
     def get_cloud_spec(self) -> CloudSpec:
         """Get details of the cloud in which the model is deployed.
 
+        The application must be trusted, for example with ``juju trust``.
+
+        On machine models, ``credential`` is the model's credential, if it has one.
+
+        On Kubernetes models, the details are for connecting to the Kubernetes API from inside
+        the cluster. ``endpoint`` is the address of the API server, and ``ca_certificates``
+        contains the cluster's CA certificate. ``credential`` has the ``auth_type`` ``oauth2``,
+        and its ``attributes`` have the token of the unit's service account as ``Token``.
+
         .. jujuchanged:: 3.6.10
             This information is available on both machine charms and Kubernetes
             charms. With earlier Juju versions, it was only available on machine charms.
