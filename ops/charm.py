@@ -45,6 +45,7 @@ from .framework import (
     LifecycleEvent,
     Object,
     ObjectEvents,
+    _EventNoLongerValidError,
 )
 from .jujuversion import JujuVersion
 
@@ -799,6 +800,10 @@ class StorageEvent(HookEvent):
     charms can define several different types of storage that are
     allocated from Juju. Changes in state of storage trigger sub-types
     of :class:`StorageEvent`.
+
+    If a storage event is deferred and the storage is removed before the event
+    is re-emitted, the framework drops the event and logs a warning. Juju does
+    not run storage hooks for storage that no longer exists.
     """
 
     storage: model.Storage
@@ -831,12 +836,14 @@ class StorageEvent(HookEvent):
 
         if storage_name and storage_index is not None:
             storages = self.framework.model.storages[storage_name]
-            self.storage = next((s for s in storages if s.index == storage_index), None)  # type: ignore
-            if self.storage is None:
-                raise RuntimeError(
-                    f'failed loading storage (name={storage_name!r}, '
-                    f'index={storage_index!r}) from snapshot'
+            storage = next((s for s in storages if s.index == storage_index), None)
+            if storage is None:
+                # Juju never runs a storage hook for storage that has been
+                # removed, so the framework drops the deferred event.
+                raise _EventNoLongerValidError(
+                    f'storage {storage_name}/{storage_index} no longer exists'
                 )
+            self.storage = storage
             if storage_location is None:
                 raise RuntimeError(
                     'failed loading storage location from snapshot.'
