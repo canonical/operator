@@ -208,3 +208,17 @@ def test_default_bind_addresses_not_shared():
     # BindAddress.addresses is a list, so a shared default would leak changes.
     assert first.bind_addresses[0] is not second.bind_addresses[0]
     assert first.bind_addresses[0].addresses is not second.bind_addresses[0].addresses
+
+
+def test_bind_address_hostname(mycharm: type[ops.CharmBase]):
+    hostname = 'foo-0.foo-endpoints.mymodel.svc.cluster.local'
+    ctx: Context[ops.CharmBase] = Context(
+        mycharm,
+        meta={'name': 'foo', 'requires': {'bar': {'interface': 'bar'}}},
+    )
+    state = State(networks={Network('bar', [BindAddress([Address(hostname)])])})
+    with ctx(ctx.on.update_status(), state) as mgr:
+        binding = mgr.charm.model.get_binding('bar')
+        assert binding is not None
+        assert binding.network.bind_address == hostname
+        assert binding.network.interfaces[0].subnet is None
