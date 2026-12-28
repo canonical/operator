@@ -710,14 +710,23 @@ class Juju:
         unit._state = app._run(unit.id, event, state_in, seed)
         self._trace.append(Dispatch(event, app.name, unit.id, state_in, unit._state))
         self._propagate_peers(app, unit)
-        if event.name.endswith('_relation_created') and isinstance(event._relation, PeerRelation):
-            self._enter_peer_scope(app, unit, event._relation.endpoint)
+        if event.name == 'install':
+            for endpoint in app._peer_ids:
+                self._enter_peer_scope(app, unit, endpoint)
 
     def _enter_peer_scope(self, app: App, unit: Unit, endpoint: str) -> None:
-        """Put a unit in its peer relation's scope, once its ``relation-created`` has run.
+        """Put a unit in its peer relation's scope, once its ``install`` has run.
 
         The entering unit sees each peer already in scope join, and each of
         them sees it join.
+
+        Juju enters the scope of every relation just before it runs the first
+        ``relation-created`` (``SynchronizeScopes`` in
+        ``internal/worker/uniter/relation/statetracker.go``), so a peer can
+        see the unit join before that hook has finished. What the hook writes
+        then reaches the peer as another ``relation-changed``. A dispatch here
+        is never partway through, so the peer's ``relation-joined`` runs
+        before the ``relation-created`` instead.
         """
         relation_id = app._peer_ids[endpoint]
         self._in_scope.add((app.name, unit.id, relation_id))

@@ -886,7 +886,8 @@ def test_a_unit_has_its_peer_relation_from_its_relation_created(juju: Juju):
     assert relation.peers_data == {}
 
 
-def test_peers_see_a_new_unit_join_only_after_its_relation_created(juju: Juju):
+def test_peers_can_see_a_new_unit_join_before_its_relation_created(juju: Juju):
+    # Juju puts the unit in the relation's scope and then runs the hook.
     app = juju.deploy(spec(PeerCharm, PEER_META))
     juju.settle()
     juju.add_unit(app)
@@ -894,7 +895,29 @@ def test_peers_see_a_new_unit_join_only_after_its_relation_created(juju: Juju):
     assert events(trace, 'myapp/0') == ['replicas_relation_joined', 'replicas_relation_changed']
     names = [(d.unit_id, d.event.name) for d in trace]
     created = names.index((1, 'replicas_relation_created'))
-    assert names.index((0, 'replicas_relation_joined')) > created
+    joined = names.index((0, 'replicas_relation_joined'))
+    assert names.index((1, 'install')) < joined < created
+
+
+def test_what_a_new_unit_writes_in_relation_created_can_reach_a_peer_after_it_joins(juju: Juju):
+    class CreatedWriterCharm(ops.CharmBase):
+        def __init__(self, framework: ops.Framework):
+            super().__init__(framework)
+            framework.observe(self.on['replicas'].relation_created, self._on_created)
+
+        def _on_created(self, event: ops.RelationCreatedEvent):
+            event.relation.data[self.unit]['ready'] = 'yes'
+
+    app = juju.deploy(spec(CreatedWriterCharm, PEER_META, config=None))
+    juju.settle()
+    juju.add_unit(app)
+    seen: list[tuple[str, str]] = []
+    for dispatch in juju.settle():
+        if dispatch.unit_id == 0:
+            (relation,) = dispatch.state_in.relations
+            assert isinstance(relation, PeerRelation)
+            seen.append((dispatch.event.name, relation.peers_data[1].get('ready', '')))
+    assert seen == [('replicas_relation_joined', ''), ('replicas_relation_changed', 'yes')]
 
 
 def test_a_joining_unit_sees_the_peer_data(juju: Juju):
