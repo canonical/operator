@@ -18,10 +18,8 @@ Pebble builds its plan by combining layers in order: an entry with
 ``override: replace`` replaces any earlier entry of the same name, and one with
 ``override: merge`` is merged field by field into it (scalars from the later
 layer win, lists are appended, maps are updated). ``ops.testing`` and Harness
-reimplement that in Python, on top of the ``_merge`` methods of
-``pebble.Service``, ``pebble.Check`` and ``pebble.LogTarget``. These tests
-use ``ops.testing``: Harness is deprecated, and its plan rendering is known to
-merge into the stored layers.
+both use a Python version of that, in ``ops/_private/pebble_layers.py``. These
+tests go through ``ops.testing``, because Harness is deprecated.
 
 The oracle here is ``_combine``, a plain-dict port of Pebble's
 ``CombineLayers`` (``internals/plan/plan.go``), without the defaults Pebble
@@ -39,7 +37,7 @@ from collections.abc import Callable, Sequence
 from typing import Any, cast
 
 import yaml
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 import ops
@@ -242,6 +240,22 @@ def test_layer_round_trips_through_yaml(layer: dict[str, Any]):
     assert yaml.safe_load(str(parsed)) == layer
 
 
+# Merging an ID of 0 (root) over another ID is rare enough in the generated
+# stacks that a small run can miss it, so always check it (see #2867).
+@example([
+    {
+        'services': {'svc-a': {'override': 'replace', 'user-id': 1, 'group-id': 1}},
+        'checks': {
+            'exec-check': {'override': 'replace', 'exec': {'user-id': 1, 'group-id': 1}},
+        },
+    },
+    {
+        'services': {'svc-a': {'override': 'merge', 'user-id': 0, 'group-id': 0}},
+        'checks': {
+            'exec-check': {'override': 'merge', 'exec': {'user-id': 0, 'group-id': 0}},
+        },
+    },
+])
 @given(_layer_stacks)
 def test_testing_container_plan_matches_pebble(layers: list[dict[str, Any]]):
     container = testing.Container(
