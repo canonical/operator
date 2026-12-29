@@ -456,6 +456,11 @@ def _is_secret_identifier(value: str | int | float | bool) -> bool:
     return bool(re.match(r'secret:[0-9a-z]{20}$', str(value)))
 
 
+def _is_int(value: object) -> bool:
+    """Return true iff the value is an int, and not a bool, which is a subclass of int."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 # The config option types, each with a check for the values a charm can get
 # from Juju for an option of that type.
 # https://github.com/juju/schema/blob/v1.2.0/numeric.go
@@ -463,9 +468,9 @@ _CONFIG_TYPE_CHECKS: dict[str, Callable[[object], bool]] = {
     'boolean': lambda value: isinstance(value, bool),
     'string': lambda value: isinstance(value, str),
     'secret': lambda value: isinstance(value, str),
-    'int': lambda value: isinstance(value, int) and not isinstance(value, bool),
+    'int': _is_int,
     # Juju 4.1 and later accept ``integer`` as another name for ``int``.
-    'integer': lambda value: isinstance(value, int) and not isinstance(value, bool),
+    'integer': _is_int,
     'float': lambda value: isinstance(value, (int, float)) and not isinstance(value, bool),
 }
 
