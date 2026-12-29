@@ -1203,7 +1203,7 @@ class NetworkInterface:
     """The subnet of the network interface. This may be a single address
     (for example, '10.0.1.2/32').
 
-    This is ``None`` if Juju doesn't provide a subnet and the address is a hostname.
+    This is ``None`` if Juju doesn't provide a subnet and :attr:`address` isn't an IP address.
     """
 
     def __init__(self, name: str, address_info: _AddressDict):
