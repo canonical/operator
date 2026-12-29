@@ -118,8 +118,8 @@ class Runtime(Generic[CharmType]):
             env['JUJU_CHARM_HTTPS_PROXY'] = proxy_config.https
             env['JUJU_CHARM_NO_PROXY'] = ','.join(proxy_config.no)
 
-        # Juju passes the location of the charm container's own Pebble socket to
-        # Kubernetes charms.
+        # From 4.2, Juju passes the location of the charm container's own Pebble
+        # socket to Kubernetes charms.
         if state.model.type == 'kubernetes' and JujuVersion(self._juju_version) >= '4.2-beta1':
             env['PEBBLE_SOCKET'] = '/var/lib/pebble/default/.pebble.socket'
 
