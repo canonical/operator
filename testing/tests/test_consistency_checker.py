@@ -459,6 +459,27 @@ def test_config_integer(juju_version: str, value: Any, consistent: bool):
     )
 
 
+@pytest.mark.parametrize(
+    'type_name,value,juju_version,first_version',
+    [
+        ('secret', 'secret:co28kefmp25c77utl3n0', '3.3', '3.4'),
+        ('integer', 1, '4.0.17', '4.1'),
+    ],
+)
+def test_config_type_needs_later_juju(
+    type_name: str, value: Any, juju_version: str, first_version: str
+):
+    with pytest.raises(InconsistentScenarioError) as excinfo:
+        check_consistency(
+            State(config={'foo': value}),
+            Event('bar'),
+            _CharmSpec(MyCharm, {}, config={'options': {'foo': {'type': type_name}}}),
+            juju_version,
+            0,
+        )
+    assert f"'type' {type_name} needs Juju {first_version} or later" in str(excinfo.value)
+
+
 @pytest.mark.parametrize('juju_version', ('3.4', '3.5', '4.0'))
 def test_config_secret(juju_version: str):
     assert_consistent(
