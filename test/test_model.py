@@ -3232,6 +3232,36 @@ class TestModelBindings:
         assert binding.network.interfaces[0].subnet == ipaddress.ip_network('10.1.89.0/24')
         assert binding.network.egress_subnets == [ipaddress.ip_network('10.1.89.0/24')]
 
+    @pytest.mark.parametrize(
+        'cidr,subnet',
+        [('', None), ('0.0.0.0/0', ipaddress.ip_network('0.0.0.0/0'))],
+    )
+    def test_bind_address_hostname(
+        self,
+        fake_script: FakeScript,
+        model: ops.Model,
+        cidr: str,
+        subnet: ipaddress.IPv4Network | None,
+    ):
+        hostname = 'myapp-0.myapp-endpoints.mymodel.svc.cluster.local'
+        network_get_out = json.dumps({
+            'bind-addresses': [
+                {
+                    'mac-address': '',
+                    'interface-name': '',
+                    'addresses': [{'hostname': hostname, 'value': hostname, 'cidr': cidr}],
+                }
+            ],
+            'egress-subnets': ['10.152.183.158/32'],
+            'ingress-addresses': ['10.152.183.158'],
+        })
+        fake_script.write(
+            'network-get', f"""[ "$2" = db0 ] && echo '{network_get_out}' || exit 1"""
+        )
+        binding = self.ensure_binding(model, 'db0')
+        assert binding.network.bind_address == hostname
+        assert binding.network.interfaces[0].subnet == subnet
+
     def test_binding_no_iface_name(self, fake_script: FakeScript, model: ops.Model):
         network_get_out_obj = {
             'bind-addresses': [

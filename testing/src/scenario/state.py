@@ -538,7 +538,7 @@ class Address:
     """An address in a Juju network space."""
 
     value: str
-    """The IP address in the space."""
+    """The IP address or hostname in the space."""
 
     _: dataclasses.KW_ONLY
 

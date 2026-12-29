@@ -1202,6 +1202,8 @@ class NetworkInterface:
     subnet: ipaddress.IPv4Network | ipaddress.IPv6Network | None
     """The subnet of the network interface. This may be a single address
     (for example, '10.0.1.2/32').
+
+    This is ``None`` if Juju doesn't provide a subnet and :attr:`address` isn't an IP address.
     """
 
     def __init__(self, name: str, address_info: _AddressDict):
@@ -1221,9 +1223,9 @@ class NetworkInterface:
         # The cidr field may be empty, see LP: #1864102.
         if cidr:
             subnet = ipaddress.ip_network(cidr, strict=False)
-        elif address:
-            # If we have an address, convert it to a /32 or /128 IP network.
-            subnet = ipaddress.ip_network(address)
+        elif isinstance(address_, (ipaddress.IPv4Address, ipaddress.IPv6Address)):
+            # If we have an IP address, convert it to a /32 or /128 IP network.
+            subnet = ipaddress.ip_network(address_)
         else:
             subnet = None
         self.subnet = subnet
