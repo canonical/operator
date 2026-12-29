@@ -1223,7 +1223,7 @@ class NetworkInterface:
         # The cidr field may be empty, see LP: #1864102.
         if cidr:
             subnet = ipaddress.ip_network(cidr, strict=False)
-        elif address_ is not None and not isinstance(address_, str):
+        elif isinstance(address_, (ipaddress.IPv4Address, ipaddress.IPv6Address)):
             # If we have an IP address, convert it to a /32 or /128 IP network.
             subnet = ipaddress.ip_network(address_)
         else:
