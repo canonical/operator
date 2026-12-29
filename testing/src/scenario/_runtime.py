@@ -367,6 +367,10 @@ class Runtime(Generic[CharmType]):
             # like to change this in the future.
             previous_env = os.environ.copy()
             os.environ.update(env)
+            # A charm can use this to tell whether it's running under Pebble, so
+            # hide one from the developer's shell when Juju wouldn't set it.
+            if 'PEBBLE_SOCKET' not in env:
+                os.environ.pop('PEBBLE_SOCKET', None)
 
             logger.info(' - entering ops.main (mocked)')
             from ._ops_main_mock import Ops

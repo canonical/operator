@@ -211,11 +211,12 @@ def test_pebble_socket_in_environ(
     model_type: Literal['kubernetes', 'lxd'],
     expected: str | None,
 ):
-    monkeypatch.delenv('PEBBLE_SOCKET', raising=False)
+    # The charm shouldn't see a value from the developer's shell.
+    monkeypatch.setenv('PEBBLE_SOCKET', '/host/pebble.socket')
     ctx = Context(charm_type(), meta={'name': 'foo'}, juju_version=juju_version)
     with ctx(ctx.on.start(), State(model=Model(type=model_type))):
         assert os.environ.get('PEBBLE_SOCKET') == expected
-    assert 'PEBBLE_SOCKET' not in os.environ
+    assert os.environ['PEBBLE_SOCKET'] == '/host/pebble.socket'
 
 
 def test_juju_version_is_set_in_environ():
