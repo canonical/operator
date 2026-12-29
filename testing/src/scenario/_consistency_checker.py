@@ -456,6 +456,11 @@ def _is_secret_identifier(value: str | int | float | bool) -> bool:
     return bool(re.match(r'secret:[0-9a-z]{20}$', str(value)))
 
 
+def _is_int(value: object) -> bool:
+    """Return true iff the value is an int, and not a bool, which is a subclass of int."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 # The config option types, each with a check for the values a charm can get
 # from Juju for an option of that type.
 # https://github.com/juju/schema/blob/v1.2.0/numeric.go
@@ -463,9 +468,14 @@ _CONFIG_TYPE_CHECKS: dict[str, Callable[[object], bool]] = {
     'boolean': lambda value: isinstance(value, bool),
     'string': lambda value: isinstance(value, str),
     'secret': lambda value: isinstance(value, str),
-    'int': lambda value: isinstance(value, int) and not isinstance(value, bool),
+    'int': _is_int,
+    # Juju 4.1 and later accept ``integer`` as another name for ``int``.
+    'integer': _is_int,
     'float': lambda value: isinstance(value, (int, float)) and not isinstance(value, bool),
 }
+
+# The first Juju version with each config option type that hasn't always existed.
+_CONFIG_TYPE_JUJU_VERSIONS = {'secret': '3.4', 'integer': '4.1'}
 
 
 def _config_value_has_type(value: object, type_name: str) -> bool:
@@ -511,12 +521,16 @@ def check_config_consistency(
             errors.append(f"config.yaml invalid; option {key!r} has no 'type'.")
             continue
 
-        known_types = set(_CONFIG_TYPE_CHECKS)
-        if juju_version < '3.4':
-            known_types.discard('secret')
-        if expected_type_name not in known_types:
+        first_version = _CONFIG_TYPE_JUJU_VERSIONS.get(expected_type_name)
+        if expected_type_name not in _CONFIG_TYPE_CHECKS:
             errors.append(
                 f"config invalid for option {key!r}: 'type' {expected_type_name} unknown",
+            )
+
+        elif first_version is not None and juju_version < first_version:
+            errors.append(
+                f"config invalid for option {key!r}: 'type' {expected_type_name} needs Juju "
+                f'{first_version} or later. Set the juju_version to {first_version}+ to use it.',
             )
 
         elif not _config_value_has_type(value, expected_type_name):
