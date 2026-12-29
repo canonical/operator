@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Generic
 
 import yaml
 
-from ops import JujuContext, pebble
+from ops import JujuContext, JujuVersion, pebble
 from ops._main import _Abort
 from ops._private.harness import ActionFailed
 
@@ -117,6 +117,11 @@ class Runtime(Generic[CharmType]):
             env['JUJU_CHARM_HTTP_PROXY'] = proxy_config.http
             env['JUJU_CHARM_HTTPS_PROXY'] = proxy_config.https
             env['JUJU_CHARM_NO_PROXY'] = ','.join(proxy_config.no)
+
+        # From 4.2, Juju passes the location of the charm container's own Pebble
+        # socket to Kubernetes charms.
+        if state.model.type == 'kubernetes' and JujuVersion(self._juju_version) >= '4.2-beta1':
+            env['PEBBLE_SOCKET'] = '/var/lib/pebble/default/.pebble.socket'
 
         if event._is_action_event:
             # Enforced by the consistency checker, but for type checkers:
@@ -362,6 +367,10 @@ class Runtime(Generic[CharmType]):
             # like to change this in the future.
             previous_env = os.environ.copy()
             os.environ.update(env)
+            # A charm can use this to tell whether it's running under Pebble, so
+            # hide one from the developer's shell when Juju wouldn't set it.
+            if 'PEBBLE_SOCKET' not in env:
+                os.environ.pop('PEBBLE_SOCKET', None)
 
             logger.info(' - entering ops.main (mocked)')
             from ._ops_main_mock import Ops

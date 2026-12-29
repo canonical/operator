@@ -7,7 +7,7 @@ import dataclasses
 import os
 import pathlib
 from tempfile import TemporaryDirectory
-from typing import Any
+from typing import Any, Literal
 from unittest.mock import Mock
 
 import pytest
@@ -193,6 +193,30 @@ def test_relation_event_juju_hook_name_preserves_endpoint_spelling(
         assert os.environ['JUJU_DISPATCH_PATH'] == f'hooks/{expected_hook_name}'
         # Juju echoes the endpoint name verbatim in JUJU_RELATION.
         assert os.environ['JUJU_RELATION'] == endpoint
+
+
+@pytest.mark.parametrize(
+    'juju_version,model_type,expected',
+    [
+        ('3.6.14', 'kubernetes', None),
+        ('4.1.0', 'kubernetes', None),
+        ('4.2-beta1', 'kubernetes', '/var/lib/pebble/default/.pebble.socket'),
+        ('4.2.0', 'kubernetes', '/var/lib/pebble/default/.pebble.socket'),
+        ('4.2.0', 'lxd', None),
+    ],
+)
+def test_pebble_socket_in_environ(
+    monkeypatch: pytest.MonkeyPatch,
+    juju_version: str,
+    model_type: Literal['kubernetes', 'lxd'],
+    expected: str | None,
+):
+    # The charm shouldn't see a value from the developer's shell.
+    monkeypatch.setenv('PEBBLE_SOCKET', '/host/pebble.socket')
+    ctx = Context(charm_type(), meta={'name': 'foo'}, juju_version=juju_version)
+    with ctx(ctx.on.start(), State(model=Model(type=model_type))):
+        assert os.environ.get('PEBBLE_SOCKET') == expected
+    assert os.environ['PEBBLE_SOCKET'] == '/host/pebble.socket'
 
 
 def test_juju_version_is_set_in_environ():

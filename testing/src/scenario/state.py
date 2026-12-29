@@ -954,7 +954,12 @@ class Model:
 
     # whatever juju models --format=json | jq '.models[<current-model-index>].type' gives back.
     type: Literal['kubernetes', 'lxd'] = 'kubernetes'
-    """The type of Juju model."""
+    """The type of Juju model.
+
+    Set this to ``'lxd'`` to test a machine charm. If this is ``'kubernetes'``
+    and the Juju version is 4.2 or later, Scenario sets the ``PEBBLE_SOCKET``
+    environment variable.
+    """
 
     cloud_spec: CloudSpec | None = None
     """Cloud specification information (metadata) including credentials.
