@@ -52,7 +52,7 @@ juju import-ssh-key gh:<your-github-username>
 
 With a Juju 4.1 or later client, `juju ssh` and `juju scp` connect through the controller's SSH server by default. Your computer must be able to reach the controller on TCP port 17022, unless the controller's `ssh-server-port` is set to a different port. On machine clouds, you might need to open this port in the controller's security group.
 
-To connect to the unit without going through the controller's SSH server, use `--direct`. You need `--direct` in these situations:
+To connect to the unit without going through the controller's SSH server, use `--direct`. This uses ordinary SSH for machine charms, and the Kubernetes API for Kubernetes charms. You need `--direct` in these situations:
 
 - The controller is running a version of Juju before 4.1.
 - You want to connect to a machine as a user other than `ubuntu`. Without `--direct`, Juju ignores the user that you specify and connects as `ubuntu`.
