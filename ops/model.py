@@ -325,7 +325,8 @@ class Model:
     def get_cloud_spec(self) -> CloudSpec:
         """Get details of the cloud in which the model is deployed.
 
-        The application must be trusted, for example with ``juju trust``.
+        The application must be trusted, by deploying it with ``--trust`` or running
+        ``juju trust``.
 
         On machine models, ``credential`` is the model's credential, if it has one.
 
