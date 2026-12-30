@@ -332,7 +332,7 @@ class Model:
         On Kubernetes models, the details are for connecting to the Kubernetes API from inside
         the cluster. ``endpoint`` is the address of the API server, and ``ca_certificates``
         contains the cluster's CA certificate. ``credential`` has the ``auth_type`` ``oauth2``,
-        and its ``attributes`` have the token of the unit's service account as ``Token``.
+        and its ``attributes`` have a token for the application's service account as ``Token``.
 
         .. jujuchanged:: 3.6.10
             This information is available on both machine charms and Kubernetes
