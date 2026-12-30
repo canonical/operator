@@ -684,17 +684,18 @@ class RelationJoinedEvent(RelationEvent):
 class RelationChangedEvent(RelationEvent):
     """Event triggered when relation data changes.
 
-    This event is triggered whenever there is a change to the data bucket for an
-    integrated application or unit. Look at ``event.relation.data[event.unit/app]``
+    This event is triggered after an integrated application or unit changes its
+    relation data. Look at ``event.relation.data[event.unit/app]``
     to see the new information, where ``event`` is the event object passed to
     the callback method bound to this event.
 
     This event always fires once, after :class:`~ops.RelationJoinedEvent`, and
-    will subsequently fire whenever that remote unit changes its data for
-    the relation. Callback methods bound to this event should be the only ones
-    that rely on remote relation data. They should not error if the data
-    is incomplete, since it can be guaranteed that when the remote unit or
-    application changes its data, the event will fire again.
+    will fire again after the remote unit or app changes its data for the
+    relation. If the data changes several times before the event runs, the charm
+    gets one event and only sees the latest data. Callback methods bound to this
+    event should be the only ones that rely on remote relation data. They should
+    not error if the data is incomplete, since it can be guaranteed that when
+    the remote unit or application changes its data, the event will fire again.
 
     The data that may be queried, or set, are determined by the relation's
     interface.
