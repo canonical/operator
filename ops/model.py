@@ -334,6 +334,8 @@ class Model:
         the cluster. ``endpoint`` is the address of the API server, and ``ca_certificates``
         contains the cluster's CA certificate. ``credential`` has the ``auth_type`` ``oauth2``,
         and its ``attributes`` have a token for the application's service account as ``Token``.
+        The token can expire, so call this method whenever you need the token, rather than
+        storing it.
 
         .. jujuchanged:: 3.6.10
             This information is available on both machine charms and Kubernetes
