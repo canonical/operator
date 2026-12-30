@@ -55,7 +55,7 @@ With a Juju 4.1 or later client, `juju ssh` and `juju scp` connect through the c
 To connect to the unit without going through the controller's SSH server, use `--direct`. You need `--direct` in these situations:
 
 - The controller is running a version of Juju before 4.1.
-- You want to connect to a machine as a user other than `ubuntu`.
+- You want to connect to a machine as a user other than `ubuntu`. Without `--direct`, Juju ignores the user that you specify and connects as `ubuntu`.
 
 For example, to connect to a machine as the user `myuser`:
 
