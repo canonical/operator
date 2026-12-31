@@ -130,8 +130,10 @@ _check_type_fields = {
 def _check_fields(name: str) -> st.SearchStrategy[dict[str, Any]]:
     check_type = _CHECK_TYPES[name]
 
-    def with_type(common: dict[str, Any], sub: dict[str, Any]) -> dict[str, Any]:
-        return {**common, check_type: sub}
+    # The section is optional, because a layer can change only a check's other
+    # fields, or add the section to a check that doesn't have one yet.
+    def with_type(common: dict[str, Any], sub: dict[str, Any] | None) -> dict[str, Any]:
+        return {**common, check_type: sub} if sub else common
 
     return st.builds(
         with_type,
@@ -143,7 +145,7 @@ def _check_fields(name: str) -> st.SearchStrategy[dict[str, Any]]:
             # ops and Pebble both treat a threshold of 0 as unset.
             threshold=st.integers(min_value=1, max_value=5),
         ),
-        _check_type_fields[check_type],
+        st.none() | _check_type_fields[check_type],
     )
 
 
