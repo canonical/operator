@@ -1,6 +1,6 @@
 ## 2.23.4: backport fixes from 3.x
 
-2.23 is the LTS series for Ops, and this release brings it up to date with the bug fixes made in the 3.x series from **3.1.0 through to 3.8.0** (everything that was applicable to 2.23 and did not require behaviour changes or features that only exist in 3.x). There are no new features and no breaking changes.
+2.23 is the LTS series for Ops, and this release brings it up to date with the bug fixes made in the 3.x series from **3.1.0 through to 3.8.0** (everything that was applicable to 2.23 and did not require behaviour changes or features that only exist in 3.x).
 
 Most of the fixes are in `ops.testing` (Scenario and Harness), where several long-standing sources of confusing test results are resolved. The runtime fixes are smaller in number but include two that can hang or crash a real charm.
 

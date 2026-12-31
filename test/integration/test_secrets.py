@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import collections
+import time
 from collections.abc import Callable
 from typing import Literal, cast
 
@@ -178,6 +179,45 @@ def test_set_secret(
             'yearly',
         ]
         assert secret.rotation == rotation_values[counts['rotate']]
+
+
+@pytest.mark.parametrize('read', ['peek', 'refresh'])
+@pytest.mark.parametrize('fail', [False, True])
+def test_relabel_then_read(
+    juju: jubilant.Juju, fresh_secret: str, leader: str, read: str, fail: bool
+):
+    params = {'secretlabel': 'thelabel', 'newlabel': 'newlabel', 'read': read, 'fail': fail}
+    if fail:
+        with pytest.raises(jubilant.TaskError) as exc_info:
+            juju.run(leader, 'relabel-and-read', params=params)
+        assert 'failing the hook after the relabel' in exc_info.value.task.stderr
+    else:
+        juju.run(leader, 'relabel-and-read', params=params)
+
+    secret = juju.show_secret(fresh_secret)
+    # The new label is committed with the rest of the hook, or not at all.
+    assert secret.label == ('thelabel' if fail else 'newlabel')
+
+
+def test_relabel_then_read_in_secret_event(juju: jubilant.Juju, cleanup: None, leader: str):
+    _xfail_on_k8s_juju4(juju, JUJU4_K8S_SECRET_RBAC_BUG)
+    juju.exec(
+        'secret-add --label expiring --expire 2020-01-01T00:00:00Z some=content', unit=leader
+    )
+    uri = juju.secrets()[0].uri
+
+    # The charm's secret-expired handler relabels the secret, sets a new expiry, and reads it.
+    deadline = time.time() + 300
+    while True:
+        secret = juju.show_secret(uri)
+        assert secret.expires
+        if not secret.expires.startswith('2020'):
+            break
+        assert not jubilant.any_error(juju.status()), 'secret-expired hook failed'
+        assert time.time() < deadline, 'secret-expired did not run'
+        time.sleep(5)
+
+    assert secret.label == 'relabelled'
 
 
 @pytest.fixture

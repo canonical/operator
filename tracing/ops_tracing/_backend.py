@@ -101,6 +101,11 @@ def set_destination(url: str | None, ca: str | None) -> None:
     _exporter.buffer.save_destination(config)
 
 
+def _buffer_created() -> bool:
+    """Report whether the buffer file was created in this dispatch."""
+    return bool(_exporter and _exporter.buffer.created)
+
+
 def mark_observed() -> None:
     """Mark the trace data collected in this dispatch as higher priority."""
     if not _exporter:

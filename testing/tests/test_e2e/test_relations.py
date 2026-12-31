@@ -10,7 +10,6 @@ import pytest
 from scenario import Context, PeerRelation, Relation, State, SubordinateRelation
 from scenario.errors import StateValidationError, UncaughtCharmError
 from scenario.state import (
-    _DEFAULT_JUJU_DATABAG,
     RelationBase,
     _next_relation_id,
 )
@@ -476,19 +475,19 @@ def test_relation_events_no_attrs(
 
 def test_relation_default_unit_data_regular():
     relation = Relation('baz')
-    assert relation.local_unit_data == _DEFAULT_JUJU_DATABAG
-    assert relation.remote_units_data == {0: _DEFAULT_JUJU_DATABAG}
+    assert relation.local_unit_data == {}
+    assert relation.remote_units_data == {0: {}}
 
 
 def test_relation_default_unit_data_sub():
     relation = SubordinateRelation('baz')
-    assert relation.local_unit_data == _DEFAULT_JUJU_DATABAG
-    assert relation.remote_unit_data == _DEFAULT_JUJU_DATABAG
+    assert relation.local_unit_data == {}
+    assert relation.remote_unit_data == {}
 
 
 def test_relation_default_unit_data_peer():
     relation = PeerRelation('baz')
-    assert relation.local_unit_data == _DEFAULT_JUJU_DATABAG
+    assert relation.local_unit_data == {}
 
 
 @pytest.mark.parametrize('evt_name', ('broken', 'created'))
@@ -604,6 +603,21 @@ def test_trigger_sub_relation():
     )
 
 
+def test_subordinate_relation_large_remote_unit_id():
+    # Small ints are interned, so an identity comparison only fails above 256.
+    meta = {'name': 'local', 'requires': {'foo': {'interface': 'foo', 'scope': 'container'}}}
+    relation = SubordinateRelation('foo', remote_unit_id=1000, remote_unit_data={'k': 'v'})
+
+    def post_event(charm: ops.CharmBase):
+        rel = charm.model.get_relation('foo')
+        assert rel is not None
+        (unit,) = rel.units
+        assert unit.name == 'remote/1000'
+        assert rel.data[unit]['k'] == 'v'
+
+    trigger(State(relations={relation}), 'update_status', Charm, meta=meta, post_event=post_event)
+
+
 def test_cannot_instantiate_relationbase():
     with pytest.raises(RuntimeError):
         RelationBase('')
@@ -696,11 +710,11 @@ def test_relation_default_values():
     assert relation.endpoint == endpoint
     assert relation.interface == interface
     assert relation.local_app_data == {}
-    assert relation.local_unit_data == _DEFAULT_JUJU_DATABAG
+    assert relation.local_unit_data == {}
     assert relation.remote_app_name == 'remote'
     assert relation.limit == 1
     assert relation.remote_app_data == {}
-    assert relation.remote_units_data == {0: _DEFAULT_JUJU_DATABAG}
+    assert relation.remote_units_data == {0: {}}
 
 
 def test_subordinate_relation_default_values():
@@ -712,11 +726,11 @@ def test_subordinate_relation_default_values():
     assert relation.endpoint == endpoint
     assert relation.interface == interface
     assert relation.local_app_data == {}
-    assert relation.local_unit_data == _DEFAULT_JUJU_DATABAG
+    assert relation.local_unit_data == {}
     assert relation.remote_app_name == 'remote'
     assert relation.remote_unit_id == 0
     assert relation.remote_app_data == {}
-    assert relation.remote_unit_data == _DEFAULT_JUJU_DATABAG
+    assert relation.remote_unit_data == {}
 
 
 def test_peer_relation_default_values():
@@ -728,7 +742,7 @@ def test_peer_relation_default_values():
     assert relation.endpoint == endpoint
     assert relation.interface == interface
     assert relation.local_app_data == {}
-    assert relation.local_unit_data == _DEFAULT_JUJU_DATABAG
+    assert relation.local_unit_data == {}
     assert relation.peers_data == {}
 
 
@@ -787,3 +801,130 @@ def test_peer_relation_units_does_not_contain_this_unit():
     state = ctx.run(ctx.on.update_status(), State(relations={rel_in}))
     rel_out = state.get_relation(rel_in.id)
     assert rel_out.local_unit_data.get('this-unit') == '<ops.model.Unit charm-name/0>'
+
+
+class UnitsCharm(ops.CharmBase):
+    seen: ClassVar[dict[str, Any]] = {}
+
+    def __init__(self, framework: ops.Framework):
+        super().__init__(framework)
+        for endpoint in ('db', 'other', 'peers', 'sub'):
+            framework.observe(self.on[endpoint].relation_departed, self._record)
+            framework.observe(self.on[endpoint].relation_broken, self._record)
+
+    def _record(self, event: ops.RelationDepartedEvent | ops.RelationBrokenEvent):
+        seen = UnitsCharm.seen
+        seen['units'] = sorted(unit.name for unit in event.relation.units)
+        # ops keeps a departing remote unit's data readable, but not a peer's.
+        if event.unit is not None and event.unit in event.relation.data:
+            seen['departing_data'] = event.relation.data[event.unit]['k']
+        other = self.model.get_relation('other')
+        if other is not None:
+            seen['other_units'] = sorted(unit.name for unit in other.units)
+
+
+_UNITS_META = {
+    'name': 'local',
+    'requires': {
+        'db': {'interface': 'db'},
+        'other': {'interface': 'other'},
+        'sub': {'interface': 'sub', 'scope': 'container'},
+    },
+    'peers': {'peers': {'interface': 'peers'}},
+}
+
+
+def test_relation_departed_does_not_list_the_departing_unit():
+    # Juju removes the departing unit from relation-list before it runs
+    # relation-departed, but its data is still readable.
+    UnitsCharm.seen = {}
+    rel = Relation('db', remote_units_data={0: {'k': 'a'}, 1: {'k': 'b'}})
+    other = Relation('other', remote_units_data={0: {}, 1: {}})
+    ctx = Context(UnitsCharm, meta=_UNITS_META)
+    ctx.run(
+        ctx.on.relation_departed(rel, remote_unit=1, departing_unit=1),
+        State(relations={rel, other}),
+    )
+    assert UnitsCharm.seen == {
+        'units': ['remote/0'],
+        'departing_data': 'b',
+        # Other relations are not affected.
+        'other_units': ['remote/0', 'remote/1'],
+    }
+
+
+def test_peer_relation_departed_does_not_list_the_departing_unit():
+    UnitsCharm.seen = {}
+    rel = PeerRelation('peers', peers_data={1: {'k': 'a'}, 2: {'k': 'b'}})
+    ctx = Context(UnitsCharm, meta=_UNITS_META)
+    ctx.run(ctx.on.relation_departed(rel, remote_unit=2, departing_unit=2), State(relations={rel}))
+    assert UnitsCharm.seen == {'units': ['local/1']}
+
+
+class DepartingCharm(ops.CharmBase):
+    seen: ClassVar[dict[str, Any]] = {}
+
+    def __init__(self, framework: ops.Framework):
+        super().__init__(framework)
+        for endpoint in ('db', 'peers'):
+            framework.observe(self.on[endpoint].relation_departed, self._on_departed)
+
+    def _on_departed(self, event: ops.RelationDepartedEvent):
+        DepartingCharm.seen = {
+            'remote': event.unit.name if event.unit else None,
+            'departing': event.departing_unit.name if event.departing_unit else None,
+            'units': sorted(unit.name for unit in event.relation.units),
+        }
+
+
+def test_relation_departed_defaults_the_remote_unit_to_the_departing_unit():
+    # Juju sets JUJU_REMOTE_UNIT and JUJU_DEPARTING_UNIT to the same unit when a remote unit
+    # departs, so a test that only passes the departing unit gets that as the remote unit too.
+    DepartingCharm.seen = {}
+    rel = Relation('db', remote_units_data={1: {}, 0: {}})
+    ctx = Context(DepartingCharm, meta=_UNITS_META)
+    ctx.run(ctx.on.relation_departed(rel, departing_unit=0), State(relations={rel}))
+    assert DepartingCharm.seen == {
+        'remote': 'remote/0',
+        'departing': 'remote/0',
+        'units': ['remote/1'],
+    }
+
+
+def test_peer_relation_departed_by_this_unit_keeps_a_remote_peer_as_the_remote_unit():
+    # When this unit is the one departing a peer relation, it isn't a remote unit.
+    DepartingCharm.seen = {}
+    rel = PeerRelation('peers', peers_data={1: {}, 2: {}})
+    ctx = Context(DepartingCharm, meta=_UNITS_META)
+    ctx.run(ctx.on.relation_departed(rel, departing_unit=0), State(relations={rel}))
+    assert DepartingCharm.seen == {
+        'remote': 'local/1',
+        'departing': 'local/0',
+        'units': ['local/2'],
+    }
+
+
+def test_relation_broken_lists_no_units():
+    # Juju departs every remaining unit before it runs relation-broken.
+    UnitsCharm.seen = {}
+    rel = Relation('db', remote_units_data={0: {}, 1: {}})
+    other = Relation('other', remote_units_data={0: {}})
+    ctx = Context(UnitsCharm, meta=_UNITS_META)
+    ctx.run(ctx.on.relation_broken(rel), State(relations={rel, other}))
+    assert UnitsCharm.seen == {'units': [], 'other_units': ['remote/0']}
+
+
+@pytest.mark.parametrize('event_name', ['departed', 'broken'])
+def test_subordinate_relation_lists_no_units_when_the_principal_leaves(event_name: str):
+    UnitsCharm.seen = {}
+    rel = SubordinateRelation('sub', remote_unit_data={'k': 'a'})
+    other = Relation('other', remote_units_data={0: {}})
+    ctx = Context(UnitsCharm, meta=_UNITS_META)
+    if event_name == 'departed':
+        event = ctx.on.relation_departed(rel, remote_unit=0, departing_unit=0)
+        expected = {'units': [], 'departing_data': 'a', 'other_units': ['remote/0']}
+    else:
+        event = ctx.on.relation_broken(rel)
+        expected = {'units': [], 'other_units': ['remote/0']}
+    ctx.run(event, State(relations={rel, other}))
+    assert UnitsCharm.seen == expected

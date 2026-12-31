@@ -12,7 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Support legacy ops.main.main() import."""
+"""Legacy module that keeps ``ops.main.main()`` working for charms written before Ops 2.16.
+
+Modern charms should use `ops.main() <#ops-main-entry-point>`_ instead.
+"""
 
 from __future__ import annotations
 
@@ -28,7 +31,7 @@ from ._main import (  # ruff: ignore[unused-import]
 )
 
 
-def main(charm_class: type[_charm.CharmBase], use_juju_for_storage: bool | None = None):
+def main(charm_class: type[_charm.CharmBase], use_juju_for_storage: bool | None = None) -> None:
     """Legacy entrypoint to set up the charm and dispatch the observed event.
 
     .. deprecated:: 2.16.0

@@ -48,12 +48,21 @@ class SecretsCharm(ops.CharmBase):
     def __init__(self, framework: ops.Framework):
         super().__init__(framework)
         framework.observe(self.on.start, self._on_start)
+        framework.observe(self.on.secret_expired, self._on_secret_expired)
         framework.observe(self.on['add-secret'].action, self.add_secret)
         framework.observe(self.on['add-with-meta'].action, self.add_with_meta)
         framework.observe(self.on['set-secret-flow'].action, self.set_secret_flow)
+        framework.observe(self.on['relabel-and-read'].action, self.relabel_and_read)
 
     def _on_start(self, event: ops.StartEvent):
         self.unit.status = ops.ActiveStatus()
+
+    def _on_secret_expired(self, event: ops.SecretExpiredEvent):
+        if event.secret.label != 'expiring':
+            return
+        # The new expiry stops Juju sending the event again.
+        event.secret.set_info(label='relabelled', expire=datetime.timedelta(days=1))
+        event.secret.peek_content()
 
     def add_secret(self, event: ops.ActionEvent):
         secret = self.app.add_secret({'foo': 'bar'})
@@ -128,6 +137,16 @@ class SecretsCharm(ops.CharmBase):
             return
 
         event.set_results(cast('dict[str, Any]', result))
+
+    def relabel_and_read(self, event: ops.ActionEvent):
+        secret = self.model.get_secret(label=event.params['secretlabel'])
+        secret.set_info(label=event.params['newlabel'])
+        if event.params['read'] == 'peek':
+            secret.peek_content()
+        else:
+            secret.get_content(refresh=True)
+        if event.params['fail']:
+            raise RuntimeError('failing the hook after the relabel')
 
     def _snapshot(self, secret_id: str) -> SecretSnapshot:
         secret = self.model.get_secret(id=secret_id)

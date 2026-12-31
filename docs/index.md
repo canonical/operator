@@ -34,31 +34,143 @@ For a hands-on introduction to charm development with Ops, try our tutorials:
 
 ## In this documentation
 
-```{list-table}
-:class: top-aligned
+### Foundations
 
-* - **Starting a project**
-  - [Manage charms](howto/manage-charms) • [Choose your tool versions](explanation/versions) • [Initialise your project](howto/initialise-your-project) • [Write and structure charm code](howto/write-and-structure-charm-code)
-* - **Running workloads**
-  - [Manage packages on machines](howto/run-workloads-with-a-charm-machines) • [Manage Kubernetes workloads](howto/manage-containers/index)
-* - **Adding functionality**
-  - [Manage relations](howto/manage-relations) • [Manage configuration](howto/manage-configuration) • [More Juju features](#how-to-guides-managing-features)
-* - **Testing & CI**
-  - [Write unit tests](howto/write-unit-tests-for-a-charm) • [Write integration tests](howto/write-integration-tests-for-a-charm) • [Set up continuous integration](howto/set-up-continuous-integration-for-a-charm)
-* - **Design & best practices**
-  - [Holistic vs delta charms](explanation/holistic-vs-delta-charms) • [Follow best practices](#follow-best-practices) • [Trace your charm](howto/trace-your-charm)
-* - **Publishing**
-  - [Publish your charm on Charmhub](howto/publish-your-charm-on-charmhub) • [Set up production integrations](howto/set-up-production-integrations) • [Make your charm discoverable](howto/make-your-charm-discoverable)
+````{domain} Foundations
+```{slice} Charm code
+{doc}`Get started <howto/initialise-your-project>`
+{doc}`Write code <howto/write-and-structure-charm-code>`
+{doc}`Use the logger <howto/log-from-your-charm>`
+{doc}`ops reference <reference/ops>`
 ```
+
+```{slice} Development process
+{doc}`Overview <howto/manage-charms>` slice
+{doc}`Event handling <explanation/holistic-vs-delta-charms>`
+{doc}`Debug a charm <howto/debug-your-charm>`
+```
+
+```{slice} Machine charms
+{doc}`Tutorial <tutorial/write-your-first-machine-charm>` slice
+{doc}`Subordinate charms <explanation/subordinate-charms>`
+{doc}`Run workloads <howto/run-workloads-with-a-charm-machines>`
+```
+
+```{slice} Kubernetes charms
+{doc}`Tutorial <tutorial/from-zero-to-hero-write-your-first-kubernetes-charm/index>` slice
+{doc}`Manage workload containers <howto/manage-containers/manage-the-workload-container>`
+{doc}`Manage files <howto/manage-containers/manage-files-in-the-workload-container>`
+{doc}`Debug a K8s charm <howto/debug-a-kubernetes-charm>`
+```
+
+```{slice} Pebble features
+{doc}`Health checks <howto/manage-containers/manage-pebble-health-checks>`
+{doc}`Custom notices <howto/manage-containers/manage-pebble-custom-notices>`
+{doc}`Metrics <howto/manage-containers/manage-pebble-metrics>`
+{doc}`ops.pebble reference <reference/pebble>`
+```
+
+```{slice} Charm libraries
+{doc}`Manage libraries <howto/manage-libraries>`
+```
+````
+
+### Juju features
+
+````{domain} Juju features
+```{slice} Config & actions
+{doc}`Configuration <howto/manage-configuration>`
+{doc}`Secrets <howto/manage-secrets>`
+{doc}`Actions <howto/manage-actions>`
+```
+
+```{slice} Integration
+{doc}`Relations <howto/manage-relations>`
+{doc}`Overview of interfaces <explanation/charm-relation-interfaces>`
+{doc}`Manage interfaces <howto/manage-interfaces>`
+```
+
+```{slice} Features
+{doc}`Storage <howto/manage-storage>`
+{doc}`Resources <howto/manage-resources>`
+{doc}`Leadership <howto/manage-leadership-changes>`
+```
+
+```{slice} Networking
+{doc}`Opened ports <howto/manage-opened-ports>`
+{doc}`Proxy configuration <howto/manage-proxy-configuration>`
+```
+
+```{slice} Versions
+{doc}`Charm version <howto/manage-the-charm-version>`
+{doc}`Workload version <howto/manage-the-workload-version>`
+```
+
+```{slice} Stored state
+{doc}`Overview <explanation/storedstate-guidance>` slice
+{doc}`Use stored state <howto/manage-stored-state>`
+```
+````
+
+### Quality and publishing
+
+````{domain} Quality and publishing
+```{slice} Tracing
+{doc}`Overview <explanation/tracing>` slice
+{doc}`Trace a charm <howto/trace-your-charm>`
+{doc}`ops.tracing reference <reference/ops-tracing>`
+```
+
+```{slice} Testing
+{doc}`Overview <explanation/testing>` slice
+{doc}`Write unit tests <howto/write-unit-tests-for-a-charm>`
+{doc}`Why state-transition tests? <explanation/state-transition-testing>`
+{doc}`ops.testing reference <reference/ops-testing>`
+{doc}`Write integration tests <howto/write-integration-tests-for-a-charm>`
+```
+
+```{slice} CI
+{doc}`Set up continuous integration <howto/set-up-continuous-integration-for-a-charm>`
+```
+
+```{slice} Production readiness
+{doc}`Charm maturity <explanation/charm-maturity>`
+{doc}`Set up production integrations <howto/set-up-production-integrations>`
+```
+
+```{slice} Publishing
+{doc}`Publish on Charmhub <howto/publish-your-charm-on-charmhub>`
+{doc}`Make a charm discoverable <howto/make-your-charm-discoverable>`
+```
+````
+
+### Security and support
+
+````{domain} Security and support
+```{slice} Security
+{doc}`Overview <explanation/security>` slice
+{doc}`Secure a charm <howto/secure-your-charm>`
+```
+
+```{slice} Long-term support
+{doc}`Tool versions <explanation/versions>`
+```
+
+```{slice} Migrating legacy code
+{doc}`Harness <howto/migrate/migrate-unit-tests-from-harness>`
+{doc}`pytest-operator <howto/migrate/migrate-integration-tests-from-pytest-operator>`
+{doc}`Hooks-based charm <howto/migrate/migrate-from-a-hooks-based-charm>`
+```
+````
 
 ## How this documentation is organised
 
 This documentation uses the [Diátaxis documentation structure](https://diataxis.fr/).
 
-- [Tutorials](tutorial/index)
-- [How-to guides](howto/index)
-- [Reference](reference/index), including [ops](reference/ops), [ops.testing](reference/ops-testing), and [ops.tracing](reference/ops-tracing)
-- [Explanation](explanation/index)
+- {doc}`Tutorials <tutorial/index>`
+- {doc}`How-to guides <howto/index>`
+- {doc}`Reference <reference/index>`, including {doc}`ops <reference/ops>`, {doc}`ops.testing <reference/ops-testing>`, and {doc}`ops.tracing <reference/ops-tracing>`
+- {doc}`Explanation <explanation/index>`
 
 ## Related documentation
 
