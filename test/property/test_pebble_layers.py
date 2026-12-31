@@ -105,6 +105,8 @@ _service_fields = _optional(**{
     'backoff-factor': st.sampled_from([1.0, 1.5, 2.0, 3.0]),
     'backoff-limit': _durations,
     'kill-delay': _durations,
+    # A Pebble field that ops doesn't model, which has to be merged all the same.
+    'workload': _words,
 })
 
 # An empty http, tcp or exec section is the same as leaving it out, which isn't
