@@ -192,7 +192,9 @@ _layer_stacks = st.lists(_layer_dicts(), min_size=1, max_size=4)
 
 # Fields whose values are appended or updated on merge; every other field is
 # replaced when the later layer sets it. ``override`` is never merged: Pebble
-# keeps the override of the entry that is merged into.
+# keeps the override of the entry that is merged into. The names are from every
+# kind of entry, which works because a name that's in more than one kind merges
+# the same way in each.
 _LIST_FIELDS = {'after', 'before', 'requires', 'services'}
 _MAP_FIELDS = {'environment', 'on-check-failure', 'labels', 'headers'}
 _NESTED_FIELDS = {'http', 'tcp', 'exec'}
