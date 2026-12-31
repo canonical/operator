@@ -21,13 +21,25 @@ layer win, lists are appended, maps are updated). ``ops.testing`` and Harness
 both use a Python version of that, in ``ops/_private/pebble_layers.py``. These
 tests go through ``ops.testing``, because Harness is deprecated.
 
-The oracle here is ``_combine``, a plain-dict port of Pebble's
-``CombineLayers`` (``internals/plan/plan.go``), without the defaults Pebble
-fills in afterwards (``threshold``, ``period`` and so on), which the testing
-backends deliberately leave out of the plan. The tests generate stacks of
+The oracle here is ``_combine``, a plain-dict port of the merge rules in Pebble's
+``CombineLayers`` (``internals/plan/plan.go``). The tests generate stacks of
 layers that reuse a few names, so that merges and replaces overlap, and check
-that each way ops combines them gives the plan Pebble would, and that the
-layers themselves survive a YAML round trip.
+that each way ops combines them follows those rules, and that the layers
+themselves survive a YAML round trip.
+
+The tests only cover the merge rules. Pebble's plan also differs from the one in
+``ops.testing`` in these ways, which ``_combine`` leaves out too:
+
+* Pebble fills in defaults, such as a check ``threshold`` of 3. The testing
+  backends deliberately leave these unset, so that charm tests can compare the
+  plan with the layers they added.
+* Pebble rewrites durations in Go's format, so ``2m`` becomes ``2m0s``.
+* Pebble caps a check's ``timeout`` at its ``period`` (10 seconds if that isn't
+  set), even when the layer sets the ``timeout``.
+* Pebble stores the result of each ``combine=True`` call with the defaults and
+  caps applied, so they carry into later merges. For example, a combined layer
+  that doesn't set a ``threshold`` gets 3, which then replaces the ``threshold``
+  from a lower layer.
 """
 
 from __future__ import annotations
