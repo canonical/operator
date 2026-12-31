@@ -36,25 +36,38 @@ jobs:
         with:
           python-version: '${{ matrix.python-version }}'
       - name: Set up uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
       - name: Set up tox and tox-uv
         run: uv tool install tox --with tox-uv
       - name: Install Charmcraft
         run: sudo snap install charmcraft --classic
       - name: Fetch any charmlibs
+        working-directory: ${{ matrix.dir }}
         run: |
-          cd ${{ matrix.dir }}
           if grep -Eq "^charm-libs:" charmcraft.yaml; then
             charmcraft fetch-libs
           fi
+      - name: Lock dependencies
+        # Not all charms have a lock file. Lock carefully, so we don't mask a stale file.
+        working-directory: ${{ matrix.dir }}
+        run: if [ ! -f uv.lock ]; then uv lock; fi
       - name: Run linting and static checks
+        working-directory: ${{ matrix.dir }}
+        run: tox -e lint
+      - name: Run unit tests with Ops and Scenario from PyPI
+        # Catches broken example charms - especially important for the tutorials.
+        working-directory: ${{ matrix.dir }}
+        run: tox -e unit
+      - name: Run unit tests with Ops and Scenario from this branch
+        # Catches changes that would break the example charms on release.
+        working-directory: ${{ matrix.dir }}
+        env:
+          # The same paths as the charm's tox.ini.
+          PYTHONPATH: 'lib:src'
         run: |
-          cd ${{ matrix.dir }}
-          tox -e lint
-      - name: Run unit tests
-        run: |
-          cd ${{ matrix.dir }}
-          tox -e unit
+          uv sync --group=unit
+          uv pip install ../.. ../../testing
+          uv run --no-sync pytest -v --tb native tests/unit
       - name: Write type checker requirements files
         shell: uv run --script --no-project {0}
         run: |

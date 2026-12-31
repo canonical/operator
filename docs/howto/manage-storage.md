@@ -4,7 +4,7 @@ See first:
 
 - {external+juju:ref}`Juju | Storage <storage>`
 - {external+juju:ref}`Juju | Manage storage <manage-storage>`
-- {external+charmcraft:ref}`Charmcraft | Manage storage <manage-storage>`
+- {external+charmcraft:ref}`Charmcraft | storage key in charmcraft.yaml <charmcraft-yaml-key-storage>`
 
 ## Manage storage for a machine charm
 

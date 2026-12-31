@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import datetime
+import itertools
 import re
 
 # Matches yyyy-mm-ddTHH:MM:SS(.sss)ZZZ
@@ -42,7 +43,7 @@ def parse_rfc3339(s: str) -> datetime.datetime:
     We also handle timestamps produced by Juju's FormatTime method, which is
     RFC3339 but using a space rather than 'T' to separate the date and time.
     """
-    match = _TIMESTAMP_RE.match(s)
+    match = _TIMESTAMP_RE.fullmatch(s)
     if not match:
         raise ValueError(f'invalid timestamp {s!r}')
     y, m, d, hh, mm, ss, sfrac, zone = match.groups()
@@ -50,7 +51,7 @@ def parse_rfc3339(s: str) -> datetime.datetime:
     if zone in ('Z', 'z'):
         tz = datetime.timezone.utc
     else:
-        match = _TIMEOFFSET_RE.match(zone)
+        match = _TIMEOFFSET_RE.fullmatch(zone)
         if not match:
             raise ValueError(f'invalid timestamp {s!r}')
         sign, zh, zm = match.groups()
@@ -75,6 +76,7 @@ def parse_duration(s: str) -> datetime.timedelta:
     required after each number part, and valid units are "ns", "us", "µs",
     "ms", "s", "m", and "h".
     """
+    original = s
     negative = False
     if s and s[0] in '+-':
         negative = s[0] == '-'
@@ -88,32 +90,39 @@ def parse_duration(s: str) -> datetime.timedelta:
         raise ValueError('invalid duration: no number-unit groups')
     if matches[0].start() != 0 or matches[-1].end() != len(s):
         raise ValueError('invalid duration: extra input at start or end')
+    if any(a.end() != b.start() for a, b in itertools.pairwise(matches)):
+        raise ValueError('invalid duration: extra input between number-unit groups')
 
-    hours, minutes, seconds, milliseconds, microseconds = 0, 0, 0, 0, 0
-    for match in matches:
-        number, unit = match.groups()
-        if unit == 'ns':
-            microseconds += _duration_number(number) / 1000
-        elif unit in ('us', 'µs', 'μs'):  # U+00B5 (micro symbol), U+03BC (Greek letter mu)
-            microseconds += _duration_number(number)
-        elif unit == 'ms':
-            milliseconds += _duration_number(number)
-        elif unit == 's':
-            seconds += _duration_number(number)
-        elif unit == 'm':
-            minutes += _duration_number(number)
-        elif unit == 'h':
-            hours += _duration_number(number)
-        else:
-            raise ValueError(f'invalid duration: invalid unit {unit!r}')
+    # Huge numbers can overflow when they're converted (ns to a float) or
+    # when they're added up into a timedelta.
+    try:
+        hours, minutes, seconds, milliseconds, microseconds = 0, 0, 0, 0, 0
+        for match in matches:
+            number, unit = match.groups()
+            if unit == 'ns':
+                microseconds += _duration_number(number) / 1000
+            elif unit in ('us', 'µs', 'μs'):  # U+00B5 (micro symbol), U+03BC (Greek letter mu)
+                microseconds += _duration_number(number)
+            elif unit == 'ms':
+                milliseconds += _duration_number(number)
+            elif unit == 's':
+                seconds += _duration_number(number)
+            elif unit == 'm':
+                minutes += _duration_number(number)
+            elif unit == 'h':
+                hours += _duration_number(number)
+            else:
+                raise ValueError(f'invalid duration: invalid unit {unit!r}')
 
-    duration = datetime.timedelta(
-        hours=hours,
-        minutes=minutes,
-        seconds=seconds,
-        milliseconds=milliseconds,
-        microseconds=microseconds,
-    )
+        duration = datetime.timedelta(
+            hours=hours,
+            minutes=minutes,
+            seconds=seconds,
+            milliseconds=milliseconds,
+            microseconds=microseconds,
+        )
+    except OverflowError:
+        raise ValueError(f'invalid duration: {original!r} is out of range') from None
 
     return -duration if negative else duration
 

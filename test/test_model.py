@@ -15,7 +15,9 @@
 from __future__ import annotations
 
 import contextlib
+import copy
 import datetime
+import gc
 import io
 import ipaddress
 import json
@@ -30,7 +32,7 @@ import typing
 import unittest
 import warnings
 from collections import OrderedDict
-from collections.abc import Mapping
+from collections.abc import Generator, Mapping
 from textwrap import dedent
 from typing import Any
 from unittest import mock
@@ -182,6 +184,46 @@ class TestModel:
             ],
         )
 
+    def test_relation_ids_error_does_not_cache_empty_relations(
+        self, fake_juju_version: None
+    ) -> None:
+        meta = ops.CharmMeta.from_yaml('name: myapp\nrequires:\n  db:\n    interface: pgsql\n')
+        backend = _ModelBackend('myapp/0')
+        model = ops.Model(meta, backend)
+
+        with mock.patch.object(backend, 'relation_ids', side_effect=ops.ModelError('boom')):
+            with pytest.raises(ops.ModelError, match='boom'):
+                model.relations['db']
+
+        with mock.patch.object(backend, 'relation_ids', return_value=[3]) as relation_ids:
+            with mock.patch.object(backend, 'relation_list', return_value=['remote/0']):
+                assert [rel.id for rel in model.relations['db']] == [3]
+                assert [rel.id for rel in model.relations['db']] == [3]
+        assert relation_ids.call_count == 1
+
+    def test_relation_list_error_does_not_cache_partial_relations(
+        self, fake_juju_version: None
+    ) -> None:
+        meta = ops.CharmMeta.from_yaml('name: myapp\nrequires:\n  db:\n    interface: pgsql\n')
+        backend = _ModelBackend('myapp/0')
+        model = ops.Model(meta, backend)
+
+        with mock.patch.object(backend, 'relation_ids', return_value=[3, 4]):
+            with mock.patch.object(
+                backend,
+                'relation_list',
+                side_effect=[['remote/0'], ops.ModelError('boom')],
+            ):
+                with pytest.raises(ops.ModelError, match='boom'):
+                    model.relations['db']
+
+            with mock.patch.object(
+                backend, 'relation_list', return_value=['remote/0']
+            ) as relation_list:
+                assert [rel.id for rel in model.relations['db']] == [3, 4]
+                assert [rel.id for rel in model.relations['db']] == [3, 4]
+            assert relation_list.call_count == 2
+
     def test_relations_immutable(self, harness: ops.testing.Harness[ops.CharmBase]):
         with pytest.raises(AttributeError):
             harness.model.relations = {}  # type: ignore
@@ -244,6 +286,18 @@ class TestModel:
                 ('relation_remote_app_name', 2, {'relation_name': 'db0'}),
             ],
         )
+
+    def test_relation_data_keeps_uncached_relation_alive(
+        self, harness: ops.testing.Harness[ops.CharmBase]
+    ):
+        # A relation fetched by an ID that relation-ids does not list (as
+        # happens during relation-broken) is not cached by the model.
+        relation = self.ensure_relation(harness, 'db1', 7)
+        data = relation.data
+        del relation
+        gc.collect()
+        assert data.relation.name == 'db1'
+        assert data[harness.model.unit] == {}
 
     def test_get_relation_wrong_endpoint(self, harness: ops.testing.Harness[ops.CharmBase]):
         # Regression test for https://github.com/canonical/operator/issues/2327
@@ -1059,6 +1113,27 @@ class TestModel:
         for expected, status in test_cases.items():
             assert repr(status) == expected
 
+    def test_status_subclass_does_not_replace_builtin(self):
+        class ActiveWithReason(ops.ActiveStatus):
+            def __init__(self, message: str, reason: str):
+                super().__init__(message)
+                self.reason = reason
+
+        assert ActiveWithReason('ready', 'all checks up').name == 'active'
+        # The status that Juju reports back is still constructed as the
+        # built-in class, which ActiveWithReason could not be.
+        status = ops.StatusBase.from_name('active', 'ready')
+        assert type(status) is ops.ActiveStatus
+        assert status.message == 'ready'
+
+    def test_status_register_does_not_replace_builtin(self):
+        class ActiveWithReason(ops.ActiveStatus):
+            pass
+
+        with pytest.deprecated_call():
+            ops.StatusBase.register(ActiveWithReason)
+        assert type(ops.StatusBase.from_name('active', 'ready')) is ops.ActiveStatus
+
     def test_status_eq(self):
         status_types = [
             ops.ActiveStatus,
@@ -1312,6 +1387,24 @@ class TestModel:
         for count_v in [None, False, 2.0, 'a', b'beef', object]:
             with pytest.raises(TypeError):
                 model.storages.request('data', count_v)  # type: ignore
+
+    def test_storage_list_error_does_not_cache_empty_storages(
+        self, fake_juju_version: None
+    ) -> None:
+        meta = ops.CharmMeta()
+        raw: ops.charm._StorageMetaDict = {'type': 'filesystem'}
+        meta.storages = {'data': ops.StorageMeta('data', raw)}
+        backend = _ModelBackend('myapp/0')
+        model = ops.Model(meta, backend)
+
+        with mock.patch.object(backend, 'storage_list', side_effect=ops.ModelError('boom')):
+            with pytest.raises(ops.ModelError, match='boom'):
+                model.storages['data']
+
+        with mock.patch.object(backend, 'storage_list', return_value=[0]) as storage_list:
+            assert [storage.index for storage in model.storages['data']] == [0]
+            assert [storage.index for storage in model.storages['data']] == [0]
+        assert storage_list.call_count == 1
 
     def test_storages_immutable(self, harness: ops.testing.Harness[ops.CharmBase]):
         with pytest.raises(AttributeError):
@@ -1800,6 +1893,199 @@ def test_push_path_relative(case: PushPullCase, request: pytest.FixtureRequest):
             os.chdir(cwd)
 
 
+@pytest.fixture
+def push_pull_container() -> Generator[ops.Container]:
+    ctx = ops.testing.Context(
+        ops.CharmBase,
+        meta={'name': 'test-app', 'containers': {'foo': {'resource': 'foo-image'}}},
+    )
+    state = ops.testing.State(containers={ops.testing.Container('foo', can_connect=True)})
+    with ctx(ctx.on.update_status(), state) as mgr:
+        yield mgr.charm.unit.get_container('foo')
+        mgr.run()
+
+
+def test_push_path_symlinks_in_a_tree(
+    push_pull_container: ops.Container, tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+):
+    src = tmp_path / 'src'
+    (src / 'sub').mkdir(parents=True)
+    (src / 'file.txt').write_text('file')
+    (src / 'file.txt').chmod(0o640)
+    (src / 'sub' / 'inner.txt').write_text('inner')
+    (src / 'link-to-file').symlink_to(src / 'file.txt')
+    (src / 'link-to-dir').symlink_to(src / 'sub')
+    (src / 'dangling').symlink_to(src / 'missing')
+
+    # A link to a directory or a dangling link must not stop the rest of the tree.
+    with caplog.at_level(logging.INFO, logger='ops.model'):
+        push_pull_container.push_path(src, '/dst')
+
+    assert f'skipped 2 symbolic link(s) under {src}' in caplog.messages[-1]
+
+    pushed = {info.name for info in push_pull_container.list_files('/dst/src')}
+    assert pushed == {'file.txt', 'link-to-file', 'sub'}
+    with push_pull_container.pull('/dst/src/sub/inner.txt') as f:
+        assert f.read() == 'inner'
+    # A link to a file is copied with the contents and permissions of its target.
+    with push_pull_container.pull('/dst/src/link-to-file') as f:
+        assert f.read() == 'file'
+    assert push_pull_container.list_files('/dst/src/link-to-file')[0].permissions == 0o640
+
+
+def test_push_path_follows_named_symlink(
+    push_pull_container: ops.Container, tmp_path: pathlib.Path
+):
+    # The link is the source path itself, rather than an entry found inside a directory.
+    target = tmp_path / 'target.txt'
+    target.write_text('target')
+    target.chmod(0o640)
+    link = tmp_path / 'link.txt'
+    link.symlink_to(target)
+
+    push_pull_container.push_path(link, '/dst')
+
+    with push_pull_container.pull('/dst/link.txt') as f:
+        assert f.read() == 'target'
+    assert push_pull_container.list_files('/dst/link.txt')[0].permissions == 0o640
+
+
+def test_push_path_named_dangling_symlink_is_an_error(
+    push_pull_container: ops.Container, tmp_path: pathlib.Path
+):
+    link = tmp_path / 'link.txt'
+    link.symlink_to(tmp_path / 'missing')
+
+    with pytest.raises(ops.MultiPushPullError) as excinfo:
+        push_pull_container.push_path(link, '/dst')
+
+    assert [(p, type(e)) for p, e in excinfo.value.errors] == [(str(link), FileNotFoundError)]
+
+
+def test_push_path_continues_after_error(
+    push_pull_container: ops.Container, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+):
+    src = tmp_path / 'src'
+    src.mkdir()
+    for name in ('a.txt', 'b.txt', 'c.txt'):
+        (src / name).write_text(name)
+
+    real_push = push_pull_container.push
+
+    def failing_push(path: str | pathlib.PurePath, *args: Any, **kwargs: Any):
+        if pathlib.PurePath(path).name == 'b.txt':
+            raise pebble.PathError('generic-file-error', 'disk full')
+        return real_push(path, *args, **kwargs)
+
+    monkeypatch.setattr(push_pull_container, 'push', failing_push)
+    with pytest.raises(ops.MultiPushPullError) as excinfo:
+        push_pull_container.push_path(src, '/dst')
+
+    assert [(pathlib.Path(p).name, type(e)) for p, e in excinfo.value.errors] == [
+        ('b.txt', pebble.PathError)
+    ]
+    pushed = {info.name for info in push_pull_container.list_files('/dst/src')}
+    assert pushed == {'a.txt', 'c.txt'}
+
+
+def _context_and_state_with_mount(
+    location: str, source: pathlib.Path
+) -> tuple[ops.testing.Context[ops.CharmBase], ops.testing.State]:
+    ctx = ops.testing.Context(
+        ops.CharmBase,
+        meta={'name': 'test-app', 'containers': {'foo': {'resource': 'foo-image'}}},
+    )
+    mount = ops.testing.Mount(location=location, source=source)
+    container = ops.testing.Container('foo', can_connect=True, mounts={'src': mount})
+    return ctx, ops.testing.State(containers={container})
+
+
+def test_pull_path_skips_symlink_to_directory(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+):
+    # The layout Kubernetes uses for ConfigMap and Secret volumes: each key is a
+    # link into "..data", which is a link to the real, timestamped directory.
+    cm = tmp_path / 'cm'
+    (cm / '..2026_12_06').mkdir(parents=True)
+    (cm / '..2026_12_06' / 'config.yaml').write_text('k: v')
+    (cm / '..data').symlink_to('..2026_12_06')
+    (cm / 'config.yaml').symlink_to('..data/config.yaml')
+    (cm / 'dangling').symlink_to('missing')
+    dst = tmp_path / 'dst'
+    dst.mkdir()
+
+    ctx, state = _context_and_state_with_mount('/cm', cm)
+    with ctx(ctx.on.update_status(), state) as mgr:
+        container = mgr.charm.unit.get_container('foo')
+
+        with caplog.at_level(logging.INFO, logger='ops.model'):
+            container.pull_path('/cm', dst)
+
+        assert 'skipped 2 symbolic link(s) under /cm' in caplog.messages[-1]
+        mgr.run()
+
+    assert (dst / 'cm' / 'config.yaml').read_text() == 'k: v'
+    assert (dst / 'cm' / '..2026_12_06' / 'config.yaml').read_text() == 'k: v'
+    assert not (dst / 'cm' / '..data').exists()
+    assert not (dst / 'cm' / 'dangling').exists()
+
+
+def test_pull_path_reports_symlink_it_cannot_check(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+):
+    src = tmp_path / 'src'
+    src.mkdir()
+    (src / 'a.txt').write_text('a')
+    (src / 'link').symlink_to('a.txt')
+    dst = tmp_path / 'dst'
+    dst.mkdir()
+
+    ctx, state = _context_and_state_with_mount('/src', src)
+    with ctx(ctx.on.update_status(), state) as mgr:
+        container = mgr.charm.unit.get_container('foo')
+        real_list_files = container.list_files
+
+        def list_files(
+            path: str | pathlib.PurePath, *, pattern: str | None = None, itself: bool = False
+        ):
+            if itself and str(path) == '/src/link':
+                raise pebble.APIError({}, 403, 'Forbidden', f'stat {path}: permission denied')
+            return real_list_files(path, pattern=pattern, itself=itself)
+
+        monkeypatch.setattr(container, 'list_files', list_files)
+
+        # Only a dangling link (404) is skipped: other errors are reported.
+        with pytest.raises(ops.MultiPushPullError) as excinfo:
+            container.pull_path('/src', dst)
+        mgr.run()
+
+    assert [(p, type(e)) for p, e in excinfo.value.errors] == [('/src/link', pebble.APIError)]
+    assert (dst / 'src' / 'a.txt').read_text() == 'a'
+
+
+def test_pull_path_continues_after_error(
+    push_pull_container: ops.Container, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+):
+    for name in ('a.txt', 'b.txt', 'c.txt'):
+        push_pull_container.push(f'/src/{name}', name, make_dirs=True)
+
+    real_pull = push_pull_container.pull
+
+    def failing_pull(path: str | pathlib.PurePath, *args: Any, **kwargs: Any):
+        if pathlib.PurePath(path).name == 'b.txt':
+            raise pebble.PathError('generic-file-error', 'read error')
+        return real_pull(path, *args, **kwargs)
+
+    monkeypatch.setattr(push_pull_container, 'pull', failing_pull)
+    with pytest.raises(ops.MultiPushPullError) as excinfo:
+        push_pull_container.pull_path('/src', tmp_path)
+
+    assert [(pathlib.Path(p).name, type(e)) for p, e in excinfo.value.errors] == [
+        ('b.txt', pebble.PathError)
+    ]
+    assert {p.name for p in (tmp_path / 'src').iterdir()} == {'a.txt', 'c.txt'}
+
+
 class TestApplication:
     @pytest.fixture
     def harness(self):
@@ -2028,7 +2314,7 @@ containers:
     def test_restart_fallback(self, container: ops.Container):
         def restart_services(service_names: str):
             container.pebble.requests.append(('restart', service_names))  # type: ignore
-            raise pebble.APIError({}, 400, '', '')
+            raise pebble.APIError({}, 400, '', 'action "restart" is unsupported')
 
         container.pebble.restart_services = restart_services  # type: ignore
         # Setup the Pebble client to respond to a call to get_services()
@@ -2064,6 +2350,21 @@ containers:
         with pytest.raises(pebble.APIError) as excinfo:
             container.restart('foo')
         assert excinfo.value.code == 500
+
+    def test_restart_unknown_service(self, container: ops.Container):
+        def restart_services(service_names: str):
+            container.pebble.requests.append(('restart', service_names))  # type: ignore
+            raise pebble.APIError(
+                {}, 400, '', 'cannot restart services: service "bar" does not exist'
+            )
+
+        container.pebble.restart_services = restart_services  # type: ignore
+        with pytest.raises(pebble.APIError) as excinfo:
+            container.restart('foo', 'bar')
+        assert excinfo.value.code == 400
+        # container.pebble.requests should only contain the `restart` service action.
+        # It must not contain the `stop` service action for 'foo', which Pebble has left running.
+        assert container.pebble.requests == [('restart', ('foo', 'bar'))]  # type: ignore
 
     def test_restart_no_arguments(self, container: ops.Container):
         with pytest.raises(TypeError):
@@ -2907,6 +3208,30 @@ class TestModelBindings:
         self._check_binding_data(binding_name, binding)
         assert fake_script.calls(clear=True) == expected_calls
 
+    def test_cidr_with_host_bits(self, fake_script: FakeScript, model: ops.Model):
+        # Juju reports the interface's own address with the subnet prefix
+        # length, so the host bits are set.
+        network_get_out_obj = {
+            'bind-addresses': [
+                {
+                    'mac-address': '',
+                    'interface-name': 'eth0',
+                    'addresses': [
+                        {'hostname': '', 'value': '10.1.89.35', 'cidr': '10.1.89.35/24'}
+                    ],
+                }
+            ],
+            'egress-subnets': ['10.1.89.35/24'],
+            'ingress-addresses': ['10.1.89.35'],
+        }
+        network_get_out = json.dumps(network_get_out_obj)
+        fake_script.write(
+            'network-get', f"""[ "$2" = db0 ] && echo '{network_get_out}' || exit 1"""
+        )
+        binding = self.ensure_binding(model, 'db0')
+        assert binding.network.interfaces[0].subnet == ipaddress.ip_network('10.1.89.0/24')
+        assert binding.network.egress_subnets == [ipaddress.ip_network('10.1.89.0/24')]
+
     def test_binding_no_iface_name(self, fake_script: FakeScript, model: ops.Model):
         network_get_out_obj = {
             'bind-addresses': [
@@ -3172,6 +3497,19 @@ class TestModelBackend:
         description = json.loads(calls[1][-1])['description']
         assert description.startswith(f"Hook command 'config-get'{leadership} failed")
 
+    def test_juju_log_authz_failure_does_not_recurse(
+        self, fake_script: FakeScript, backend: _ModelBackend, root_logging: None
+    ):
+        # Security events are reported with juju-log, so a juju-log failure
+        # isn't reported as one.
+        fake_script.write('juju-log', 'echo "ERROR permission denied" >&2; exit 1')
+        fake_script.write('is-leader', 'echo false')
+        with pytest.raises(ops.ModelError) as excinfo:
+            backend.juju_log('INFO', 'hello')
+        assert str(excinfo.value) == 'ERROR permission denied\n'
+        calls = fake_script.calls(clear=True)
+        assert [call[0] for call in calls] == ['juju-log']
+
     def test_is_leader_authz_failure_is_reported_once(
         self, fake_script: FakeScript, backend: _ModelBackend, root_logging: None
     ):
@@ -3367,6 +3705,50 @@ class TestModelBackend:
 
         with pytest.raises(ops.RelationNotFoundError):
             backend.network_get('db1', 2)
+
+    @pytest.mark.parametrize('cmd', ['secret-grant', 'secret-revoke'])
+    @pytest.mark.parametrize(
+        ('stderr', 'returncode', 'error', 'security_event'),
+        [
+            # Juju 3.6.29 and 4.0.16 when the relation has been removed, for
+            # example when a deferred relation event is re-emitted afterwards.
+            (
+                'ERROR invalid value "2" for option --relation: relation not found',
+                2,
+                ops.RelationNotFoundError,
+                False,
+            ),
+            # Juju 3.6 and 4.0 don't say this from these commands (the controller
+            # only sees the grant when the hook commits), but if one does, it must
+            # not be taken for a gone relation.
+            ('ERROR permission denied', 1, ops.ModelError, True),
+            # Juju 3.6.29 and 4.0.16 for a secret that doesn't exist, and for a
+            # unit that doesn't manage the secret.
+            ('ERROR secret "123" not found', 1, ops.SecretNotFoundError, False),
+        ],
+    )
+    def test_secret_grant_revoke_errors(
+        self,
+        fake_script: FakeScript,
+        monkeypatch: pytest.MonkeyPatch,
+        root_logging: None,
+        cmd: str,
+        stderr: str,
+        returncode: int,
+        error: type[ops.ModelError],
+        security_event: bool,
+    ):
+        monkeypatch.setenv('JUJU_VERSION', '3.6.29')
+        backend = _ModelBackend('myapp/0')
+        fake_script.write(cmd, f"echo '{stderr}' >&2; exit {returncode}")
+        fake_script.write('juju-log', 'exit 0')
+
+        method = backend.secret_grant if cmd == 'secret-grant' else backend.secret_revoke
+        with pytest.raises(ops.ModelError) as excinfo:
+            method('secret:123', 2)
+        assert type(excinfo.value) is error
+        logged = [call for call in fake_script.calls(clear=True) if call[0] == 'juju-log']
+        assert bool(logged) is security_event
 
     def test_follower_reading_own_app_databag(
         self,
@@ -3828,6 +4210,31 @@ class TestModelBackend:
         with pytest.raises(ops.ModelError):
             backend.juju_log('BAR', 'foo')
         assert fake_script.calls(clear=True) == [['juju-log', '--log-level', 'BAR', '--', 'foo']]
+
+    @pytest.mark.parametrize(
+        'method,args,kwargs',
+        [
+            ('juju_log', ('INFO', 'foo'), {}),
+            ('relation_model_get', (1,), {}),
+            ('secret_get', (), {'id': 'secret:123'}),
+            ('reboot', (), {}),
+        ],
+    )
+    def test_missing_command(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: pathlib.Path,
+        root_logging: None,
+        backend: _ModelBackend,
+        method: str,
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+    ):
+        # On Juju 2.9, for example, the secret and relation-model-get hook
+        # commands don't exist.
+        monkeypatch.setenv('PATH', str(tmp_path))
+        with pytest.raises(FileNotFoundError):
+            getattr(backend, method)(*args, **kwargs)
 
     def test_valid_metrics(self, fake_script: FakeScript, backend: _ModelBackend):
         fake_script.write('add-metric', 'exit 0')
@@ -4567,7 +4974,7 @@ class TestSecretInfo:
         assert repr(info).startswith('SecretInfo(')
         assert repr(info).endswith(')')
 
-    def test_from_dict(self):
+    def test_from_dict(self, caplog: pytest.LogCaptureFixture):
         utc = datetime.timezone.utc
         info = ops.SecretInfo.from_dict(
             'secret:4',
@@ -4589,15 +4996,19 @@ class TestSecretInfo:
         assert info.rotates == datetime.datetime(2023, 1, 9, 14, 10, 0, tzinfo=utc)
         assert info.description == 'desc'
 
-        info = ops.SecretInfo.from_dict(
-            '4',
-            {
-                'label': 'fromdict',
-                'revision': 8,
-                'rotation': 'badvalue',
-            },
-            model_uuid='abcd',
-        )
+        with caplog.at_level(level='WARNING', logger='ops.model'):
+            info = ops.SecretInfo.from_dict(
+                '4',
+                {
+                    'label': 'fromdict',
+                    'revision': 8,
+                    'rotation': 'badvalue',
+                },
+                model_uuid='abcd',
+            )
+        assert [r.getMessage() for r in caplog.records] == [
+            "Unknown secret rotation policy 'badvalue' from Juju for secret 4."
+        ]
         assert info.id == 'secret://abcd/4'
         assert info.label == 'fromdict'
         assert info.revision == 8
@@ -4605,6 +5016,12 @@ class TestSecretInfo:
         assert info.rotation is None
         assert info.rotates is None
         assert info.description is None
+
+        caplog.clear()
+        with caplog.at_level(level='WARNING', logger='ops.model'):
+            info = ops.SecretInfo.from_dict('7', {'revision': 1}, model_uuid='abcd')
+        assert info.rotation is None
+        assert caplog.records == []
 
         with pytest.warns(DeprecationWarning, match='`model_uuid` should always be provided'):
             info = ops.SecretInfo.from_dict('5', {'revision': 9})
@@ -4754,6 +5171,17 @@ class TestSecretClass:
             ['secret-info-get', '--format=json', f'secret://{model._backend.model_uuid}/x'],
         ]
 
+    def test_get_info_no_label_or_description(self, model: ops.Model, fake_script: FakeScript):
+        # Juju omits the label and description keys when the secret has neither.
+        fake_script.write('secret-info-get', """echo '{"x": {"revision": 7}}'""")
+
+        secret = self.make_secret(model, id='x')
+        info = secret.get_info()
+        assert info.id == f'secret://{model._backend.model_uuid}/x'
+        assert info.label is None
+        assert info.description is None
+        assert info.revision == 7
+
     def test_set_content(self, model: ops.Model, fake_script: FakeScript):
         fake_script.write('secret-set', """exit 0""")
         fake_script.write('secret-info-get', """echo '{"z": {"label": "y", "revision": 7}}'""")
@@ -4773,16 +5201,12 @@ class TestSecretClass:
         assert fake_script.calls(clear=True) == [
             [
                 'secret-set',
-                '--owner',
-                'application',
                 f'secret://{model._backend.model_uuid}/x',
                 mock.ANY,
             ],
             ['secret-info-get', '--format=json', '--label', 'y'],
             [
                 'secret-set',
-                '--owner',
-                'application',
                 f'secret://{model._backend.model_uuid}/z',
                 mock.ANY,
             ],
@@ -4801,12 +5225,14 @@ class TestSecretClass:
             expire=expire,
             rotate=ops.SecretRotate.MONTHLY,
         )
+        assert secret.label == 'lab'
 
         # If secret doesn't have an ID, we'll run secret-info-get to fetch it
         secret = self.make_secret(model, label='y')
         assert secret.id is None
         secret.set_info(label='lbl')
         assert secret.id == f'secret://{model._backend.model_uuid}/z'
+        assert secret.label == 'lbl'
 
         assert fake_script.calls(clear=True) == [
             [
@@ -4819,8 +5245,6 @@ class TestSecretClass:
                 '2022-12-09T16:59:00',
                 '--rotate',
                 'monthly',
-                '--owner',
-                'application',
                 f'secret://{model._backend.model_uuid}/x',
             ],
             ['secret-info-get', '--format=json', '--label', 'y'],
@@ -4828,14 +5252,99 @@ class TestSecretClass:
                 'secret-set',
                 '--label',
                 'lbl',
-                '--owner',
-                'application',
                 f'secret://{model._backend.model_uuid}/z',
             ],
         ]
 
         with pytest.raises(TypeError):
             secret.set_info()  # no args provided
+
+    def test_set_info_label_not_sent_on_later_reads(
+        self, model: ops.Model, fake_script: FakeScript
+    ):
+        fake_script.write('secret-set', """exit 0""")
+        fake_script.write('secret-get', """echo '{"foo": "bar"}'""")
+
+        secret = self.make_secret(model, id='x', label='old-label')
+        secret.set_info(label='new-label')
+        assert secret.label == 'new-label'
+        secret.peek_content()
+        secret.get_content(refresh=True)
+
+        secret_uri = f'secret://{model._backend.model_uuid}/x'
+        assert fake_script.calls(clear=True) == [
+            ['secret-set', '--label', 'new-label', secret_uri],
+            ['secret-get', '--format=json', secret_uri, '--peek'],
+            ['secret-get', '--format=json', secret_uri, '--refresh'],
+        ]
+
+    def test_set_info_label_not_sent_on_later_reads_pre36(
+        self, model_pre36: ops.Model, fake_script: FakeScript
+    ):
+        fake_script.write('secret-set', """exit 0""")
+        fake_script.write('secret-get', """echo '{"foo": "bar"}'""")
+        fake_script.write(
+            'secret-info-get', """echo '{"x": {"label": "old-label", "revision": 1}}'"""
+        )
+
+        secret = self.make_secret(model_pre36, id='x', label='old-label')
+        secret.set_info(label='new-label')
+        assert secret.label == 'new-label'
+        secret.peek_content()
+        secret.get_content(refresh=True)
+
+        secret_uri = f'secret://{model_pre36._backend.model_uuid}/x'
+        assert fake_script.calls(clear=True) == [
+            ['secret-get', '--format=json', secret_uri, '--peek'],
+            ['secret-info-get', '--format=json', secret_uri],
+            ['secret-set', '--label', 'new-label', secret_uri, mock.ANY],
+            ['secret-get', '--format=json', secret_uri, '--peek'],
+            ['secret-get', '--format=json', secret_uri, '--refresh'],
+        ]
+
+    @pytest.mark.parametrize('label', (None, ''))
+    def test_set_info_without_label_keeps_label(
+        self, model: ops.Model, fake_script: FakeScript, label: str | None
+    ):
+        fake_script.write('secret-set', """exit 0""")
+        fake_script.write('secret-get', """echo '{"foo": "bar"}'""")
+
+        secret = self.make_secret(model, id='x', label='lbl')
+        # Juju ignores an empty label.
+        secret.set_info(label=label, description='desc')
+        assert secret.label == 'lbl'
+        secret.peek_content()
+
+        secret_uri = f'secret://{model._backend.model_uuid}/x'
+        assert fake_script.calls(clear=True)[-1] == [
+            'secret-get',
+            '--format=json',
+            secret_uri,
+            '--label',
+            'lbl',
+            '--peek',
+        ]
+
+    def test_content_is_copied(self, model: ops.Model):
+        content = {'foo': 'bar'}
+        secret = self.make_secret(model, id='x', content=content)
+        content['foo'] = 'changed'
+        assert secret.get_content() == {'foo': 'bar'}
+
+    def test_get_info_unknown_rotation(
+        self, model: ops.Model, fake_script: FakeScript, caplog: pytest.LogCaptureFixture
+    ):
+        fake_script.write(
+            'secret-info-get',
+            """echo '{"x": {"label": "y", "revision": 7, "rotation": "fortnightly"}}'""",
+        )
+        secret = self.make_secret(model, id='x')
+        with caplog.at_level(level='WARNING', logger='ops'):
+            info = secret.get_info()
+        assert info.revision == 7
+        assert info.rotation is None
+        assert "'fortnightly'" in caplog.text
+        assert 'for secret x.' in caplog.text
 
     def test_set_content_then_info(self, model: ops.Model, fake_script: FakeScript):
         fake_script.write('secret-set', """exit 0""")
@@ -4849,8 +5358,6 @@ class TestSecretClass:
         assert calls == [
             [
                 'secret-set',
-                '--owner',
-                'application',
                 f'secret://{model._backend.model_uuid}/q',
                 mock.ANY,
             ],
@@ -4858,12 +5365,10 @@ class TestSecretClass:
                 'secret-set',
                 '--description',
                 description,
-                '--owner',
-                'application',
                 f'secret://{model._backend.model_uuid}/q',
             ],
         ]
-        assert re.fullmatch(r'foo#file=.*/foo', calls[0][-1])
+        assert re.fullmatch(r'foo#file=.*/0', calls[0][-1])
 
     def test_set_content_then_info_pre36(
         self, model_pre36: ops.Model, fake_script: FakeScript, monkeypatch: pytest.MonkeyPatch
@@ -4881,21 +5386,19 @@ class TestSecretClass:
         secret_uri = f'secret://{model_pre36._backend.model_uuid}/q'
         assert calls == [
             ['secret-info-get', '--format=json', secret_uri],
-            ['secret-set', '--owner', 'application', secret_uri, mock.ANY],
+            ['secret-set', secret_uri, mock.ANY],
             ['secret-get', '--format=json', secret_uri, '--peek'],
             ['secret-info-get', '--format=json', secret_uri],
             [
                 'secret-set',
                 '--description',
                 'desc',
-                '--owner',
-                'application',
                 secret_uri,
                 mock.ANY,
             ],
         ]
-        assert re.fullmatch(r'foo#file=.*/foo', calls[1][-1])
-        assert re.fullmatch(r'foo#file=.*/foo', calls[4][-1])
+        assert re.fullmatch(r'foo#file=.*/0', calls[1][-1])
+        assert re.fullmatch(r'foo#file=.*/0', calls[4][-1])
 
     def test_set_info_then_content(self, model: ops.Model, fake_script: FakeScript):
         fake_script.write('secret-set', """exit 0""")
@@ -4908,10 +5411,10 @@ class TestSecretClass:
         calls = fake_script.calls(clear=True)
         secret_uri = f'secret://{model._backend.model_uuid}/q'
         assert calls == [
-            ['secret-set', '--description', 'desc', '--owner', 'application', secret_uri],
-            ['secret-set', '--owner', 'application', secret_uri, mock.ANY],
+            ['secret-set', '--description', 'desc', secret_uri],
+            ['secret-set', secret_uri, mock.ANY],
         ]
-        assert re.fullmatch(r'foo#file=.*/foo', calls[1][-1])
+        assert re.fullmatch(r'foo#file=.*/0', calls[1][-1])
 
     def test_set_info_then_content_pre36(self, model_pre36: ops.Model, fake_script: FakeScript):
         fake_script.write('secret-set', """exit 0""")
@@ -4935,8 +5438,6 @@ class TestSecretClass:
                 'secret-set',
                 '--description',
                 'desc',
-                '--owner',
-                'application',
                 secret_uri,
                 mock.ANY,
             ],
@@ -4945,14 +5446,12 @@ class TestSecretClass:
                 'secret-set',
                 '--description',
                 'desc',
-                '--owner',
-                'application',
                 secret_uri,
                 mock.ANY,
             ],
         ]
-        assert re.fullmatch(r'old#file=.*/old', calls[2][-1])
-        assert re.fullmatch(r'new#file=.*/new', calls[4][-1])
+        assert re.fullmatch(r'old#file=.*/0', calls[2][-1])
+        assert re.fullmatch(r'new#file=.*/0', calls[4][-1])
 
     def test_set_content_aggregates(self, model: ops.Model, fake_script: FakeScript):
         fake_script.write('secret-set', """exit 0""")
@@ -4964,14 +5463,10 @@ class TestSecretClass:
         calls = fake_script.calls(clear=True)
         assert calls[0][:-1] == [
             'secret-set',
-            '--owner',
-            'application',
             f'secret://{model._backend.model_uuid}/q',
         ]
         assert calls[0][:-1] == [
             'secret-set',
-            '--owner',
-            'application',
             f'secret://{model._backend.model_uuid}/q',
         ]
         assert fake_script.secrets() == {'foo': 'newbar', 'baz': 'qux'}
@@ -5248,6 +5743,17 @@ class TestPorts:
             ['opened-ports', '--format=json'],
         ]
 
+    def test_set_ports_protocol_case(self, fake_script: FakeScript, unit: ops.Unit):
+        fake_script.write('open-port', 'exit 0')
+        fake_script.write('close-port', 'exit 0')
+        fake_script.write('opened-ports', """echo '["8000/tcp"]'""")
+        # Not what the type hints allow, but open_port and close_port lowercase
+        # the protocol, and the port must not be closed and reopened.
+        unit.set_ports(ops.Port(typing.cast('typing.Literal["tcp"]', 'TCP'), 8000))
+        assert fake_script.calls(clear=True) == [
+            ['opened-ports', '--format=json'],
+        ]
+
 
 class TestUnit:
     @staticmethod
@@ -5337,6 +5843,11 @@ class TestLazyNotice:
         with pytest.raises(AttributeError):
             assert n.not_exist
 
+        # Copying creates the new object without running __init__, so the
+        # private attributes are looked up through __getattr__.
+        assert copy.copy(n).id == '123'
+        assert calls == 1
+
     def test_repr(self):
         workload = typing.cast('ops.Container', None)
         n = ops.model.LazyNotice(workload, '123', 'custom', 'example.com/a')
@@ -5344,6 +5855,34 @@ class TestLazyNotice:
 
         n = ops.model.LazyNotice(workload, '123', 'foobar', 'example.com/a')
         assert repr(n) == "LazyNotice(id='123', type='foobar', key='example.com/a')"
+
+
+class TestLazyCheckInfo:
+    def test_lazy_check_info(self):
+        calls = 0
+
+        class FakeWorkload:
+            def get_check(self, name: str):
+                nonlocal calls
+                calls += 1
+                return ops.pebble.CheckInfo(
+                    name=name,
+                    level=ops.pebble.CheckLevel.ALIVE,
+                    status=ops.pebble.CheckStatus.UP,
+                )
+
+        workload = typing.cast('ops.Container', FakeWorkload())
+        info = ops.model.LazyCheckInfo(workload, 'http')
+        assert info.name == 'http'
+        assert calls == 0
+        # Copying creates the new object without running __init__, so the
+        # private attributes are looked up through __getattr__.
+        assert copy.copy(info).name == 'http'
+        assert calls == 0
+        assert info.status == ops.pebble.CheckStatus.UP
+        assert calls == 1
+        with pytest.raises(AttributeError):
+            assert info.not_exist
 
 
 class TestCloudCredential:

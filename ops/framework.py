@@ -27,9 +27,10 @@ import sys
 import types
 import typing
 import weakref
-from collections.abc import Callable, Hashable, Iterable
+from collections.abc import Callable, Generator, Hashable, Iterable, Iterator
+from collections.abc import Set as AbstractSet
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Any, Literal, NoReturn, Protocol, TypeVar
+from typing import TYPE_CHECKING, Any, NoReturn, Protocol, TypeAlias, TypeVar
 
 import opentelemetry.trace
 
@@ -48,7 +49,7 @@ class Serializable(typing.Protocol):
     handle_kind = ''
 
     @property
-    def handle(self) -> 'Handle': ...  # ruff: ignore[undocumented-public-method, quoted-annotation]
+    def handle(self) -> Handle: ...  # ruff: ignore[undocumented-public-method]
     @handle.setter
     def handle(self, val: Handle): ...
     def snapshot(self) -> dict[str, Any]: ...  # ruff: ignore[undocumented-public-method]
@@ -59,20 +60,22 @@ class _StoredObject(Protocol):
     _under: Any = None
 
 
-StoredObject = 'StoredList | StoredSet | StoredDict'
+StoredObject: TypeAlias = 'StoredList | StoredSet | StoredDict'
 
-_Path = _Kind = _MethodName = _EventKey = str
+_Path: TypeAlias = str
+_Kind: TypeAlias = str
+_MethodName: TypeAlias = str
+_EventKey: TypeAlias = str
 # used to type Framework Attributes
-_ObserverPath = list[tuple[_Path, _MethodName, _Path, _EventKey]]
-_ObjectPath = tuple[_Path | None, _Kind]
-_PathToObjectMapping = dict[_Path, 'Object']
-_PathToSerializableMapping = dict[_Path, Serializable]
+_ObserverPath: TypeAlias = list[tuple[_Path, _MethodName, _Path, _EventKey]]
+_ObjectPath: TypeAlias = tuple[_Path | None, _Kind]
+_PathToObjectMapping: TypeAlias = dict[_Path, 'Object']
+_PathToSerializableMapping: TypeAlias = dict[_Path, Serializable]
 
 _T = TypeVar('_T')
-_EventType = TypeVar('_EventType', bound='EventBase')
 _ObjectType = TypeVar('_ObjectType', bound='Object')
 
-logger = logging.getLogger(__name__)
+logger: logging.Logger = logging.getLogger(__name__)
 
 
 class Handle:
@@ -114,7 +117,9 @@ class Handle:
     def __hash__(self):
         return hash((self.parent, self.kind, self.key))
 
-    def __eq__(self, other: Handle):
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Handle):
+            return NotImplemented
         return (self.parent, self.kind, self.key) == (other.parent, other.kind, other.key)
 
     def __str__(self):
@@ -177,7 +182,7 @@ class EventBase:
     """The :class:`Framework` instance (set by the framework itself)."""
 
     def __init__(self, handle: Handle):
-        self.handle = handle
+        self.handle: Handle = handle
         self.deferred: bool = False
 
     def __repr__(self):
@@ -241,7 +246,7 @@ class EventBase:
         """
         return {}
 
-    def restore(self, snapshot: dict[str, Any]):
+    def restore(self, snapshot: dict[str, Any]) -> None:
         """Restore the value state from the given snapshot.
 
         Subclasses must override to restore their custom state.
@@ -304,18 +309,27 @@ class EventSource:
 class BoundEvent:
     """Event bound to an Object."""
 
-    def __repr__(self):
-        return (
-            f'<BoundEvent {self.event_type.__name__} bound to '
-            f'{type(self.emitter).__name__}.{self.event_kind} at {hex(id(self))}>'
-        )
+    emitter: Object
+    """The object that emits the event, for example ``charm.on``."""
+
+    event_type: type[EventBase]
+    """The class of the event, for example :class:`ops.StartEvent`."""
+
+    event_kind: str
+    """The name of the event on the emitter, for example ``'start'``."""
 
     def __init__(self, emitter: Object, event_type: type[EventBase], event_kind: str):
         self.emitter = emitter
         self.event_type = event_type
         self.event_kind = event_kind
 
-    def emit(self, *args: Any, **kwargs: Any):
+    def __repr__(self):
+        return (
+            f'<BoundEvent {self.event_type.__name__} bound to '
+            f'{type(self.emitter).__name__}.{self.event_kind} at {hex(id(self))}>'
+        )
+
+    def emit(self, *args: Any, **kwargs: Any) -> None:
         """Emit event to all registered observers.
 
         The current storage state is committed before and after each observer
@@ -419,7 +433,7 @@ class ObjectEvents(Object):
         return instance
 
     @classmethod
-    def define_event(cls, event_kind: str, event_type: type[EventBase]):
+    def define_event(cls, event_kind: str, event_type: type[EventBase]) -> None:
         """Define an event on this type at runtime.
 
         Note that attempting to define the same event kind more than once will
@@ -499,6 +513,10 @@ class PrefixedEvents:
         self._prefix = key.replace('-', '_') + '_'
 
     def __getattr__(self, name: str) -> BoundEvent:
+        if '_prefix' not in self.__dict__:
+            # Looking up attributes (as copy and pickle do) before __init__
+            # has run must not recurse through self._emitter and self._prefix.
+            raise AttributeError(name)
         return getattr(self._emitter, self._prefix + name)
 
 
@@ -542,6 +560,9 @@ class FrameworkEvents(ObjectEvents):
 class NoTypeError(Exception):
     """No class to hold it was found when restoring an event."""
 
+    handle_path: str
+    """The handle path of the event that couldn't be restored."""
+
     def __init__(self, handle_path: str):
         self.handle_path = handle_path
 
@@ -559,7 +580,7 @@ https://documentation.ubuntu.com/juju/3.6/reference/juju-cli/list-of-juju-cli-co
 
 """
 
-_event_regex = r'^(|.*/)on/[a-zA-Z_]+\[\d+\]$'
+_event_regex = r'^(|.*/)on/\w+\[\d+\]$'
 
 
 class Framework(Object):
@@ -605,7 +626,7 @@ class Framework(Object):
         self._event_name = event_name
         self.meta = meta
         self.model = model
-        self.skip_duplicate_events = skip_duplicate_events
+        self.skip_duplicate_events: bool = skip_duplicate_events
         # [(observer_path, method_name, parent_path, event_key)]
         self._observers: _ObserverPath = []
         # {observer_path: observing Object}
@@ -667,7 +688,7 @@ class Framework(Object):
         self._storage.close()
         self._closed = True
 
-    def _track(self, obj: Serializable):
+    def _track(self, obj: Serializable) -> None:
         """Track object and ensure it is the only object created using its handle path."""
         if obj is self:
             # Framework objects don't track themselves
@@ -676,7 +697,7 @@ class Framework(Object):
             raise RuntimeError(f'two objects claiming to be {obj.handle.path} have been created')
         self._objects[obj.handle.path] = obj
 
-    def _forget(self, obj: Serializable):
+    def _forget(self, obj: Serializable) -> None:
         """Stop tracking the given object. See also _track."""
         self._objects.pop(obj.handle.path, None)
 
@@ -696,7 +717,7 @@ class Framework(Object):
         cls: type[Serializable],
         parent: Handle | Object | None,
         kind: str | None = None,
-    ):
+    ) -> None:
         """Register a type to a handle."""
         parent_path: str | None = None
         if isinstance(parent, Object):
@@ -708,7 +729,9 @@ class Framework(Object):
         self._type_registry[parent_path, kind_] = cls
         self._type_known.add(cls)
 
-    def _validate_snapshot_data(self, value: StoredStateData | EventBase, data: dict[str, Any]):
+    def _validate_snapshot_data(
+        self, value: StoredStateData | EventBase, data: dict[str, Any]
+    ) -> None:
         if type(value) not in self._type_known:
             raise RuntimeError(
                 f'cannot save {type(value).__name__} values before registering that type'
@@ -725,7 +748,7 @@ class Framework(Object):
             msg = 'unable to save the data for {}, it must contain only simple types: {!r}'
             raise ValueError(msg.format(value.__class__.__name__, data)) from None
 
-    def save_snapshot(self, value: StoredStateData | EventBase):
+    def save_snapshot(self, value: StoredStateData | EventBase) -> None:
         """Save a persistent snapshot of the provided value."""
         data = value.snapshot()
         self._validate_snapshot_data(value, data)
@@ -748,11 +771,11 @@ class Framework(Object):
         self._track(obj)
         return obj
 
-    def drop_snapshot(self, handle: Handle):
+    def drop_snapshot(self, handle: Handle) -> None:
         """Discard a persistent snapshot."""
         self._storage.drop_snapshot(handle.path)
 
-    def observe(self, bound_event: BoundEvent, observer: Callable[[Any], None]):
+    def observe(self, bound_event: BoundEvent, observer: Callable[[Any], None]) -> None:
         """Register observer to be called when bound_event is emitted.
 
         If this is called multiple times for the same event type, the
@@ -769,7 +792,9 @@ class Framework(Object):
             framework.observe(someobj.something_happened, self._on_something_happened)
 
         Raises:
-            RuntimeError: if bound_event or observer are the wrong type.
+            TypeError: if bound_event or observer are the wrong type.
+            ValueError: if a handle key in the path of the object that emits
+                bound_event contains ``/`` or ``[``.
         """
         if not isinstance(bound_event, BoundEvent):
             raise TypeError(
@@ -792,6 +817,17 @@ class Framework(Object):
             raise TypeError(
                 f'event emitter {type(emitter).__name__} must have a "handle" attribute'
             )
+        # When the event is emitted, its path is parsed back into handles, which
+        # fails if a key on the emitter's path contains a separator.
+        try:
+            restored_path = Handle.from_path(emitter_path).path
+        except RuntimeError:
+            restored_path = None
+        if restored_path != emitter_path:
+            raise ValueError(
+                f'cannot observe events emitted by {emitter_path!r}: a handle key in '
+                'that path contains "/" or "["'
+            )
 
         method_name = observer.__name__
 
@@ -809,6 +845,17 @@ class Framework(Object):
                 f'{type(observer_obj).__name__}.{method_name} must be callable with '
                 "only 'self' and the 'event'"
             ) from e
+
+        # The observer is stored by name and looked up again when the event is
+        # emitted, so a name that doesn't find the method is never called.
+        if not hasattr(observer_obj, method_name):
+            logger.warning(
+                '%s has no attribute %r, so this observer will not be called. The usual '
+                "causes are a decorator that doesn't use functools.wraps, and a "
+                'name-mangled method (one whose name starts with two underscores).',
+                type(observer_obj).__name__,
+                method_name,
+            )
 
         # TODO Prevent the exact same parameters from being registered more than once.
 
@@ -849,7 +896,7 @@ class Framework(Object):
                 return True
         return False
 
-    def _emit(self, event: EventBase):
+    def _emit(self, event: EventBase) -> None:
         """See BoundEvent.emit for the public way to call this."""
         saved = False
         event_path = event.handle.path
@@ -892,7 +939,7 @@ class Framework(Object):
         if saved:
             from . import tracing  # break circular import
 
-            if tracing:
+            if tracing and not isinstance(event, LifecycleEvent):
                 # To ensure that the trace data collected during the processing of early events
                 # (such as install or start) are not evicted from the tracing buffer before the
                 # tracing relation is established, we mark any dispatch where the Juju event has an
@@ -900,6 +947,8 @@ class Framework(Object):
                 # This increases the priority of those trace entries within the buffer, preserving
                 # the initial trace data longer and helping charm developers analyze the charm's
                 # behavior during application startup.
+                # Framework events such as commit and collect-status are observed in nearly
+                # every dispatch (StoredState observes commit), so they do not count.
                 tracing._mark_observed()
             self._reemit(event_path)
 
@@ -914,7 +963,7 @@ class Framework(Object):
         self._reemit()
 
     @contextmanager
-    def _event_context(self, event_name: str, *, deferred: bool = False):
+    def _event_context(self, event_name: str, *, deferred: bool = False) -> Generator[None]:
         """Handles toggling the hook-is-running and event-is-deferred state in backends.
 
         This allows e.g. harness logic to know if it is executing within a running hook context
@@ -955,10 +1004,12 @@ class Framework(Object):
             backend._event_is_deferred = old_event_is_deferred
             self._event_name = old_event_name
 
-    def _reemit(self, single_event_path: str | None = None):
+    def _reemit(self, single_event_path: str | None = None) -> None:
         last_event_path = None
         deferred = True
         notices = tuple(self._storage.notices(single_event_path))
+        # An event has a notice per observer that deferred it; warn once per event.
+        warned_unknown: set[str] = set()
         for i, (event_path, observer_path, method_name) in enumerate(notices):
             event_handle = Handle.from_path(event_path)
 
@@ -971,6 +1022,14 @@ class Framework(Object):
             try:
                 event = self.load_snapshot(event_handle)
             except NoTypeError:
+                if event_path not in warned_unknown:
+                    warned_unknown.add(event_path)
+                    logger.warning(
+                        'Dropping the deferred event %s: its type is no longer registered. '
+                        'For deferred events to be re-emitted, create the object that '
+                        'defines the event on every dispatch.',
+                        event_path,
+                    )
                 self._storage.drop_notice(event_path, observer_path, method_name)
                 continue
 
@@ -997,7 +1056,14 @@ class Framework(Object):
                     logger.debug('Emitting custom event %s.', event)
 
                 custom_handler = getattr(observer, method_name, None)
-                if custom_handler:
+                if custom_handler is None:
+                    logger.warning(
+                        'Observer %s has no method %r to handle the event %s.',
+                        observer_path,
+                        method_name,
+                        event,
+                    )
+                else:
                     event_is_from_juju = isinstance(event, charm.HookEvent)
                     event_is_action = isinstance(event, charm.ActionEvent)
                     if event_is_from_juju:
@@ -1050,13 +1116,13 @@ class Framework(Object):
         if not deferred and last_event_path is not None:
             self._storage.drop_snapshot(last_event_path)
 
-    def _show_debug_code_message(self):
+    def _show_debug_code_message(self) -> None:
         """Present the welcome message (only once!) when using debugger functionality."""
         if not self._breakpoint_welcomed:
             self._breakpoint_welcomed = True
             print(_BREAKPOINT_WELCOME_MESSAGE, file=sys.stderr, end='')
 
-    def breakpoint(self, name: str | None = None):
+    def breakpoint(self, name: str | None = None) -> None:
         """Add breakpoint, optionally named, at the place where this method is called.
 
         For the breakpoint to be activated the JUJU_DEBUG_AT environment variable
@@ -1141,7 +1207,7 @@ class StoredStateData(Object):
         """Return the current state."""
         return self._cache
 
-    def restore(self, snapshot: dict[str, Any]):
+    def restore(self, snapshot: dict[str, Any]) -> None:
         """Restore current state to the given snapshot."""
         self._cache = snapshot
         self.dirty = False
@@ -1180,6 +1246,10 @@ class BoundStoredState:
         parent.framework.observe(parent.framework.on.commit, self._data.on_commit)
 
     def __getattr__(self, key: str) -> Any:
+        if '_data' not in self.__dict__:
+            # Looking up attributes (as copy and pickle do) before __init__
+            # has run must not recurse through self._data.
+            raise AttributeError(key)
         # "on" is the only reserved key that can't be used in the data map.
         if key == 'on':
             raise AttributeError("attribute 'on' is reserved")
@@ -1187,7 +1257,7 @@ class BoundStoredState:
             raise AttributeError(f"attribute '{key}' is not stored")
         return _wrap_stored(self._data, self._data[key])
 
-    def __setattr__(self, key: str, value: Any):
+    def __setattr__(self, key: str, value: Any) -> None:
         if key == 'on':
             raise AttributeError("attribute 'on' is reserved and cannot be set")
 
@@ -1201,11 +1271,11 @@ class BoundStoredState:
 
         self._data[key] = unwrapped
 
-    def set_default(self, **kwargs: Any):
+    def set_default(self, **kwargs: Any) -> None:
         """Set the value of any given key if it has not already been set."""
         for k, v in kwargs.items():
             if k not in self._data:
-                self._data[k] = v
+                self._data[k] = _unwrap_stored(self._data, v)
 
 
 class StoredState:
@@ -1227,9 +1297,9 @@ class StoredState:
                 self._stored.seen.add(event.uuid)
 
     Data is stored alongside the charm (in the charm container for Kubernetes
-    sidecar charms, and on the machine for machine charms). The exceptions are
-    two deprecated cases: Kubernetes podspec charms, and charms explicitly
-    passing ``True`` for ``use_juju_for_storage`` when running :meth:`ops.main`.
+    sidecar charms, and on the machine for machine charms). The exception is the
+    deprecated case of charms explicitly passing ``True`` for
+    ``use_juju_for_storage`` when running :meth:`ops.main`.
 
     For machine charms, charms are upgraded in-place on the machine, so the data
     is preserved. For Kubernetes sidecar charms, when the charm is upgraded, the
@@ -1243,13 +1313,9 @@ class StoredState:
         self.attr_name: str | None = None
 
     @typing.overload
-    def __get__(self, parent: Literal[None], parent_type: type[_ObjectType]) -> StoredState:
-        pass
-
+    def __get__(self, parent: None, parent_type: type[_ObjectType]) -> StoredState: ...
     @typing.overload
-    def __get__(self, parent: _ObjectType, parent_type: type[_ObjectType]) -> BoundStoredState:
-        pass
-
+    def __get__(self, parent: _ObjectType, parent_type: type[_ObjectType]) -> BoundStoredState: ...
     def __get__(
         self, parent: _ObjectType | None, parent_type: type[_ObjectType]
     ) -> StoredState | BoundStoredState:
@@ -1340,7 +1406,7 @@ class StoredDict(typing.MutableMapping[Hashable, Any]):
         self._stored_data = stored_data
         self._under = under
 
-    def __getitem__(self, key: Hashable):
+    def __getitem__(self, key: Hashable) -> Any:
         return _wrap_stored(self._stored_data, self._under[key])
 
     def __setitem__(self, key: Hashable, value: Any):
@@ -1351,13 +1417,13 @@ class StoredDict(typing.MutableMapping[Hashable, Any]):
         del self._under[key]
         self._stored_data.dirty = True
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[Hashable]:
         return self._under.__iter__()
 
     def __len__(self):
         return len(self._under)
 
-    def __eq__(self, other: Any):
+    def __eq__(self, other: object) -> bool:
         if isinstance(other, StoredDict):
             return self._under == other._under
         elif isinstance(other, collections.abc.Mapping):
@@ -1365,7 +1431,8 @@ class StoredDict(typing.MutableMapping[Hashable, Any]):
         else:
             return NotImplemented
 
-    __repr__ = _wrapped_repr  # type: ignore
+    def __repr__(self):
+        return _wrapped_repr(self)
 
 
 class StoredList(typing.MutableSequence[Any]):
@@ -1380,11 +1447,14 @@ class StoredList(typing.MutableSequence[Any]):
         self._stored_data = stored_data
         self._under = under
 
-    def __getitem__(self, index: int):
+    def __getitem__(self, index: int) -> Any:
         return _wrap_stored(self._stored_data, self._under[index])
 
-    def __setitem__(self, index: int, value: Any):
-        self._under[index] = _unwrap_stored(self._stored_data, value)
+    def __setitem__(self, index: int | slice, value: Any):
+        if isinstance(index, slice):
+            self._under[index] = [_unwrap_stored(self._stored_data, v) for v in value]
+        else:
+            self._under[index] = _unwrap_stored(self._stored_data, value)
         self._stored_data.dirty = True
 
     def __delitem__(self, index: int):
@@ -1394,17 +1464,17 @@ class StoredList(typing.MutableSequence[Any]):
     def __len__(self):
         return len(self._under)
 
-    def insert(self, index: int, value: Any):
+    def insert(self, index: int, value: Any) -> None:
         """Insert value before index."""
-        self._under.insert(index, value)
+        self._under.insert(index, _unwrap_stored(self._stored_data, value))
         self._stored_data.dirty = True
 
-    def append(self, value: Any):
+    def append(self, value: Any) -> None:
         """Append value to the end of the list."""
-        self._under.append(value)
+        self._under.append(_unwrap_stored(self._stored_data, value))
         self._stored_data.dirty = True
 
-    def __eq__(self, other: Any):
+    def __eq__(self, other: object) -> bool:
         if isinstance(other, StoredList):
             return self._under == other._under
         elif isinstance(other, list):
@@ -1412,7 +1482,7 @@ class StoredList(typing.MutableSequence[Any]):
         else:
             return NotImplemented
 
-    def __lt__(self, other: Any):
+    def __lt__(self, other: StoredList | list[Any]) -> bool:
         if isinstance(other, StoredList):
             return self._under < other._under
         elif isinstance(other, list):
@@ -1420,7 +1490,7 @@ class StoredList(typing.MutableSequence[Any]):
         else:
             return NotImplemented
 
-    def __le__(self, other: Any):
+    def __le__(self, other: StoredList | list[Any]) -> bool:
         if isinstance(other, StoredList):
             return self._under <= other._under
         elif isinstance(other, list):
@@ -1428,7 +1498,7 @@ class StoredList(typing.MutableSequence[Any]):
         else:
             return NotImplemented
 
-    def __gt__(self, other: Any):
+    def __gt__(self, other: StoredList | list[Any]) -> bool:
         if isinstance(other, StoredList):
             return self._under > other._under
         elif isinstance(other, list):
@@ -1436,7 +1506,7 @@ class StoredList(typing.MutableSequence[Any]):
         else:
             return NotImplemented
 
-    def __ge__(self, other: Any):
+    def __ge__(self, other: StoredList | list[Any]) -> bool:
         if isinstance(other, StoredList):
             return self._under >= other._under
         elif isinstance(other, list):
@@ -1444,7 +1514,8 @@ class StoredList(typing.MutableSequence[Any]):
         else:
             return NotImplemented
 
-    __repr__ = _wrapped_repr  # type: ignore
+    def __repr__(self):
+        return _wrapped_repr(self)
 
 
 class StoredSet(typing.MutableSet[Any]):
@@ -1459,7 +1530,7 @@ class StoredSet(typing.MutableSet[Any]):
         self._stored_data = stored_data
         self._under = under
 
-    def add(self, key: Any):
+    def add(self, key: Any) -> None:
         """Add a key to a set.
 
         This has no effect if the key is already present.
@@ -1467,7 +1538,7 @@ class StoredSet(typing.MutableSet[Any]):
         self._under.add(key)
         self._stored_data.dirty = True
 
-    def discard(self, key: Any):
+    def discard(self, key: Any) -> None:
         """Remove a key from a set if it is a member.
 
         If the key is not a member, do nothing.
@@ -1478,7 +1549,7 @@ class StoredSet(typing.MutableSet[Any]):
     def __contains__(self, key: Any):
         return key in self._under
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[Any]:
         return self._under.__iter__()
 
     def __len__(self):
@@ -1495,7 +1566,7 @@ class StoredSet(typing.MutableSet[Any]):
         """
         return set(it)
 
-    def __le__(self, other: Any):
+    def __le__(self, other: StoredSet | AbstractSet[Any]) -> bool:
         if isinstance(other, StoredSet):
             return self._under <= other._under
         elif isinstance(other, collections.abc.Set):
@@ -1503,7 +1574,7 @@ class StoredSet(typing.MutableSet[Any]):
         else:
             return NotImplemented
 
-    def __ge__(self, other: Any):
+    def __ge__(self, other: StoredSet | AbstractSet[Any]) -> bool:
         if isinstance(other, StoredSet):
             return self._under >= other._under
         elif isinstance(other, collections.abc.Set):
@@ -1511,7 +1582,7 @@ class StoredSet(typing.MutableSet[Any]):
         else:
             return NotImplemented
 
-    def __eq__(self, other: Any):
+    def __eq__(self, other: object) -> bool:
         if isinstance(other, StoredSet):
             return self._under == other._under
         elif isinstance(other, collections.abc.Set):
@@ -1519,4 +1590,5 @@ class StoredSet(typing.MutableSet[Any]):
         else:
             return NotImplemented
 
-    __repr__ = _wrapped_repr  # type: ignore
+    def __repr__(self):
+        return _wrapped_repr(self)
