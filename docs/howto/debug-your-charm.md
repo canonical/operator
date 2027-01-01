@@ -63,7 +63,7 @@ For example, to connect to a machine as the user `myuser`:
 juju ssh --direct myuser@myapp/0
 ```
 
-If the controller is running Juju 4.1 or later, `juju add-ssh-key` doesn't add your key to the machine. Before you use `--direct` with a machine charm, connect without `--direct` and add your public key to the `~/.ssh/authorized_keys` file of the user that you want to connect as.
+If the controller is running Juju 4.1 or later, `juju add-ssh-key` doesn't add your key to the machine. Before you use `--direct` with a machine charm, connect without `--direct` and add your public key to the `~/.ssh/authorized_keys` file of the user that you want to connect as. If that user isn't `ubuntu`, use `sudo` to edit the file.
 
 See more: {external+juju:ref}`Juju | juju ssh <command-juju-ssh>`
 
