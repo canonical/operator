@@ -490,14 +490,14 @@ wheels = [
 
 [[package]]
 name = "jubilant"
-version = "1.15.0"
+version = "1.16.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pyyaml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/40/78/593575bdce4aa6a4db1a197937be9eea191d54d86e9ec67838f4c11af111/jubilant-1.15.0.tar.gz", hash = "sha256:5b7a6c4be94a859736822f7b3bb3e4a12da4c01e8c81fdb42f517d15e89d87dd", size = 37932, upload-time = "2026-11-20T01:58:51.406Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/fe/b7/eebd975557d19d186470333b5ee626e22fb853bd6757cf5470720f96414c/jubilant-1.16.0.tar.gz", hash = "sha256:d4449bcaae66bb86cf951bf362a2f33809ca7c4929c3aa321728406908ef75df", size = 39116, upload-time = "2026-12-17T23:49:57.142Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/34/22/0ad8ad38f7630db84c8d8161c52ff9ade7af2b3726b471afa8d1fde94cd8/jubilant-1.15.0-py3-none-any.whl", hash = "sha256:59689b98a5960082d06941d6bd9f6842465481d9d6a78451842984de2d16a3a9", size = 40152, upload-time = "2026-11-20T01:58:50.273Z" },
+    { url = "https://files.pythonhosted.org/packages/0d/8f/4d97f561d14196fbe1cf005885e38df64f9ebba9a1bef5891d34d71af34b/jubilant-1.16.0-py3-none-any.whl", hash = "sha256:dd7f7a78a1ab3f7e2d0de096eb607aa86d0f8aceccc2e96f0c80da0ed60f87a2", size = 41219, upload-time = "2026-12-17T23:49:56.054Z" },
 ]
 
 [[package]]
