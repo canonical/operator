@@ -196,13 +196,13 @@ unit = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "ops", specifier = "~=3.10" }]
+requires-dist = [{ name = "ops", specifier = "~=3.11" }]
 
 [package.metadata.requires-dev]
 integration = [
-    { name = "jubilant", specifier = ">=1.15.0,<2" },
+    { name = "jubilant", specifier = ">=1.16.0,<2" },
     { name = "pytest", specifier = ">=9.2.0,<10" },
-    { name = "pytest-jubilant", specifier = ">=2.3.1,<3" },
+    { name = "pytest-jubilant", specifier = ">=2.4.0,<3" },
     { name = "pyyaml", specifier = ">=6.0,<7" },
 ]
 lint = [
@@ -227,14 +227,14 @@ wheels = [
 
 [[package]]
 name = "jubilant"
-version = "1.15.0"
+version = "1.16.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pyyaml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/40/78/593575bdce4aa6a4db1a197937be9eea191d54d86e9ec67838f4c11af111/jubilant-1.15.0.tar.gz", hash = "sha256:5b7a6c4be94a859736822f7b3bb3e4a12da4c01e8c81fdb42f517d15e89d87dd", size = 37932, upload-time = "2026-11-20T01:58:51.406Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/fe/b7/eebd975557d19d186470333b5ee626e22fb853bd6757cf5470720f96414c/jubilant-1.16.0.tar.gz", hash = "sha256:d4449bcaae66bb86cf951bf362a2f33809ca7c4929c3aa321728406908ef75df", size = 39116, upload-time = "2026-12-17T23:49:57.142Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/34/22/0ad8ad38f7630db84c8d8161c52ff9ade7af2b3726b471afa8d1fde94cd8/jubilant-1.15.0-py3-none-any.whl", hash = "sha256:59689b98a5960082d06941d6bd9f6842465481d9d6a78451842984de2d16a3a9", size = 40152, upload-time = "2026-11-20T01:58:50.273Z" },
+    { url = "https://files.pythonhosted.org/packages/0d/8f/4d97f561d14196fbe1cf005885e38df64f9ebba9a1bef5891d34d71af34b/jubilant-1.16.0-py3-none-any.whl", hash = "sha256:dd7f7a78a1ab3f7e2d0de096eb607aa86d0f8aceccc2e96f0c80da0ed60f87a2", size = 41219, upload-time = "2026-12-17T23:49:56.054Z" },
 ]
 
 [[package]]
@@ -260,16 +260,16 @@ wheels = [
 
 [[package]]
 name = "ops"
-version = "3.10.0"
+version = "3.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "opentelemetry-api" },
     { name = "pyyaml" },
     { name = "websocket-client" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/5f/00/20efda08eae1900457e841054b5ae663b3ae858c700d0f3493244ccc97ce/ops-3.10.0.tar.gz", hash = "sha256:f7cc8fc426bab5c76b29589c3385936f2d37b8701ab7ae65dd47b0f31fa54364", size = 436231, upload-time = "2026-11-20T05:52:52.8Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/cc/11/9829751c876e170a9b2ec0d031f77556107dc5ba5cfea555b3ec7ff5eb4f/ops-3.11.0.tar.gz", hash = "sha256:0a5b4a28618f1f0c2f568fecde75e97bc2deb0724a0751e1c9bda2eaef53d9f3", size = 470264, upload-time = "2026-12-18T03:30:02.817Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/78/b9/4a3abd0f12873f32d15a9202d555a19062877aa96f50ab81eab9070ec8c4/ops-3.10.0-py3-none-any.whl", hash = "sha256:4bc09721235c9ef3a1a4e258e67dc6129e0ed633236dbcfa63fb8470aaaa999c", size = 225157, upload-time = "2026-11-20T05:52:49.375Z" },
+    { url = "https://files.pythonhosted.org/packages/a8/50/4d2f228bf8daba6d5f6e07299d7ed9da384a78385e8888040069792c5f50/ops-3.11.0-py3-none-any.whl", hash = "sha256:a74a96e077b88d2b31616d6043036392524c6f9b938064d7b962695cc007b885", size = 234834, upload-time = "2026-12-18T03:29:59.048Z" },
 ]
 
 [package.optional-dependencies]
@@ -279,16 +279,16 @@ testing = [
 
 [[package]]
 name = "ops-scenario"
-version = "8.10.0"
+version = "8.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "ops" },
     { name = "pyyaml" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a0/e9/eb1ab1fd78ea3d9e42836fe56d1ba8a072fbda201d367c1d8b979e884d95/ops_scenario-8.10.0.tar.gz", hash = "sha256:604a75e975b4975ec0c62002d32caf11ef54f93cd97685e4359643cd3c59bee2", size = 143829, upload-time = "2026-11-20T05:52:53.871Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/99/ee/7c09ec892e4df044fe4c4c47ca762daba80349ffe37a81bc12283d68fb29/ops_scenario-8.11.0.tar.gz", hash = "sha256:5d84e58039ace98bff6dd4f1c5ed58430f1929bcf4efa106f713b9a5e4402635", size = 184361, upload-time = "2026-12-18T03:30:03.923Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b0/45/ef74a975a58eca87160ae239e4d04317ab3cc23fe0559800c74fe5f7a600/ops_scenario-8.10.0-py3-none-any.whl", hash = "sha256:333c21d54fb45654a42d1e2c576db509676f72f9f890db5bf1f576213e43391d", size = 82816, upload-time = "2026-11-20T05:52:50.59Z" },
+    { url = "https://files.pythonhosted.org/packages/90/a8/9c49f70a5dbb80fa9a644b810e8fa0bd0ea83f10784aad0b23657dd1747c/ops_scenario-8.11.0-py3-none-any.whl", hash = "sha256:caef126e57ab709ef85f7ab2f532e2bd30ad6339352b8f435f3c77abc8e4ecd3", size = 103217, upload-time = "2026-12-18T03:30:00.372Z" },
 ]
 
 [[package]]
@@ -351,15 +351,15 @@ wheels = [
 
 [[package]]
 name = "pytest-jubilant"
-version = "2.3.1"
+version = "2.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "jubilant" },
     { name = "pytest" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/43/91/f9f1e4cc34f9b4fcde0b0a3faced98178eb04ce7db64bf9d0c1121ebdf5d/pytest_jubilant-2.3.1.tar.gz", hash = "sha256:cc34837c191dbf500db77a1c010fbb49ad712513252851e386b6de3487a38073", size = 19180, upload-time = "2026-11-13T01:36:05.805Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b2/4e/7bca1f2b38aa7246f09e1a7bf394f407fdeb1b992d2eba4dc1501fc59ae9/pytest_jubilant-2.4.0.tar.gz", hash = "sha256:2751bae4a33135af35bfc0352a3d058dc1009bcd79a6693586a1e7e9c0686380", size = 20069, upload-time = "2026-12-18T00:02:33.804Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e5/86/17ed460bb5b4572f3da7d1a8fc80da857cb06877f5a764440d84a1bb791b/pytest_jubilant-2.3.1-py3-none-any.whl", hash = "sha256:e8ce3aa4bafaf638c7e66ff44a9cba8b76802a5339003c70e7e14eb735e16bec", size = 15089, upload-time = "2026-11-13T01:36:04.698Z" },
+    { url = "https://files.pythonhosted.org/packages/13/2f/fc043aa2f4d79c5f06162daec421a7613ef02e1648c9e6785aa370abd935/pytest_jubilant-2.4.0-py3-none-any.whl", hash = "sha256:53daaccde03b3df7243c3093216f99e068ba2e10e18a4a7bfa3d73518bc8f46e", size = 15822, upload-time = "2026-12-18T00:02:32.553Z" },
 ]
 
 [[package]]
