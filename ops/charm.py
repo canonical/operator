@@ -690,7 +690,7 @@ class RelationChangedEvent(RelationEvent):
     the callback method bound to this event.
 
     This event always fires once, after :class:`~ops.RelationJoinedEvent`, and
-    will fire again after the remote unit or app changes its data for the
+    will fire again after the remote unit or application changes its data for the
     relation. If the data changes several times before the event runs, the charm
     gets one event and only sees the latest data. Callback methods bound to this
     event should be the only ones that rely on remote relation data. They should
