@@ -156,6 +156,8 @@ framework.observe(self.on.replicas_relation_changed, self._update_configuration)
 
 See more: [](ops.RelationChangedEvent), {external+juju:ref}`Juju | Relation (integration) <relation>`
 
+In your handler, read the current relation data. Don't rely on getting an event for every change. If a remote unit or app changes its data several times before Juju runs the event, for example because your unit is busy with another event or its agent is disconnected from the controller, your charm gets one event and only sees the latest data. That data can even be the same as when your charm last read it.
+
 Most of the time, you should use the same holistic handler as when receiving other data, such as `secret-changed` and `config-changed`. To access the relation(s) in your holistic handler, use the [](ops.Model.get_relation) method or [](ops.Model.relations) attribute.
 
 See also: [](/explanation/holistic-vs-delta-charms)

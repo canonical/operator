@@ -42,7 +42,7 @@ Juju provides specific event kinds that signal that one "thing" changed: `config
 
 However, this only goes so far.
 The `config-changed` event doesn't tell the charm which configuration keys have changed.
-The `relation-changed` event doesn't tell the charm how the relation data has changed.
+The `relation-changed` event doesn't tell the charm how the relation data has changed, or how many times.
 
 In addition, the charm may receive an event like `config-changed` before it's ready to handle it, for example, if the container is not yet ready.
 In such cases, a delta charm may defer the event, effectively storing a small amount of state, or have both `config-changed` and `pebble-ready` check if everything is ready and then run the common code, which is the first step towards a holistic approach.
